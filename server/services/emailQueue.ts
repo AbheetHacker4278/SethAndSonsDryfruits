@@ -9,6 +9,8 @@ import { createCloudinaryStorage, type MediaStorageService } from './cloudinaryS
 
 export interface EnqueueEmailInput {
   recipient: string;
+  recipientName?: string;
+  bypassSuppression?: boolean;
   customerId?: string | null;
   emailType: string;
   subject: string;
@@ -110,7 +112,47 @@ export function createEmailQueue(
     }
 
     const cleanRecipient = normalizeEmail(log.recipient);
-    const suppressed = await db.models.EmailSuppression.findOne({ email: cleanRecipient }).lean();
+    let recipientName: string | undefined;
+    let bypassSuppression = log.emailType === 'admin_login_otp' || log.emailType === 'admin_welcome';
+    let headers: Record<string, string> | undefined;
+    let attachments: Array<{
+      filename: string;
+      url?: string;
+      contentType?: string;
+      sizeBytes?: number;
+      publicId?: string;
+      content?: string;
+    }> | undefined;
+    if (jobId) {
+      const jobRow = await db.models.EmailJob.findOne({ id: jobId }).lean();
+      if (jobRow?.payload && typeof jobRow.payload === 'object') {
+        const p = jobRow.payload as {
+          recipientName?: string;
+          bypassSuppression?: boolean;
+          headers?: Record<string, string>;
+          attachments?: Array<{
+            filename: string;
+            url?: string;
+            contentType?: string;
+            sizeBytes?: number;
+            publicId?: string;
+            content?: string;
+          }>;
+        };
+        if (typeof p.recipientName === 'string' && p.recipientName.trim()) {
+          recipientName = p.recipientName.trim();
+        }
+        if (p.bypassSuppression) {
+          bypassSuppression = true;
+        }
+        headers = p.headers;
+        attachments = p.attachments;
+      }
+    }
+
+    const suppressed = bypassSuppression
+      ? null
+      : await db.models.EmailSuppression.findOne({ email: cleanRecipient }).lean();
 
     const now = new Date().toISOString();
     if (suppressed) {
@@ -132,34 +174,6 @@ export function createEmailQueue(
       }
       await syncCampaignProgress(log.campaignId, false);
       return;
-    }
-
-    let headers: Record<string, string> | undefined;
-    let attachments: Array<{
-      filename: string;
-      url?: string;
-      contentType?: string;
-      sizeBytes?: number;
-      publicId?: string;
-      content?: string;
-    }> | undefined;
-    if (jobId) {
-      const jobRow = await db.models.EmailJob.findOne({ id: jobId }).lean();
-      if (jobRow?.payload && typeof jobRow.payload === 'object') {
-        const p = jobRow.payload as {
-          headers?: Record<string, string>;
-          attachments?: Array<{
-            filename: string;
-            url?: string;
-            contentType?: string;
-            sizeBytes?: number;
-            publicId?: string;
-            content?: string;
-          }>;
-        };
-        headers = p.headers;
-        attachments = p.attachments;
-      }
     }
 
     if (attachments && attachments.length > 0) {
@@ -184,6 +198,9 @@ export function createEmailQueue(
     try {
       const result = await transport.send({
         to: cleanRecipient,
+        recipientName,
+        emailType: log.emailType,
+        allowSecurityUnblock: bypassSuppression,
         subject: log.subject,
         html: log.htmlBody || '',
         text: log.textBody || '',
@@ -197,13 +214,14 @@ export function createEmailQueue(
         { id: log.id },
         {
           $set: {
-            status: 'sent',
+            status: result.delivered ? 'delivered' : 'sent',
             provider: result.provider,
             providerMessageId: result.messageId,
             previewUrl: result.previewUrl || null,
             attempts: nextAttempt,
             errorMessage: null,
             sentAt,
+            ...(result.delivered ? { deliveredAt: result.deliveredAt || sentAt } : {}),
             updatedAt: sentAt,
           },
         }
@@ -223,13 +241,16 @@ export function createEmailQueue(
       const maxAttempts = 5;
       const delayMs = Math.min(5000 * Math.pow(2, nextAttempt - 1), 300_000);
       const nextRunAt = new Date(Date.now() + delayMs).toISOString();
-      const exhausted = nextAttempt >= maxAttempts;
+      const isPermanent = Boolean((err as { permanentFailure?: boolean })?.permanentFailure);
+      const isOtpNoAsyncRetry = log.emailType === 'admin_login_otp';
+      const exhausted = nextAttempt >= maxAttempts || isPermanent || isOtpNoAsyncRetry;
+      const logFailureStatus = isPermanent ? 'bounced' : exhausted ? 'failed' : 'queued';
 
       await db.models.EmailLog.updateOne(
         { id: log.id },
         {
           $set: {
-            status: exhausted ? 'failed' : 'queued',
+            status: logFailureStatus,
             attempts: nextAttempt,
             errorMessage: message,
             updatedAt: errTime,
@@ -313,6 +334,8 @@ export function createEmailQueue(
         emailLogId: logId,
         jobType: input.emailType,
         payload: {
+          recipientName: input.recipientName || undefined,
+          bypassSuppression: Boolean(input.bypassSuppression),
           headers: input.headers || {},
           attachments: input.attachments || [],
         },

@@ -15,6 +15,9 @@ export interface OutboundEmailAttachment {
 
 export interface OutboundEmailPayload {
   to: string;
+  recipientName?: string;
+  emailType?: string;
+  allowSecurityUnblock?: boolean;
   subject: string;
   html: string;
   text: string;
@@ -27,6 +30,21 @@ export interface EmailSendResult {
   provider: string;
   messageId: string;
   previewUrl?: string;
+  delivered?: boolean;
+  deliveredAt?: string;
+  permanentFailure?: boolean;
+}
+
+export class EmailDeliveryError extends Error {
+  permanentFailure: boolean;
+  event?: string;
+
+  constructor(message: string, opts?: { permanentFailure?: boolean; event?: string }) {
+    super(message);
+    this.name = 'EmailDeliveryError';
+    this.permanentFailure = Boolean(opts?.permanentFailure);
+    this.event = opts?.event;
+  }
 }
 
 export interface EmailConnectionStatus {
@@ -105,6 +123,129 @@ export function createEmailTransport(
     return { transporter: cachedTransporter!, mode: 'ethereal-smtp-sandbox' };
   }
 
+  const SECURITY_EMAIL_TYPES = new Set(['admin_login_otp', 'admin_welcome']);
+
+  function isSecurityEmail(payload: OutboundEmailPayload): boolean {
+    return Boolean(payload.allowSecurityUnblock || (payload.emailType && SECURITY_EMAIL_TYPES.has(payload.emailType)));
+  }
+
+  async function unblockBrevoRecipient(
+    apiKey: string,
+    recipientEmail: string,
+    forceDirectDelete = false
+  ): Promise<boolean> {
+    const cleanTarget = recipientEmail.trim().toLowerCase();
+    if (!cleanTarget) return false;
+
+    let shouldDelete = forceDirectDelete;
+    if (!shouldDelete) {
+      try {
+        for (let offset = 0; offset < 200; offset += 50) {
+          const res = await fetch(
+            `https://api.brevo.com/v3/smtp/blockedContacts?limit=50&offset=${offset}`,
+            {
+              headers: { 'api-key': apiKey, Accept: 'application/json' },
+              signal: AbortSignal.timeout(3000),
+            }
+          );
+          if (!res.ok) break;
+          const json = (await res.json().catch(() => ({}))) as {
+            contacts?: Array<{ email?: string; reason?: { code?: string; message?: string } }>;
+          };
+          const contacts = Array.isArray(json.contacts) ? json.contacts : [];
+          if (contacts.some(c => String(c.email || '').trim().toLowerCase() === cleanTarget)) {
+            shouldDelete = true;
+            break;
+          }
+          if (contacts.length < 50) break;
+        }
+      } catch {
+        return false;
+      }
+    }
+
+    if (!shouldDelete) return false;
+
+    try {
+      const delRes = await fetch(
+        `https://api.brevo.com/v3/smtp/blockedContacts/${encodeURIComponent(cleanTarget)}`,
+        {
+          method: 'DELETE',
+          headers: { 'api-key': apiKey, Accept: 'application/json' },
+          signal: AbortSignal.timeout(3000),
+        }
+      );
+      return delRes.ok || delRes.status === 204;
+    } catch {
+      return false;
+    }
+  }
+
+  async function checkBrevoMessageEvents(
+    apiKey: string,
+    messageId: string
+  ): Promise<
+    | { ok: true; delivered: boolean; date?: string }
+    | { ok: false; event: string; reason: string; isBlock: boolean; isPermanent: boolean }
+  > {
+    try {
+      const res = await fetch(
+        `https://api.brevo.com/v3/smtp/statistics/events?messageId=${encodeURIComponent(messageId)}&limit=10`,
+        {
+          headers: { 'api-key': apiKey, Accept: 'application/json' },
+          signal: AbortSignal.timeout(3500),
+        }
+      );
+      if (!res.ok) return { ok: true, delivered: false };
+      const json = (await res.json().catch(() => ({}))) as {
+        events?: Array<{ event?: string; reason?: string; date?: string }>;
+      };
+      const events = Array.isArray(json.events) ? json.events : [];
+      const failureSet = new Set([
+        'blocked',
+        'unsubscribed',
+        'hardbounces',
+        'softbounces',
+        'invalid',
+        'error',
+        'spam',
+      ]);
+      const bad = events.find(e => failureSet.has(String(e.event || '').toLowerCase()));
+      if (bad) {
+        const evtLower = String(bad.event || '').toLowerCase();
+        return {
+          ok: false,
+          event: String(bad.event || 'error'),
+          reason: String(bad.reason || bad.event || 'Brevo blocked or bounced message'),
+          isBlock: evtLower === 'blocked' || evtLower === 'unsubscribed',
+          isPermanent: evtLower === 'hardbounces' || evtLower === 'invalid' || evtLower === 'spam',
+        };
+      }
+      const deliveredEvt = events.find(e => String(e.event || '').toLowerCase() === 'delivered');
+      return { ok: true, delivered: Boolean(deliveredEvt), date: deliveredEvt?.date };
+    } catch {
+      return { ok: true, delivered: false };
+    }
+  }
+
+  async function postBrevoEmail(apiKey: string, body: Record<string, unknown>): Promise<string> {
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as { messageId?: string; message?: string };
+    if (!res.ok || !data.messageId) {
+      throw new Error(data.message || `Brevo API error (${res.status})`);
+    }
+    return data.messageId;
+  }
+
   async function sendViaBrevo(payload: OutboundEmailPayload): Promise<EmailSendResult> {
     const apiKey =
       config.brevoApiKey ||
@@ -113,23 +254,49 @@ export function createEmailTransport(
       throw new Error('BREVO_API_KEY (or xkeysib-... API key) is not configured.');
     }
 
-    const body: Record<string, unknown> = {
-      sender: {
-        name: config.emailFromName,
-        email: config.emailFrom,
-      },
-      to: [{ email: payload.to }],
-      replyTo: {
-        email: config.emailReplyTo || config.emailFrom,
-        name: config.emailFromName,
-      },
-      subject: payload.subject,
-      htmlContent: payload.html || undefined,
-      textContent: payload.text || undefined,
-    };
-    if (payload.headers && Object.keys(payload.headers).length > 0) {
-      body.headers = payload.headers;
+    const securityEmail = isSecurityEmail(payload);
+    if (securityEmail) {
+      await unblockBrevoRecipient(apiKey, payload.to);
     }
+
+    const buildHeaders = (retrySuffix?: string) => {
+      const merged: Record<string, string> = { ...(payload.headers || {}) };
+      if (securityEmail && !merged['X-Entity-Ref-ID']) {
+        merged['X-Entity-Ref-ID'] = retrySuffix || payload.idempotencyKey || crypto.randomUUID();
+      }
+      return merged;
+    };
+
+    const buildBody = (retrySuffix?: string): Record<string, unknown> => {
+      const mergedHeaders = buildHeaders(retrySuffix);
+      const body: Record<string, unknown> = {
+        sender: {
+          name: config.emailFromName,
+          email: config.emailFrom,
+        },
+        to: [
+          payload.recipientName
+            ? { email: payload.to, name: payload.recipientName }
+            : { email: payload.to },
+        ],
+        replyTo: {
+          email: config.emailReplyTo || config.emailFrom,
+          name: config.emailFromName,
+        },
+        subject: payload.subject,
+        htmlContent: payload.html || undefined,
+        textContent: payload.text || undefined,
+      };
+      if (payload.emailType) {
+        body.tags = [payload.emailType];
+      }
+      if (Object.keys(mergedHeaders).length > 0) {
+        body.headers = mergedHeaders;
+      }
+      return body;
+    };
+
+    const body = buildBody();
     if (payload.attachments && payload.attachments.length > 0) {
       const brevoAtts: Array<{ content?: string; url?: string; name: string }> = [];
       for (const a of payload.attachments) {
@@ -166,21 +333,38 @@ export function createEmailTransport(
       }
     }
 
-    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: {
-        'api-key': apiKey,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
+    let messageId = await postBrevoEmail(apiKey, body);
 
-    const data = (await res.json().catch(() => ({}))) as { messageId?: string; message?: string };
-    if (!res.ok || !data.messageId) {
-      throw new Error(data.message || `Brevo API error (${res.status})`);
+    if (payload.emailType === 'admin_login_otp') {
+      const pollDelayMs = process.env.NODE_ENV === 'test' ? 10 : 1200;
+      await new Promise(resolve => setTimeout(resolve, pollDelayMs));
+      let evtCheck = await checkBrevoMessageEvents(apiKey, messageId);
+
+      if (!evtCheck.ok && evtCheck.isBlock) {
+        await unblockBrevoRecipient(apiKey, payload.to, true);
+        messageId = await postBrevoEmail(apiKey, buildBody(crypto.randomUUID()));
+        await new Promise(resolve => setTimeout(resolve, pollDelayMs));
+        evtCheck = await checkBrevoMessageEvents(apiKey, messageId);
+      }
+
+      if (!evtCheck.ok) {
+        throw new EmailDeliveryError(
+          `Brevo ${evtCheck.event}: ${evtCheck.reason}`,
+          { permanentFailure: evtCheck.isPermanent, event: evtCheck.event }
+        );
+      }
+
+      if (evtCheck.delivered) {
+        return {
+          provider: 'brevo',
+          messageId,
+          delivered: true,
+          deliveredAt: evtCheck.date || new Date().toISOString(),
+        };
+      }
     }
-    return { provider: 'brevo', messageId: data.messageId };
+
+    return { provider: 'brevo', messageId };
   }
 
   async function sendViaResend(payload: OutboundEmailPayload): Promise<EmailSendResult> {
@@ -331,10 +515,86 @@ export function createEmailTransport(
     return { provider: 'ses', messageId: data.MessageId };
   }
 
+  async function sendViaSmtp(payload: OutboundEmailPayload): Promise<EmailSendResult> {
+    const { transporter, mode } = await getSmtpTransporter();
+    const mailOptions: Parameters<typeof transporter.sendMail>[0] = {
+      from: `"${config.emailFromName}" <${config.emailFrom}>`,
+      to: payload.recipientName ? `"${payload.recipientName}" <${payload.to}>` : payload.to,
+      replyTo: config.emailReplyTo,
+      subject: payload.subject,
+      html: payload.html,
+      text: payload.text,
+      headers: payload.headers,
+    };
+    if (payload.attachments && payload.attachments.length > 0) {
+      const nodemailerAttachments: Array<{
+        filename: string;
+        content?: Buffer;
+        path?: string;
+        contentType?: string;
+      }> = [];
+      for (const a of payload.attachments) {
+        if (a.content) {
+          nodemailerAttachments.push({
+            filename: a.filename,
+            content: Buffer.from(a.content, 'base64'),
+            contentType: a.contentType,
+          });
+        } else if (a.url) {
+          let buf: Buffer | null = null;
+          try {
+            if (storage?.downloadAsset) {
+              const dl = await storage.downloadAsset({ url: a.url, publicId: a.publicId });
+              if (dl?.buffer) buf = dl.buffer;
+            }
+          } catch (e) {
+            console.warn('[Nodemailer] Failed to resolve attachment buffer:', e);
+          }
+          if (buf) {
+            nodemailerAttachments.push({
+              filename: a.filename,
+              content: buf,
+              contentType: a.contentType,
+            });
+          } else {
+            nodemailerAttachments.push({
+              filename: a.filename,
+              path: a.url,
+              contentType: a.contentType,
+            });
+          }
+        }
+      }
+      mailOptions.attachments = nodemailerAttachments;
+    }
+    const info = await transporter.sendMail(mailOptions);
+
+    const preview = nodemailer.getTestMessageUrl(info);
+    return {
+      provider: mode,
+      messageId: info.messageId,
+      previewUrl: typeof preview === 'string' ? preview : undefined,
+    };
+  }
+
   return {
     async send(payload: OutboundEmailPayload): Promise<EmailSendResult> {
+      const hasDistinctSmtpFallback = Boolean(
+        config.smtpHost &&
+          !config.smtpHost.includes('brevo.com') &&
+          config.smtpUser &&
+          config.smtpPass
+      );
+
       if (config.emailProvider === 'brevo') {
-        return sendViaBrevo(payload);
+        try {
+          return await sendViaBrevo(payload);
+        } catch (err) {
+          if (hasDistinctSmtpFallback && isSecurityEmail(payload)) {
+            return sendViaSmtp(payload);
+          }
+          throw err;
+        }
       }
       if (config.emailProvider === 'resend') {
         return sendViaResend(payload);
@@ -346,65 +606,7 @@ export function createEmailTransport(
         return sendViaBrevo(payload);
       }
 
-      const { transporter, mode } = await getSmtpTransporter();
-      const mailOptions: Parameters<typeof transporter.sendMail>[0] = {
-        from: `"${config.emailFromName}" <${config.emailFrom}>`,
-        to: payload.to,
-        replyTo: config.emailReplyTo,
-        subject: payload.subject,
-        html: payload.html,
-        text: payload.text,
-        headers: payload.headers,
-      };
-      if (payload.attachments && payload.attachments.length > 0) {
-        const nodemailerAttachments: Array<{
-          filename: string;
-          content?: Buffer;
-          path?: string;
-          contentType?: string;
-        }> = [];
-        for (const a of payload.attachments) {
-          if (a.content) {
-            nodemailerAttachments.push({
-              filename: a.filename,
-              content: Buffer.from(a.content, 'base64'),
-              contentType: a.contentType,
-            });
-          } else if (a.url) {
-            let buf: Buffer | null = null;
-            try {
-              if (storage?.downloadAsset) {
-                const dl = await storage.downloadAsset({ url: a.url, publicId: a.publicId });
-                if (dl?.buffer) buf = dl.buffer;
-              }
-            } catch (e) {
-              console.warn('[Nodemailer] Failed to resolve attachment buffer:', e);
-            }
-            if (buf) {
-              nodemailerAttachments.push({
-                filename: a.filename,
-                content: buf,
-                contentType: a.contentType,
-              });
-            } else {
-              nodemailerAttachments.push({
-                filename: a.filename,
-                path: a.url,
-                contentType: a.contentType,
-              });
-            }
-          }
-        }
-        mailOptions.attachments = nodemailerAttachments;
-      }
-      const info = await transporter.sendMail(mailOptions);
-
-      const preview = nodemailer.getTestMessageUrl(info);
-      return {
-        provider: mode,
-        messageId: info.messageId,
-        previewUrl: typeof preview === 'string' ? preview : undefined,
-      };
+      return sendViaSmtp(payload);
     },
 
     async verifyConnection(): Promise<EmailConnectionStatus> {

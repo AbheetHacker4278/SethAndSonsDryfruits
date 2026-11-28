@@ -264,6 +264,7 @@ export function createEmailService(db: MongoDatabase, config: AppConfig, queue: 
   async function queueRenderedTemplate(opts: {
     templateKey: string;
     recipient: string;
+    recipientName?: string;
     customerId?: string | null;
     variables: Record<string, string>;
     rawHtmlBlocks?: Record<string, string>;
@@ -275,10 +276,12 @@ export function createEmailService(db: MongoDatabase, config: AppConfig, queue: 
     scheduledAt?: string;
     unsubscribeCustomer?: CustomerRecord;
     forceEnabled?: boolean;
+    bypassSuppression?: boolean;
+    omitPreferencesFooter?: boolean;
   }) {
     const tpl = await getTemplate(opts.templateKey);
     if (!tpl.enabled && !opts.forceEnabled) {
-      return { skipped: true, reason: 'Template disabled by admin' };
+      return { skipped: true as const, reason: 'Template disabled by admin' };
     }
 
     let unsubscribeUrl = '';
@@ -288,6 +291,9 @@ export function createEmailService(db: MongoDatabase, config: AppConfig, queue: 
       unsubscribeUrl = unsub.url;
       headers['List-Unsubscribe'] = `<${unsubscribeUrl}>`;
       headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+    }
+    if (opts.templateKey === 'admin_login_otp' || opts.templateKey === 'admin_welcome') {
+      headers['X-Entity-Ref-ID'] = crypto.randomUUID();
     }
 
     const brandLogoUrl = await getBrandLogoUrl();
@@ -299,11 +305,13 @@ export function createEmailService(db: MongoDatabase, config: AppConfig, queue: 
       brandLogoUrl,
       isMarketing: tpl.category === 'marketing',
       unsubscribeUrl,
-      preferencesUrl: `${config.appUrl}/account?tab=preferences`,
+      preferencesUrl: opts.omitPreferencesFooter ? '' : `${config.appUrl}/account?tab=preferences`,
     });
 
     const res = await queue.enqueue({
       recipient: opts.recipient,
+      recipientName: opts.recipientName,
+      bypassSuppression: opts.bypassSuppression,
       customerId: opts.customerId,
       emailType: opts.templateKey,
       subject: rendered.subject,
@@ -320,7 +328,21 @@ export function createEmailService(db: MongoDatabase, config: AppConfig, queue: 
       await queue.processJobNow(res.jobId);
     }
 
-    return { skipped: false, ...res };
+    const logRow = res.logId
+      ? await db.models.EmailLog.findOne(
+          { id: res.logId },
+          { status: 1, errorMessage: 1, provider: 1, providerMessageId: 1, _id: 0 }
+        ).lean()
+      : null;
+
+    return {
+      skipped: false as const,
+      ...res,
+      logStatus: logRow?.status || res.status,
+      errorMessage: logRow?.errorMessage || null,
+      provider: logRow?.provider || null,
+      providerMessageId: logRow?.providerMessageId || null,
+    };
   }
 
   return {
@@ -387,14 +409,18 @@ export function createEmailService(db: MongoDatabase, config: AppConfig, queue: 
       });
     },
 
-    async sendAdminWelcomeEmail(admin: {
-      id: string;
-      name: string;
-      email: string;
-      adminRole: string;
-      permissions: string[];
-    }) {
-      const adminPortalUrl = `${config.adminUrl}/admin/login`;
+    async sendAdminWelcomeEmail(
+      admin: {
+        id: string;
+        name: string;
+        email: string;
+        adminRole: string;
+        permissions: string[];
+      },
+      baseUrl?: string
+    ) {
+      const rootAdminUrl = (baseUrl || config.adminUrl).replace(/\/+$/, '');
+      const adminPortalUrl = `${rootAdminUrl}/admin/login`;
       const assignedRole = admin.adminRole === 'super_admin' ? 'Super Admin' : 'Store Staff';
       const permissionsList =
         admin.adminRole === 'super_admin'
@@ -406,6 +432,7 @@ export function createEmailService(db: MongoDatabase, config: AppConfig, queue: 
       return queueRenderedTemplate({
         templateKey: 'admin_welcome',
         recipient: admin.email,
+        recipientName: admin.name || 'Administrator',
         customerId: admin.id,
         variables: {
           admin_name: admin.name || 'Administrator',
@@ -418,18 +445,23 @@ export function createEmailService(db: MongoDatabase, config: AppConfig, queue: 
         ctaUrl: adminPortalUrl,
         idempotencyKey: `admin_welcome_${admin.id}`,
         forceEnabled: true,
+        bypassSuppression: true,
+        omitPreferencesFooter: true,
       });
     },
 
     async sendAdminLoginOtpEmail(
       admin: { id: string; name: string; email: string },
       otpCode: string,
-      expiresMinutes = 10
+      expiresMinutes = 10,
+      baseUrl?: string
     ) {
-      const adminPortalUrl = `${config.adminUrl}/admin/login`;
+      const rootAdminUrl = (baseUrl || config.adminUrl).replace(/\/+$/, '');
+      const adminPortalUrl = `${rootAdminUrl}/admin/login`;
       return queueRenderedTemplate({
         templateKey: 'admin_login_otp',
         recipient: admin.email,
+        recipientName: admin.name || 'Administrator',
         customerId: admin.id,
         variables: {
           admin_name: admin.name || 'Administrator',
@@ -442,6 +474,8 @@ export function createEmailService(db: MongoDatabase, config: AppConfig, queue: 
         ctaUrl: adminPortalUrl,
         idempotencyKey: `admin_otp_${admin.id}_${crypto.createHash('sha256').update(`${otpCode}:${Date.now()}`).digest('hex').slice(0, 12)}`,
         forceEnabled: true,
+        bypassSuppression: true,
+        omitPreferencesFooter: true,
       });
     },
 

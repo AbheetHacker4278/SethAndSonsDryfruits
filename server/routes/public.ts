@@ -477,10 +477,37 @@ export function createPublicRouter(
       return;
     }
 
-    const eventType = String(req.body?.event || req.body?.type || '').toLowerCase();
-    const messageId = typeof req.body?.messageId === 'string' ? req.body.messageId : '';
-    const recipient = typeof req.body?.recipient === 'string' ? normalizeEmail(req.body.recipient) : '';
+    const eventRaw = String(req.body?.event || req.body?.type || '').toLowerCase();
+    const messageId =
+      typeof req.body?.messageId === 'string'
+        ? req.body.messageId
+        : typeof req.body?.['message-id'] === 'string'
+        ? req.body['message-id']
+        : '';
+    const rawRecipient =
+      typeof req.body?.recipient === 'string'
+        ? req.body.recipient
+        : typeof req.body?.email === 'string'
+        ? req.body.email
+        : '';
+    const recipient = rawRecipient ? normalizeEmail(rawRecipient) : '';
     const reason = typeof req.body?.reason === 'string' ? req.body.reason : '';
+    const eventType =
+      eventRaw === 'hard_bounce' ||
+      eventRaw === 'hardbounces' ||
+      eventRaw === 'soft_bounce' ||
+      eventRaw === 'softbounces' ||
+      eventRaw === 'blocked' ||
+      eventRaw === 'invalid' ||
+      eventRaw === 'error'
+        ? 'bounced'
+        : eventRaw === 'spam'
+        ? 'complained'
+        : eventRaw === 'unique_opened'
+        ? 'opened'
+        : eventRaw === 'click' || eventRaw === 'clicks'
+        ? 'clicked'
+        : eventRaw;
     const now = new Date().toISOString();
 
     const logRow = messageId

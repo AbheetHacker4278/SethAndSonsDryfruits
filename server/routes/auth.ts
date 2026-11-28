@@ -383,8 +383,9 @@ export function createAuthRouter(db: MongoDatabase, config: AppConfig, emailServ
     const tokenHash = hashToken(`admin-otp:${cleanEmail}:${otp}`);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
+    const tokenId = `vtok_${crypto.randomUUID()}`;
     await db.models.VerificationToken.create({
-      id: `vtok_${crypto.randomUUID()}`,
+      id: tokenId,
       customerId: admin.id,
       emailTarget: cleanEmail,
       purpose: 'admin_login_otp',
@@ -394,14 +395,51 @@ export function createAuthRouter(db: MongoDatabase, config: AppConfig, emailServ
       createdAt: now,
     });
 
+    let dispatchResult: Awaited<ReturnType<EmailService['sendAdminLoginOtpEmail']>> | null = null;
+    let dispatchThrown: string | null = null;
+
     try {
-      await emailService.sendAdminLoginOtpEmail(
+      dispatchResult = await emailService.sendAdminLoginOtpEmail(
         { id: admin.id, name: admin.name, email: cleanEmail },
         otp,
-        10
+        10,
+        getRequestOrigin(req, config.adminUrl)
       );
-    } catch {
-      // non-fatal; queued for delivery
+    } catch (err) {
+      dispatchThrown = err instanceof Error ? err.message : String(err);
+    }
+
+    const activeResult = dispatchResult && !dispatchResult.skipped ? dispatchResult : null;
+    const deliveryFailed =
+      Boolean(dispatchThrown) ||
+      Boolean(dispatchResult?.skipped) ||
+      (activeResult !== null &&
+        activeResult.logStatus !== 'sent' &&
+        activeResult.logStatus !== 'delivered');
+
+    if (deliveryFailed) {
+      const errDetail =
+        dispatchThrown ||
+        (dispatchResult?.skipped ? dispatchResult.reason : null) ||
+        activeResult?.errorMessage ||
+        'Email delivery failed';
+      await db.models.VerificationToken.updateOne(
+        { id: tokenId },
+        { $set: { usedAt: new Date().toISOString() } }
+      );
+      await logAudit(db, {
+        actorId: admin.id,
+        actorEmail: cleanEmail,
+        action: 'admin_otp_delivery_failed',
+        entityType: 'session',
+        details: { status: activeResult?.logStatus || 'error', error: errDetail },
+        ipAddress: req.ip || '',
+      });
+      res.status(502).json({
+        code: 'OTP_DELIVERY_FAILED',
+        error: `Unable to deliver verification OTP email (${errDetail}). Please verify your email or check Communications → Delivery Logs.`,
+      });
+      return;
     }
 
     await logAudit(db, {

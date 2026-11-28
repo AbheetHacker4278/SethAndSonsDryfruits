@@ -907,6 +907,7 @@ function createModels(conn: Connection) {
     },
     baseOpts
   );
+  EmailJobSchema.index({ status: 1, nextRunAt: 1, createdAt: 1 });
 
   const EmailSuppressionSchema = new Schema(
     {

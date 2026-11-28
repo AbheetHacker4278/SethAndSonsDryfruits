@@ -436,7 +436,7 @@ export default function AdminLogin() {
                   />
                 </div>
                 <p className="text-[11px] text-[#888B83] mt-1.5">
-                  Single-use verification code expires in 10 minutes.
+                  Single-use verification code expires in 10 minutes. Check your Primary Inbox as well as Spam or Updates folders (mark as &ldquo;Not Spam&rdquo; on first login).
                 </p>
               </div>
 

@@ -116,7 +116,7 @@ export default function AdminStaff() {
         await apiRequest(`/api/admin/staff/${editingId}`, { method: 'PUT', body });
         setToast({ type: 'ok', text: 'Staff member permissions & status updated.' });
       } else {
-        await apiRequest('/api/admin/staff', {
+        const res = await apiRequest<{ message?: string; emailDeliveryWarning?: string }>('/api/admin/staff', {
           method: 'POST',
           body: {
             name: form.name.trim(),
@@ -127,7 +127,14 @@ export default function AdminStaff() {
             permissions: effectivePermissions,
           },
         });
-        setToast({ type: 'ok', text: 'New admin/staff account created.' });
+        if (res.emailDeliveryWarning) {
+          setToast({
+            type: 'err',
+            text: res.message || `Account created, but welcome email failed: ${res.emailDeliveryWarning}`,
+          });
+        } else {
+          setToast({ type: 'ok', text: 'New admin/staff account created.' });
+        }
       }
       setModalOpen(false);
       await load();

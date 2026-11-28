@@ -6101,19 +6101,43 @@ export function createAdminErpRouter(
       ipAddress: req.ip || '',
     });
 
+    let emailDeliveryWarning: string | null = null;
     try {
-      await emailService?.sendAdminWelcomeEmail({
-        id,
-        name,
-        email,
-        adminRole,
-        permissions: effectivePermissions,
-      });
-    } catch {
-      // non-fatal admin welcome notification
+      const forwardedHost = (req.headers?.['x-forwarded-host'] || req.headers?.host || '').toString();
+      const reqAdminBase =
+        forwardedHost && !forwardedHost.includes('localhost') && !forwardedHost.includes('127.0.0.1')
+          ? `${(req.headers?.['x-forwarded-proto'] || (req.secure ? 'https' : 'http')).toString()}://${forwardedHost}`
+          : undefined;
+      const welcomeRes = await emailService?.sendAdminWelcomeEmail(
+        {
+          id,
+          name,
+          email,
+          adminRole,
+          permissions: effectivePermissions,
+        },
+        reqAdminBase
+      );
+      if (
+        welcomeRes &&
+        !welcomeRes.skipped &&
+        welcomeRes.logStatus !== 'sent' &&
+        welcomeRes.logStatus !== 'delivered'
+      ) {
+        emailDeliveryWarning =
+          welcomeRes.errorMessage || `Welcome email status is "${welcomeRes.logStatus}".`;
+      }
+    } catch (err) {
+      emailDeliveryWarning = err instanceof Error ? err.message : 'Unable to deliver welcome email.';
     }
 
-    res.status(201).json({ message: `Staff account created for ${email}.`, id });
+    res.status(201).json({
+      message: emailDeliveryWarning
+        ? `Staff account created for ${email}, but the welcome email could not be delivered (${emailDeliveryWarning}).`
+        : `Staff account created for ${email}.`,
+      id,
+      ...(emailDeliveryWarning ? { emailDeliveryWarning } : {}),
+    });
   });
 
   router.put('/staff/:id', requireSuperAdmin, async (req, res) => {
