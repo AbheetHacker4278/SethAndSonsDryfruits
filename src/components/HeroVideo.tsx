@@ -1,598 +1,483 @@
-import { useRef, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { gsap } from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { ChevronDown, ArrowRight, Play, Pause, LifeBuoy } from 'lucide-react';
-
-// Register GSAP ScrollTrigger plugin
-if (typeof window !== 'undefined') {
-  gsap.registerPlugin(ScrollTrigger);
-}
-
-// Hero Video Playlist: Seamless dual-player video loop
-export const HERO_PLAYLIST = [
-  {
-    url: '/assets/aistudio/Woman_picking_dry_fruits_777f06bb_1080p_747221ce.mp4',
-    title: 'Woman Picking Dry Fruits',
-    repeatCount: 2, // Extended duration: 2 full seamless cycles (~20s total)
-    holdAtEndMs: 0,
-  },
-  {
-    url: '/assets/aistudio/Dry_fruits_bowl_showcase_49c88bee_1080p_faf9591c.mp4',
-    title: 'Signature Jammu Harvest Bowls',
-    repeatCount: 2, // Extended duration: 2 full seamless cycles (~16s total)
-    holdAtEndMs: 0,
-  },
-];
+import { useEffect, useState, useMemo } from 'react';
+import { useAuth } from '../context/AuthContext';
+import { formatINR } from '../utils/priceCalculator';
+import {
+  selectCategoryShowcaseGroups,
+  type HeroCategoryGroup,
+  type HeroShowcaseProduct,
+} from '../utils/heroShowcase';
 
 interface HeroVideoProps {
   onExplore: () => void;
   onRequestOrder: () => void;
 }
 
+const FALLBACK_SHOWCASE: HeroShowcaseProduct = {
+  productId: 'kesar',
+  name: 'Kesar (Saffron)',
+  categoryKey: 'saffron',
+  categoryLabel: 'Saffron',
+  origin: 'Pampore Kashmiri Fields',
+  caption: 'Pure A++ Kashmiri Mongra crimson threads graded by hand',
+  price: 357,
+  unitLabel: 'g',
+  comparisonCost: 357000,
+  image: '/assets/products/kesar.webp',
+  fallbackImage: '/assets/products/kesar.jpg',
+};
+
+const FALLBACK_GROUP: HeroCategoryGroup = {
+  categoryKey: 'saffron',
+  categoryLabel: 'Saffron',
+  topProduct: FALLBACK_SHOWCASE,
+  variants: [FALLBACK_SHOWCASE],
+};
+
+function ArrowRightGlyph({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M5 12h14" />
+      <path d="m13 6 6 6-6 6" />
+    </svg>
+  );
+}
+
+function LeafOriginGlyph({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M19 5c-7 0-12 4.5-12 11.5 0 .8.1 1.7.3 2.5C14.5 19 19 14 19 5Z" />
+      <path d="M5 19c2.5-3 6-6 10-8" />
+    </svg>
+  );
+}
+
+function ShieldSealGlyph({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M12 3 4.5 6.2v5.4c0 4.6 3.1 8.6 7.5 9.9 4.4-1.3 7.5-5.3 7.5-9.9V6.2L12 3Z" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
+function BloomCrestGlyph({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M12 3c1.8 2.4 2.7 5 2.7 7.5 0 2.5-1.2 4.5-2.7 4.5s-2.7-2-2.7-4.5C9.3 8 10.2 5.4 12 3Z" />
+      <path d="M5 9.5c2.6.5 4.9 1.9 6.2 4.2-.8 2.2-2.8 3.6-4.7 3.2-1.8-.4-2.5-3.4-1.5-7.4Z" />
+      <path d="M19 9.5c-2.6.5-4.9 1.9-6.2 4.2.8 2.2 2.8 3.6 4.7 3.2 1.8-.4 2.5-3.4 1.5-7.4Z" />
+      <path d="M7 20.5h10" />
+    </svg>
+  );
+}
+
+function HeroLotusFlourish() {
+  return (
+    <svg
+      viewBox="0 0 420 34"
+      fill="none"
+      className="w-full max-w-[360px] sm:max-w-[420px] h-auto mx-auto mt-1.5 select-none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="rh-slogan-flourish-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="var(--rh-hero-heading-from)" stopOpacity="0" />
+          <stop offset="22%" stopColor="var(--rh-hero-heading-mid)" stopOpacity="0.95" />
+          <stop offset="50%" stopColor="var(--rh-hero-heading-from)" stopOpacity="1" />
+          <stop offset="78%" stopColor="var(--rh-hero-heading-mid)" stopOpacity="0.95" />
+          <stop offset="100%" stopColor="var(--rh-hero-heading-to)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {/* Left & Right Tapered Sweeping Wings */}
+      <path
+        d="M8 21C78 21 144 19 182 25C152 22 92 22 8 21Z"
+        fill="url(#rh-slogan-flourish-grad)"
+      />
+      <path
+        d="M412 21C342 21 276 19 238 25C268 22 328 22 412 21Z"
+        fill="url(#rh-slogan-flourish-grad)"
+      />
+      {/* Central 5-Petal Sculpted Lotus Crest */}
+      <path
+        d="M210 2C213.5 7.5 214.5 13 210 19.5C205.5 13 206.5 7.5 210 2Z"
+        fill="url(#rh-slogan-flourish-grad)"
+      />
+      <path
+        d="M198 7.5C203.5 9.5 206.8 14 207.8 20C202.2 18.2 198.2 13.8 198 7.5Z"
+        fill="url(#rh-slogan-flourish-grad)"
+      />
+      <path
+        d="M222 7.5C216.5 9.5 213.2 14 212.2 20C217.8 18.2 221.8 13.8 222 7.5Z"
+        fill="url(#rh-slogan-flourish-grad)"
+      />
+      <path
+        d="M189 15C195.2 14.5 200.8 17.5 204.5 22C198.2 22.5 192.2 19.8 189 15Z"
+        fill="url(#rh-slogan-flourish-grad)"
+      />
+      <path
+        d="M231 15C224.8 14.5 219.2 17.5 215.5 22C221.8 22.5 227.8 19.8 231 15Z"
+        fill="url(#rh-slogan-flourish-grad)"
+      />
+      {/* Bottom Diamond & Accent Dots */}
+      <path d="M210 23.5L213.5 27.5L210 31.5L206.5 27.5Z" fill="url(#rh-slogan-flourish-grad)" />
+      <circle cx="201" cy="25.5" r="1.4" fill="url(#rh-slogan-flourish-grad)" />
+      <circle cx="219" cy="25.5" r="1.4" fill="url(#rh-slogan-flourish-grad)" />
+    </svg>
+  );
+}
+
 export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps) {
-  const containerRef = useRef<HTMLElement>(null);
-  const videoRefA = useRef<HTMLVideoElement>(null);
-  const videoRefB = useRef<HTMLVideoElement>(null);
-  const videoContainerRef = useRef<HTMLDivElement>(null);
-  const heroContentRef = useRef<HTMLDivElement>(null);
-  const actTwoRef = useRef<HTMLDivElement>(null);
-  const actThreeRef = useRef<HTMLDivElement>(null);
+  const { products, categories } = useAuth();
 
-  const [isPlaying, setIsPlaying] = useState(true);
-  const activePlayerRef = useRef<'A' | 'B'>('A');
+  const categoryGroups = useMemo(() => {
+    const groups = selectCategoryShowcaseGroups(products, categories, 7);
+    return groups.length > 0 ? groups : [FALLBACK_GROUP];
+  }, [products, categories]);
 
-  // True dual-player additive cross-dissolve:
-  // Outgoing video stays solid underneath at 100% while incoming video fades in smoothly over 1200ms
-  const [opacityA, setOpacityA] = useState(1);
-  const [opacityB, setOpacityB] = useState(0);
-  const [zIndexA, setZIndexA] = useState(10);
-  const [zIndexB, setZIndexB] = useState(20);
+  const [selectedCategoryKey, setSelectedCategoryKey] = useState<string>(
+    categoryGroups[0].categoryKey
+  );
+  const [selectedProductId, setSelectedProductId] = useState<string>(
+    categoryGroups[0].topProduct.productId
+  );
+  const [imgSrcMap, setImgSrcMap] = useState<Record<string, string>>({});
 
-  const [currentIdx, setCurrentIdx] = useState(0);
-  const currentIdxRef = useRef(0);
-  const currentIterationRef = useRef(1); // 1-indexed: 1 .. repeatCount
-
-  // 5-second wait timer when product display video finishes
-  const waitingTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const isWaitingAtEndRef = useRef(false);
-  const isCrossfadingRef = useRef(false);
-
-  // Helper to determine which video should be loaded next on the standby player
-  const getUpcomingUrl = (idx: number, iteration: number) => {
-    const item = HERO_PLAYLIST[idx];
-    if (iteration <= item.repeatCount) {
-      return item.url;
-    }
-    const followingIdx = (idx + 1) % HERO_PLAYLIST.length;
-    return HERO_PLAYLIST[followingIdx].url;
-  };
-
-  // Standby player initially does not download to save ~7MB network bandwidth on initial page load
-  const [srcA, setSrcA] = useState(HERO_PLAYLIST[0].url);
-  const [srcB, setSrcB] = useState<string>('');
-
-  // Perform a smooth 1200ms faded transition to the specified video and iteration
-  const executeSmoothCrossfade = (nextIdx: number, nextIteration: number) => {
-    if (isCrossfadingRef.current) return;
-    isCrossfadingRef.current = true;
-
-    // Clear any pending 5-second wait timer
-    if (waitingTimerRef.current) {
-      clearTimeout(waitingTimerRef.current);
-      waitingTimerRef.current = null;
-    }
-    isWaitingAtEndRef.current = false;
-
-    currentIdxRef.current = nextIdx;
-    setCurrentIdx(nextIdx);
-    currentIterationRef.current = nextIteration;
-
-    const currentPlayer = activePlayerRef.current;
-    const nextPlayer: 'A' | 'B' = currentPlayer === 'A' ? 'B' : 'A';
-    const upcomingUrl = getUpcomingUrl(nextIdx, nextIteration);
-
-    if (nextPlayer === 'B' && srcB !== upcomingUrl) {
-      setSrcB(upcomingUrl);
-    } else if (nextPlayer === 'A' && srcA !== upcomingUrl) {
-      setSrcA(upcomingUrl);
-    }
-
-    const currentVideoEl = currentPlayer === 'A' ? videoRefA.current : videoRefB.current;
-    const nextVideoEl = nextPlayer === 'B' ? videoRefB.current : videoRefA.current;
-
-    // Put incoming video on the top layer
-    if (nextPlayer === 'B') {
-      setZIndexB(20);
-      setZIndexA(10);
-    } else {
-      setZIndexA(20);
-      setZIndexB(10);
-    }
-
-    if (nextVideoEl) {
-      nextVideoEl.currentTime = 0;
-      nextVideoEl.playbackRate = 1.0;
-      nextVideoEl.play().catch(() => { });
-    }
-
-    // Smoothly dissolve in incoming video (1200ms cubic-bezier transition)
-    if (nextPlayer === 'B') {
-      setOpacityB(1);
-    } else {
-      setOpacityA(1);
-    }
-
-    activePlayerRef.current = nextPlayer;
-
-    // Once the smooth crossfade finishes (1200ms), finalize standby player
-    setTimeout(() => {
-      if (currentVideoEl) {
-        currentVideoEl.pause();
-        currentVideoEl.currentTime = 0;
-      }
-
-      // Hide retired player and swap layers so next transition is ready
-      if (nextPlayer === 'B') {
-        setOpacityA(0);
-        setZIndexB(10); // B is now base layer
-        setZIndexA(20); // A is now standby top layer
-      } else {
-        setOpacityB(0);
-        setZIndexA(10); // A is now base layer
-        setZIndexB(20); // B is now standby top layer
-      }
-
-      // Preload next upcoming video on the newly idle standby player
-      const upcomingUrl = getUpcomingUrl(nextIdx, nextIteration + 1);
-      if (nextPlayer === 'B') {
-        setSrcA(upcomingUrl);
-      } else {
-        setSrcB(upcomingUrl);
-      }
-
-      isCrossfadingRef.current = false;
-    }, 1200);
-  };
-
-  // Advance to next cycle or next video
-  const advanceToNextOrRepeat = () => {
-    if (isCrossfadingRef.current || isWaitingAtEndRef.current) return;
-
-    const currentItem = HERO_PLAYLIST[currentIdxRef.current];
-    let nextIdx = currentIdxRef.current;
-    let nextIteration = currentIterationRef.current + 1;
-
-    // If all repeats of current video are complete, advance to next video
-    if (nextIteration > currentItem.repeatCount) {
-      nextIdx = (currentIdxRef.current + 1) % HERO_PLAYLIST.length;
-      nextIteration = 1;
-    }
-
-    executeSmoothCrossfade(nextIdx, nextIteration);
-  };
-
-  // Called when video finishes playback
-  const handleVideoEnded = () => {
-    if (isCrossfadingRef.current || isWaitingAtEndRef.current) return;
-    const currentItem = HERO_PLAYLIST[currentIdxRef.current];
-
-    // For product display video: wait for 5 seconds on final frame, then smooth faded transition!
-    if (currentItem.holdAtEndMs && currentItem.holdAtEndMs > 0) {
-      isWaitingAtEndRef.current = true;
-      const currentVideoEl = activePlayerRef.current === 'A' ? videoRefA.current : videoRefB.current;
-      if (currentVideoEl) {
-        currentVideoEl.pause();
-      }
-      if (waitingTimerRef.current) clearTimeout(waitingTimerRef.current);
-      waitingTimerRef.current = setTimeout(() => {
-        isWaitingAtEndRef.current = false;
-        waitingTimerRef.current = null;
-        advanceToNextOrRepeat();
-      }, currentItem.holdAtEndMs);
-    } else {
-      advanceToNextOrRepeat();
-    }
-  };
-
-  // Allow clicking on a chapter pill to jump directly to any video
-  const handleSelectVideo = (targetIdx: number) => {
-    if (isCrossfadingRef.current) return;
-    if (targetIdx === currentIdxRef.current && currentIterationRef.current === 1 && !isWaitingAtEndRef.current) return;
-
-    if (waitingTimerRef.current) {
-      clearTimeout(waitingTimerRef.current);
-      waitingTimerRef.current = null;
-    }
-    isWaitingAtEndRef.current = false;
-
-    const currentPlayer = activePlayerRef.current;
-    const nextPlayer: 'A' | 'B' = currentPlayer === 'A' ? 'B' : 'A';
-    const targetUrl = HERO_PLAYLIST[targetIdx].url;
-
-    if (nextPlayer === 'B') {
-      setSrcB(targetUrl);
-    } else {
-      setSrcA(targetUrl);
-    }
-
-    setTimeout(() => {
-      executeSmoothCrossfade(targetIdx, 1);
-    }, 40);
-  };
-
+  // Keep category & active product selection synced whenever live products resolve from API
   useEffect(() => {
-    const videoA = videoRefA.current;
-    const videoB = videoRefB.current;
-    const container = containerRef.current;
-    if (!videoA || !videoB || !container) return;
-
-    let ctx: gsap.Context | null = null;
-    let animId: number;
-
-    videoA.playbackRate = 1.0;
-    videoB.playbackRate = 1.0;
-
-    const startActive = () => {
-      const active = activePlayerRef.current === 'A' ? videoA : videoB;
-      active.playbackRate = 1.0;
-      active.play().then(() => setIsPlaying(true)).catch(() => { });
-    };
-
-    startActive();
-
-    // Continuous loop crossfade monitor:
-    // Seamlessly handles 5-second wait when product display video ends and smooth faded transition
-    const monitorLoopCrossfade = () => {
-      const current = activePlayerRef.current === 'A' ? videoA : videoB;
-
-      if (current && current.duration > 0 && !current.paused && !isWaitingAtEndRef.current && !isCrossfadingRef.current) {
-        const timeLeft = current.duration - current.currentTime;
-        const currentItem = HERO_PLAYLIST[currentIdxRef.current];
-
-        // Just-in-time buffering: load standby video source only 2.5s before transition
-        if (timeLeft <= 2.5) {
-          const upcoming = getUpcomingUrl(currentIdxRef.current, currentIterationRef.current + 1);
-          if (activePlayerRef.current === 'A' && !srcB) {
-            setSrcB(upcoming);
-          } else if (activePlayerRef.current === 'B' && !srcA) {
-            setSrcA(upcoming);
-          }
-        }
-
-        if (currentItem.holdAtEndMs && currentItem.holdAtEndMs > 0) {
-          // Product display video: pause on end frame and wait for 5 seconds
-          if (timeLeft <= 0.05 || current.ended) {
-            handleVideoEnded();
-          }
-        } else {
-          // Normal continuous videos: initiate smooth faded transition 0.45s before end
-          if (timeLeft <= 0.45 && timeLeft > 0) {
-            advanceToNextOrRepeat();
-          }
-        }
-      }
-
-      animId = requestAnimationFrame(monitorLoopCrossfade);
-    };
-
-    animId = requestAnimationFrame(monitorLoopCrossfade);
-
-    const initScrollTrigger = () => {
-      videoA.playbackRate = 1.0;
-      videoB.playbackRate = 1.0;
-
-      if (ctx) ctx.revert();
-
-      ctx = gsap.context(() => {
-        // Master GSAP ScrollTrigger Timeline
-        // Pins the hero container for scroll so narrative texts transition smoothly,
-        // while the background video plays continuously with seamless crossfade looping
-        const tl = gsap.timeline({
-          scrollTrigger: {
-            trigger: container,
-            start: 'top top',
-            end: '+=180%',
-            pin: true,
-            scrub: 0.8,
-            anticipatePin: 1
-          }
-        });
-
-        // 1. Subtle camera depth zoom on video container as user scrolls through
-        if (videoContainerRef.current) {
-          tl.to(videoContainerRef.current, {
-            scale: 1.10,
-            ease: 'power1.inOut',
-            duration: 1
-          }, 0);
-        }
-
-        // 2. Act I (Opening Hero Title): Fades out smoothly with gentle upward float
-        if (heroContentRef.current) {
-          tl.to(heroContentRef.current, {
-            autoAlpha: 0,
-            y: -50,
-            scale: 0.96,
-            ease: 'power2.inOut',
-            duration: 0.28
-          }, 0.04);
-        }
-
-        // 3. Act II (Act I • The Himalayan Foothill Harvest):
-        // Silky smooth entrance from 0.28 to 0.46, stays beautifully pinned, then dissolves smoothly out from 0.58 to 0.72
-        if (actTwoRef.current) {
-          tl.fromTo(actTwoRef.current, {
-            autoAlpha: 0,
-            y: 40,
-            scale: 0.96
-          }, {
-            autoAlpha: 1,
-            y: 0,
-            scale: 1,
-            ease: 'power2.out',
-            duration: 0.20
-          }, 0.28);
-
-          tl.to(actTwoRef.current, {
-            autoAlpha: 0,
-            y: -40,
-            scale: 0.96,
-            ease: 'power2.in',
-            duration: 0.16
-          }, 0.58);
-        }
-
-        // 4. Act III (The Journey Begins / Selection Finale):
-        // Silky entrance from 0.70 to 0.86, remains fully interactive and visible through 1.0
-        if (actThreeRef.current) {
-          tl.fromTo(actThreeRef.current, {
-            autoAlpha: 0,
-            y: 40,
-            scale: 0.96
-          }, {
-            autoAlpha: 1,
-            y: 0,
-            scale: 1,
-            ease: 'power2.out',
-            duration: 0.22
-          }, 0.70);
-        }
-      }, container);
-
-      ScrollTrigger.refresh();
-    };
-
-    if (videoA.readyState >= 1) {
-      initScrollTrigger();
-    } else {
-      videoA.addEventListener('loadedmetadata', initScrollTrigger, { once: true });
-      videoA.addEventListener('canplay', initScrollTrigger, { once: true });
+    const matchedGroup =
+      categoryGroups.find(g => g.categoryKey === selectedCategoryKey) ?? categoryGroups[0];
+    if (matchedGroup.categoryKey !== selectedCategoryKey) {
+      setSelectedCategoryKey(matchedGroup.categoryKey);
     }
-
-    videoA.load();
-    videoB.load();
-
-    return () => {
-      cancelAnimationFrame(animId);
-      if (waitingTimerRef.current) {
-        clearTimeout(waitingTimerRef.current);
-      }
-      videoA.removeEventListener('loadedmetadata', initScrollTrigger);
-      videoA.removeEventListener('canplay', initScrollTrigger);
-      if (ctx) ctx.revert();
-    };
-  }, []);
-
-  // Manual play/pause fallback toggle with original speed maintained
-  const handleTogglePlay = () => {
-    const active = activePlayerRef.current === 'A' ? videoRefA.current : videoRefB.current;
-    if (!active) return;
-    if (active.paused && !isWaitingAtEndRef.current) {
-      active.playbackRate = 1.0;
-      active.play().then(() => setIsPlaying(true)).catch(() => { });
-    } else {
-      videoRefA.current?.pause();
-      videoRefB.current?.pause();
-      setIsPlaying(false);
+    if (!matchedGroup.variants.some(v => v.productId === selectedProductId)) {
+      setSelectedProductId(matchedGroup.topProduct.productId);
     }
+  }, [categoryGroups, selectedCategoryKey, selectedProductId]);
+
+  const activeGroup =
+    categoryGroups.find(g => g.categoryKey === selectedCategoryKey) ?? categoryGroups[0];
+
+  const activeItem =
+    activeGroup.variants.find(item => item.productId === selectedProductId) ??
+    activeGroup.topProduct;
+
+  const activeImageSrc = imgSrcMap[activeItem.productId] || activeItem.image;
+
+  const handleStoryScroll = () => {
+    const storyEl = document.getElementById('story');
+    if (storyEl) {
+      storyEl.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    onExplore();
   };
 
   return (
     <section
-      ref={containerRef}
-      className="relative w-full h-screen min-h-[640px] flex items-center justify-center overflow-hidden bg-[#0d0805]"
+      id="hero"
+      aria-label="Seth And Sons DryFruits Featured Showcase"
+      className="relative w-full overflow-hidden bg-[var(--rh-bg-primary)] text-[var(--rh-text-primary)] pt-24 pb-16 sm:pt-32 sm:pb-24 rh-theme-surface"
     >
-      {/* Background Cinematic Video with smooth 1200ms faded transitions and 5s product display hold */}
+      {/* Subtle architectural dot matrix & warm radial ambiance */}
       <div
-        ref={videoContainerRef}
-        className="absolute inset-0 w-full h-full overflow-hidden select-none will-change-transform"
-      >
-        <video
-          ref={videoRefA}
-          src={srcA}
-          poster="/assets/products/hero_poster.webp"
-          autoPlay
-          muted
-          playsInline
-          preload="metadata"
-          onEnded={handleVideoEnded}
-          style={{
-            opacity: opacityA,
-            zIndex: zIndexA,
-            transition: 'opacity 1200ms cubic-bezier(0.4, 0, 0.2, 1)',
-          }}
-          className="absolute inset-0 w-full h-full object-cover brightness-[0.88] contrast-[1.04]"
-        />
-        <video
-          ref={videoRefB}
-          src={srcB || undefined}
-          poster="/assets/products/hero_poster.webp"
-          muted
-          playsInline
-          preload="none"
-          onEnded={handleVideoEnded}
-          style={{
-            opacity: opacityB,
-            zIndex: zIndexB,
-            transition: 'opacity 1200ms cubic-bezier(0.4, 0, 0.2, 1)',
-          }}
-          className="absolute inset-0 w-full h-full object-cover brightness-[0.88] contrast-[1.04]"
-        />
-
-        {/* Luminous Natural Filmic Scrim - Clean, seamless, without dark radial center box */}
-        <div className="absolute inset-0 bg-gradient-to-b from-[#0d0805]/65 via-transparent to-[#0d0805]/70 pointer-events-none z-20" />
-      </div>
-
-      {/* Act I: Primary Hero Title & Intro (0% to 30% scroll) - Majestic Golden Typography */}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rh-hero-texture opacity-40"
+      />
       <div
-        ref={heroContentRef}
-        className="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center flex flex-col items-center will-change-transform pt-14 sm:pt-6 pb-20 sm:pb-0"
-      >
-        <h1 className="font-serif text-3xl sm:text-6xl md:text-7xl lg:text-[5.5rem] xl:text-8xl font-normal tracking-tight leading-[1.08] max-w-5xl text-balance">
-          <span className="bg-gradient-to-r from-[#fffbf0] via-[#dfc471] to-[#b99225] bg-clip-text text-transparent drop-shadow-[0_4px_28px_rgba(0,0,0,0.98)]">
-            Nature’s Finest.
-          </span>{' '}
-          <span className="italic block font-serif font-light mt-1.5 sm:mt-3 bg-gradient-to-r from-[#ffe8a3] via-[#f7d983] to-[#dfc471] bg-clip-text text-transparent drop-shadow-[0_4px_28px_rgba(0,0,0,0.98)]">
-            Delivered with Love.
-          </span>
-        </h1>
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 right-0 w-[520px] h-[520px] rounded-full opacity-25"
+        style={{
+          background:
+            'radial-gradient(circle, var(--rh-accent-secondary) 0%, transparent 70%)',
+        }}
+      />
 
-        <span className="inline-block mt-3 px-2 py-1 text-[#1a1a1a] bg-gradient-to-r from-[#d4af37] via-[#f5d989] to-[#d4af37] rounded-full text-xs sm:text-sm font-semibold tracking-wide shadow-[0_2px_10px_rgba(212,175,55,0.4)]">
-          Special 25% Off on All Products for Surat Customers
-        </span>
-
-        <div className="mt-6 sm:mt-11 flex flex-col sm:flex-row items-center gap-2.5 sm:gap-5 w-full sm:w-auto">
-          <button
-            onClick={onRequestOrder}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 sm:px-9 py-3 sm:py-4 rounded-full text-xs sm:text-sm font-bold tracking-wider uppercase bg-gradient-to-r from-[#dfc471] via-[#faeaad] to-[#c79d2b] text-[#1c120c] hover:brightness-110 shadow-2xl shadow-[#dfc471]/35 hover:shadow-[#dfc471]/60 transition-all duration-300 hover:scale-[1.03] active:scale-[0.98] cursor-pointer"
-          >
-            <span><i>Catalog</i></span>
-            <ArrowRight className="w-4 h-4 text-[#1c120c]" />
-          </button>
-
-          <button
-            onClick={onExplore}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 sm:px-9 py-3 sm:py-4 rounded-full text-xs sm:text-sm font-medium tracking-wider uppercase text-[#faebd0] bg-[#1c120c]/60 hover:bg-[#dfc471]/20 border border-[#dfc471]/60 hover:border-[#dfc471] backdrop-blur-md transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] cursor-pointer shadow-xl drop-shadow"
-          >
-            <span>Explore Collection</span>
-          </button>
-
-          <Link
-            to="/customer-service"
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 sm:px-7 py-3 sm:py-4 rounded-full text-xs sm:text-sm font-medium tracking-wider uppercase text-[#dfc471] bg-[#1c120c]/75 hover:bg-[#2a1d14] border border-[#dfc471]/45 hover:border-[#dfc471] backdrop-blur-md transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] shadow-xl drop-shadow"
-          >
-            <LifeBuoy className="w-4 h-4 text-[#dfc471]" />
-            <span>Customer Service</span>
-          </Link>
-        </div>
-      </div>
-
-      {/* Act II: Mid-Scroll Terroir Narrative Reveal (35% to 65% scroll) - Golden Text without black background box */}
-      <div
-        ref={actTwoRef}
-        className="absolute inset-x-4 max-w-4xl mx-auto z-15 text-center pointer-events-none opacity-0 will-change-transform px-4"
-      >
-        <div className="flex flex-col items-center">
-          <span className="text-xs sm:text-[13px] font-sans tracking-[0.3em] text-[#f5d681] uppercase font-semibold block mb-3 drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
-            Act I • The Himalayan Foothill Harvest
-          </span>
-          <h2 className="font-serif text-3xl sm:text-5xl md:text-6xl font-normal tracking-tight leading-[1.15] max-w-3xl text-balance">
-            <span className="bg-gradient-to-r from-[#fffbf0] via-[#dfc471] to-[#b99225] bg-clip-text text-transparent drop-shadow-[0_4px_24px_rgba(0,0,0,0.95)]">
-              Hand-Cracked Kernels.
-            </span>{' '}
-            <span className="italic block font-serif font-light mt-1 sm:mt-2 bg-gradient-to-r from-[#ffe8a3] via-[#f7d983] to-[#dfc471] bg-clip-text text-transparent drop-shadow-[0_4px_24px_rgba(0,0,0,0.95)]">
-              Zero Bleaching. Pure Terroir.
-            </span>
-          </h2>
-          <p className="mt-5 text-base sm:text-lg md:text-xl text-[#faebd0] max-w-2xl font-sans font-normal leading-relaxed text-balance drop-shadow-[0_2px_12px_rgba(0,0,0,0.95)]">
-            As you scroll through our signature bowls, witness the ivory radiance of Jumbo W-240 Cashews, in-shell Mamra Badam rich in natural oil, and solar-cured Kishtwar walnuts.
-          </p>
-        </div>
-      </div>
-
-      {/* Act III: Finale & Transition into Collection (70% to 100% scroll) - Golden Text without black background box */}
-      <div
-        ref={actThreeRef}
-        className="absolute inset-x-4 max-w-3xl mx-auto z-15 text-center pointer-events-auto opacity-0 will-change-transform px-4"
-      >
-        <div className="flex flex-col items-center">
-          <span className="text-xs sm:text-[13px] font-sans tracking-[0.3em] text-[#f5d681] uppercase font-semibold block mb-3 drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
-            The Journey Begins
-          </span>
-          <h3 className="font-serif text-3xl sm:text-5xl md:text-6xl font-normal leading-tight max-w-2xl text-balance">
-            <span className="bg-gradient-to-r from-[#fffbf0] via-[#dfc471] to-[#b99225] bg-clip-text text-transparent drop-shadow-[0_4px_24px_rgba(0,0,0,0.95)]">
-              Experience the Complete Jammu Harvest
-            </span>
-          </h3>
-          <p className="mt-4 text-base sm:text-lg text-[#faebd0] max-w-xl font-sans font-normal leading-relaxed text-balance drop-shadow-[0_2px_12px_rgba(0,0,0,0.95)]">
-            Continue scrolling to explore each signature dry fruit batch with authentic pricing and provenance.
-          </p>
-          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4 w-full sm:w-auto">
-            <button
-              onClick={onExplore}
-              className="w-full sm:w-auto px-8 py-3.5 rounded-full text-xs sm:text-sm font-semibold uppercase tracking-wider bg-gradient-to-r from-[#dfc471] via-[#fcedb3] to-[#dfc471] text-[#1c120c] hover:brightness-110 shadow-2xl shadow-[#dfc471]/35 hover:scale-[1.03] active:scale-[0.98] transition-all cursor-pointer font-bold"
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          {/* Left Column: Editorial Headline, Copy, Highest-Cost Category Pills & CTAs */}
+          <div className="lg:col-span-6 space-y-6 flex flex-col items-center text-center lg:items-start lg:text-left">
+            <div
+              className="rh-hero-enter inline-flex items-center gap-2 rounded-full border border-[var(--rh-border)] bg-[var(--rh-card-bg)] px-3 py-1 rh-theme-surface"
+              style={{ animationDelay: '40ms' }}
             >
-              Browse All 6 Products
-            </button>
-            <button
-              onClick={onRequestOrder}
-              className="w-full sm:w-auto px-8 py-3.5 rounded-full text-xs sm:text-sm font-semibold uppercase tracking-wider text-[#faebd0] bg-[#dfc471]/15 hover:bg-[#dfc471]/30 border border-[#dfc471]/80 backdrop-blur-sm shadow-xl hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
-            >
-              Request Order Now
-            </button>
-          </div>
-        </div>
-      </div>
+              <BloomCrestGlyph className="w-4 h-4 text-[var(--rh-accent-ink)] shrink-0" />
+              <span className="caption-3 uppercase tracking-widest text-[var(--rh-accent-ink)]">
+                Seth And Sons DryFruits
+              </span>
+            </div>
 
-      {/* Floating Manual Play/Pause & Status */}
-      <div className="absolute bottom-4 sm:bottom-8 left-3 sm:left-10 z-20 flex items-center gap-2 sm:gap-3">
-        <button
-          onClick={handleTogglePlay}
-          className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-[#1c120c]/85 border border-[#dfc471]/40 text-[#dfc471] hover:text-[#0d0805] hover:bg-[#dfc471] backdrop-blur-md transition-all shadow-xl cursor-pointer flex items-center justify-center"
-          title={isPlaying ? 'Pause video' : 'Play video'}
-          aria-label={isPlaying ? 'Pause video' : 'Play video'}
-        >
-          {isPlaying ? <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
-        </button>
-
-        {/* Video Chapter Indicator & Interactive Pills */}
-        <div className="flex items-center gap-2 sm:gap-2.5 bg-[#1c120c]/85 backdrop-blur-md px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full border border-[#dfc471]/35 shadow-xl">
-          <div className="flex items-center gap-1">
-            {HERO_PLAYLIST.map((item, i) => (
-              <button
-                key={i}
-                onClick={() => handleSelectVideo(i)}
-                className="py-1.5 sm:py-2 px-1 cursor-pointer flex items-center justify-center"
-                title={`Switch to: ${item.title}`}
-                aria-label={`Switch to: ${item.title}`}
+            <div className="rh-hero-enter w-fit max-w-full mx-auto lg:mx-0 text-center" style={{ animationDelay: '100ms' }}>
+              <h1
+                lang="hi"
+                className="rh-hero-slogan-display rh-hero-heading-gradient tracking-normal leading-[1.32] sm:leading-[1.22] text-[1.85rem] sm:text-[2.65rem] lg:text-[2.95rem]"
               >
-                <span
-                  className={`h-1.5 sm:h-2 rounded-full transition-all duration-300 block ${currentIdx === i
-                    ? 'w-5 sm:w-6 bg-[#dfc471] shadow-[0_0_8px_rgba(223,196,113,0.6)]'
-                    : 'w-2 sm:w-2.5 bg-[#dfc471]/30 hover:bg-[#dfc471]/60'
-                    }`}
-                />
+                <span className="block">कुदरत का अनमोल उपहार,</span>
+                <span className="block mt-0.5 text-[0.9em]">आपके अपनों के नाम।</span>
+              </h1>
+              <HeroLotusFlourish />
+            </div>
+
+            <p
+              className="rh-hero-enter body-2 max-w-[680px] text-[var(--rh-text-secondary)]"
+              style={{ animationDelay: '160ms' }}
+            >
+              Discover carefully selected premium dry fruits, authentic saffron, and exceptional ingredients, brought to you with a commitment to quality and tradition.
+            </p>
+
+            {/* Interactive Highest-Cost Category Pills */}
+            <div
+              className="rh-hero-enter flex flex-wrap justify-center lg:justify-start gap-2"
+              style={{ animationDelay: '210ms' }}
+              role="group"
+              aria-label="Top value product categories"
+            >
+              {categoryGroups.map(group => {
+                const isSelected = activeGroup.categoryKey === group.categoryKey;
+                return (
+                  <button
+                    key={group.categoryKey}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategoryKey(group.categoryKey);
+                      setSelectedProductId(group.topProduct.productId);
+                    }}
+                    aria-pressed={isSelected}
+                    className={`caption-3 px-3 py-1 rounded-full border rh-motion-transform rh-theme-surface cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rh-accent-primary)] ${isSelected
+                      ? 'bg-[var(--rh-btn-bg)] text-[var(--rh-btn-text)] border-[var(--rh-btn-bg)]'
+                      : 'bg-[var(--rh-card-bg)] text-[var(--rh-text-primary)] border-[var(--rh-border)] hover:border-[var(--rh-accent-primary)]'
+                      }`}
+                  >
+                    {group.categoryLabel}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Primary & Secondary CTAs */}
+            <div
+              className="rh-hero-enter flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-2"
+              style={{ animationDelay: '260ms' }}
+            >
+              <button
+                type="button"
+                onClick={onExplore}
+                className="button-md inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 bg-[var(--rh-btn-bg)] text-[var(--rh-btn-text)] hover:opacity-92 active:scale-[0.98] rh-motion-transform rh-theme-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rh-accent-primary)]"
+                style={{ boxShadow: 'var(--rh-shadow-card)' }}
+              >
+                <span>Explore Collection</span>
+                <ArrowRightGlyph className="w-4 h-4" />
               </button>
-            ))}
+
+              <button
+                type="button"
+                onClick={handleStoryScroll}
+                className="button-md inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 bg-[var(--rh-card-bg)] text-[var(--rh-text-primary)] border border-[var(--rh-border)] hover:border-[var(--rh-accent-primary)] active:scale-[0.98] rh-motion-transform rh-theme-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rh-accent-primary)]"
+              >
+                <span>Discover Our Story</span>
+              </button>
+            </div>
+
+            {/* Trust Indicators Row + Bespoke Link */}
+            <div
+              className="rh-hero-enter pt-4 w-full max-w-xs sm:max-w-none grid grid-cols-1 sm:grid-cols-3 gap-4 text-left"
+              style={{ animationDelay: '320ms' }}
+            >
+              <div className="flex items-start gap-3">
+                <span className="p-2 rounded-lg bg-[var(--rh-bg-secondary)] border border-[var(--rh-border)] text-[var(--rh-accent-ink)] shrink-0">
+                  <LeafOriginGlyph className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="title-4 text-[var(--rh-text-primary)] font-semibold">Single Origin</div>
+                  <div className="caption-4 text-[var(--rh-text-secondary)]">
+                    Selected harvest lots
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <span className="p-2 rounded-lg bg-[var(--rh-bg-secondary)] border border-[var(--rh-border)] text-[var(--rh-accent-ink)] shrink-0">
+                  <ShieldSealGlyph className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="title-4 text-[var(--rh-text-primary)] font-semibold">Sealed Fresh</div>
+                  <div className="caption-4 text-[var(--rh-text-secondary)]">
+                    Graded prior to pack
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <span className="p-2 rounded-lg bg-[var(--rh-bg-secondary)] border border-[var(--rh-border)] text-[var(--rh-accent-ink)] shrink-0">
+                  <BloomCrestGlyph className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="title-4 text-[var(--rh-text-primary)] font-semibold">Family Legacy</div>
+                  <div className="caption-4 text-[var(--rh-text-secondary)]">
+                    Jammu Dry Fruit Mandi
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="rh-hero-enter" style={{ animationDelay: '360ms' }}>
+              <button
+                type="button"
+                onClick={onRequestOrder}
+                className="caption-1 font-semibold inline-flex items-center gap-2 text-[var(--rh-accent-ink)] hover:text-[var(--rh-text-primary)] rh-theme-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rh-accent-primary)] rounded-lg py-1"
+              >
+                <span>Arrange bespoke wedding hampers or bulk supply</span>
+                <ArrowRightGlyph className="w-4 h-4" />
+              </button>
+            </div>
           </div>
-          <span className="text-[11px] text-[#ecdda7] font-sans font-medium hidden sm:inline tracking-wide">
-            {HERO_PLAYLIST[currentIdx].title}
-          </span>
+
+          {/* Right Column: Real Product Visual Showcase (Highest-Cost Categories) */}
+          <div className="lg:col-span-6">
+            <div
+              className="rh-hero-enter relative max-w-md lg:max-w-[440px] xl:max-w-[460px] mx-auto lg:ml-auto"
+              style={{ animationDelay: '180ms' }}
+            >
+              {/* Floating Top Category Reserve Indicator */}
+              <div
+                className="hidden sm:flex rh-float-slow items-center gap-2 rounded-xl border border-[var(--rh-border)] bg-[var(--rh-card-bg)] px-3 py-1.5 mb-2.5 w-fit rh-theme-surface"
+                style={{ boxShadow: 'var(--rh-shadow-card)' }}
+              >
+                <span className="w-2 h-2 rounded-full bg-[var(--rh-accent-ink)]" />
+                <span className="caption-3 text-[var(--rh-text-primary)]">
+                  {activeItem.categoryLabel} Reserve · {formatINR(activeItem.price)} / {activeItem.unitLabel}
+                </span>
+              </div>
+
+              {/* Outer Card Frame: rounded-2xl (16px) with p-2 (8px) -> inner media rounded-lg (8px) */}
+              <div
+                className="rounded-2xl p-2 bg-[var(--rh-card-bg)] border border-[var(--rh-border)] rh-theme-surface"
+                style={{ boxShadow: 'var(--rh-shadow-soft)' }}
+              >
+                <div className="relative aspect-[4/3] sm:aspect-[16/11] w-full overflow-hidden rounded-lg bg-[var(--rh-bg-secondary)]">
+                  <img
+                    src={activeImageSrc}
+                    alt={`${activeItem.name} (${activeItem.categoryLabel})`}
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setImgSrcMap(prev =>
+                        prev[activeItem.productId] === activeItem.fallbackImage
+                          ? prev
+                          : { ...prev, [activeItem.productId]: activeItem.fallbackImage }
+                      )
+                    }
+                    className="w-full h-full object-cover rh-motion-transform"
+                  />
+
+                  {/* Top left active category badge */}
+                  <div className="absolute top-3 left-3 z-10">
+                    <span
+                      className="caption-3 inline-flex items-center rounded-full px-3 py-1 backdrop-blur-md"
+                      style={{
+                        backgroundColor: 'rgba(16, 16, 15, 0.80)',
+                        color: '#F5F0E7',
+                        border: '1px solid rgba(198, 161, 91, 0.45)',
+                      }}
+                    >
+                      {activeItem.categoryLabel}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Inner Real Variant Switcher for the Selected Dry-Fruit Category */}
+                <div className="mt-2 rounded-xl p-1.5 bg-[var(--rh-bg-secondary)] border border-[var(--rh-border)] rh-theme-surface">
+                  <div className="flex items-center justify-between gap-2 px-1 pb-1.5 text-[11px]">
+                    <span className="font-semibold uppercase tracking-wider text-[var(--rh-accent-ink)]">
+                      {activeGroup.categoryLabel} Varieties ({activeGroup.variants.length})
+                    </span>
+                    <span className="truncate text-[var(--rh-text-secondary)]">
+                      {activeItem.name}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 max-h-[184px] overflow-y-auto pr-0.5">
+                    {activeGroup.variants.map(variant => {
+                      const isActive = activeItem.productId === variant.productId;
+                      return (
+                        <button
+                          key={variant.productId}
+                          type="button"
+                          onClick={() => {
+                            setSelectedProductId(variant.productId);
+                          }}
+                          aria-pressed={isActive}
+                          title={`${variant.name} — ${formatINR(variant.price)} / ${variant.unitLabel}`}
+                          className={`group rounded-lg p-1 text-left rh-motion-transform rh-theme-surface cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rh-accent-primary)] ${isActive
+                            ? 'bg-[var(--rh-card-bg)] border border-[var(--rh-accent-ink)] shadow-sm'
+                            : 'border border-transparent hover:bg-[var(--rh-card-bg)]'
+                            }`}
+                        >
+                          <div className="aspect-[4/3] w-full overflow-hidden rounded bg-[var(--rh-bg-primary)] mb-1">
+                            <img
+                              src={imgSrcMap[variant.productId] || variant.image}
+                              alt={variant.name}
+                              referrerPolicy="no-referrer"
+                              loading="eager"
+                              onError={() =>
+                                setImgSrcMap(prev =>
+                                  prev[variant.productId] === variant.fallbackImage
+                                    ? prev
+                                    : { ...prev, [variant.productId]: variant.fallbackImage }
+                                )
+                              }
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <span className="caption-3 block truncate text-[var(--rh-text-primary)]">
+                            {variant.name}
+                          </span>
+                          <span className="caption-5 block truncate text-[var(--rh-text-secondary)]">
+                            {formatINR(variant.price)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
-
-      {/* Animated Scroll Down Indicator */}
-      <button
-        onClick={onExplore}
-        className="absolute bottom-4 sm:bottom-8 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2 text-[#ecdda7]/80 hover:text-[#dfc471] transition-colors cursor-pointer group"
-        aria-label="Scroll to explore collection"
-      >
-        <span className="text-[9px] sm:text-[11px] tracking-[0.2em] sm:tracking-[0.25em] uppercase font-sans font-medium whitespace-nowrap">
-          Scroll to Explore Harvest
-        </span>
-        <ChevronDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-bounce text-[#dfc471]" />
-      </button>
     </section>
   );
 }

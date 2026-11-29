@@ -145,12 +145,13 @@ export default function ParallaxSection({ onRequestPurchase }: ParallaxSectionPr
       <div
         ref={bgTextRef}
         aria-hidden="true"
-        className="absolute top-12 left-0 whitespace-nowrap text-[12vw] font-display font-black text-[#ede4dc]/[0.025] select-none pointer-events-none will-change-transform"
+        data-watermark="true"
+        className="absolute top-6 left-0 z-0 whitespace-nowrap text-[12vw] font-display font-black text-[var(--rh-text-primary)] opacity-[0.04] select-none pointer-events-none will-change-transform"
       >
         SETH AND SONS DRYFRUITS • TOP SELLING • NATURE’S FINEST
       </div>
 
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="text-center max-w-3xl mx-auto mb-10 sm:mb-20">
           <div className="inline-flex items-center gap-2 text-xs font-sans font-medium tracking-[0.25em] uppercase text-[#dfc471] mb-3">
             <Sparkles className="w-3.5 h-3.5" />

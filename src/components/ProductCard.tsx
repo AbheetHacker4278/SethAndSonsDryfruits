@@ -46,7 +46,7 @@ export default function ProductCard({ product, onRequestPurchase, index }: Produ
       {/* Visual Header / Image Container */}
       <div className="relative aspect-square w-full overflow-hidden bg-[#1c120c]">
         {/* Subtle background glow */}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#150d09] via-transparent to-transparent z-10 opacity-70 group-hover:opacity-40 transition-opacity pointer-events-none" />
+        <div className="absolute inset-0 rh-media-scrim z-10 opacity-75 group-hover:opacity-45 transition-opacity pointer-events-none" />
 
         {/* Clean product image */}
         {!imageError && imgSrc ? (
@@ -100,7 +100,7 @@ export default function ProductCard({ product, onRequestPurchase, index }: Produ
 
         {/* Subtle Origin tag */}
         <div className="absolute top-3 left-3 sm:top-4 sm:left-4 z-20 pointer-events-none">
-          <span className="text-[11px] font-sans font-medium tracking-wider uppercase text-[#ecdda7] bg-[#0d0805]/80 backdrop-blur-md px-3 py-1 rounded-full border border-[#38281d]">
+          <span className="rh-media-pill text-[11px] font-sans font-medium tracking-wider uppercase text-[#ecdda7] bg-[#0d0805]/80 backdrop-blur-md px-3 py-1 rounded-full border border-[#38281d]">
             {product.origin}
           </span>
         </div>
@@ -108,7 +108,7 @@ export default function ProductCard({ product, onRequestPurchase, index }: Produ
         {/* Hindi traditional name subtly placed */}
         {product.hindiName && (
           <div className="absolute top-3 right-3 sm:top-4 sm:right-4 z-20 pointer-events-none">
-            <span className="text-xs font-serif text-[#dfc471]/70 bg-[#0d0805]/60 backdrop-blur-md px-2.5 py-1 rounded-md">
+            <span className="rh-media-pill text-xs font-serif text-[#dfc471]/70 bg-[#0d0805]/60 backdrop-blur-md px-2.5 py-1 rounded-md">
               {product.hindiName}
             </span>
           </div>

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Play, Pause, Volume2, VolumeX, Sparkles, ArrowRight, CheckCircle2, Eye } from 'lucide-react';
+import { Play, Pause, Sparkles, ArrowRight, CheckCircle2, Eye } from 'lucide-react';
 import ScrollReveal from './ScrollReveal';
 import { PRODUCTS, CatalogProduct, GUEST_HIDDEN_PRODUCT_IDS } from '../data/products';
 import { useAuth } from '../context/AuthContext';
@@ -22,7 +22,6 @@ export default function HarvestVideoShowcase({
 
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [isMuted, setIsMuted] = useState(true);
   const [progress, setProgress] = useState(0);
   const [isInView, setIsInView] = useState(false);
   const [userInteracted, setUserInteracted] = useState(false);
@@ -67,6 +66,8 @@ export default function HarvestVideoShowcase({
     const video = videoRef.current;
     if (!video) return;
 
+    video.muted = true;
+    video.defaultMuted = true;
     video.currentTime = 0;
     video.playbackRate = 1.0;
     const playPromise = video.play();
@@ -93,18 +94,11 @@ export default function HarvestVideoShowcase({
     if (!video) return;
     setUserInteracted(true);
     if (video.paused) {
-      video.play().then(() => setIsPlaying(true)).catch(() => {});
+      video.play().then(() => setIsPlaying(true)).catch(() => { });
     } else {
       video.pause();
       setIsPlaying(false);
     }
-  };
-
-  const toggleMute = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.muted = !video.muted;
-    setIsMuted(video.muted);
   };
 
   const posterImage = (currentProduct.image.startsWith('/assets/') && currentProduct.image.endsWith('.jpg'))
@@ -156,11 +150,10 @@ export default function HarvestVideoShowcase({
                     setUserInteracted(true);
                     setSelectedIndex(idx);
                   }}
-                  className={`shrink-0 flex items-center gap-2.5 px-4 sm:px-5 py-2.5 rounded-full text-xs font-medium tracking-wide transition-all cursor-pointer ${
-                    isSelected
-                      ? 'bg-gradient-to-r from-[#dfc471] via-[#faeaad] to-[#c79d2b] text-[#1c120c] font-bold shadow-xl shadow-[#dfc471]/30 scale-105'
-                      : 'bg-[#1c120c]/80 text-[#d5c4b4] hover:text-[#ede4dc] hover:bg-[#251a13] border border-[#38281d] hover:border-[#dfc471]/40'
-                  }`}
+                  className={`shrink-0 flex items-center gap-2.5 px-4 sm:px-5 py-2.5 rounded-full text-xs font-medium tracking-wide transition-all cursor-pointer ${isSelected
+                    ? 'bg-gradient-to-r from-[#dfc471] via-[#faeaad] to-[#c79d2b] text-[#1c120c] font-bold shadow-xl shadow-[#dfc471]/30 scale-105'
+                    : 'bg-[#1c120c]/80 text-[#d5c4b4] hover:text-[#ede4dc] hover:bg-[#251a13] border border-[#38281d] hover:border-[#dfc471]/40'
+                    }`}
                   aria-label={`Select harvest video for ${product.name}`}
                 >
                   <span className="w-2 h-2 rounded-full bg-current opacity-80" />
@@ -190,17 +183,25 @@ export default function HarvestVideoShowcase({
                   key={currentProduct.videoUrl}
                   src={isInView || userInteracted ? currentProduct.videoUrl : undefined}
                   poster={posterImage}
-                  preload="none"
+                  preload="auto"
                   autoPlay={isInView}
-                  muted={isMuted}
+                  muted
+                  loop={videoProducts.length <= 1}
                   playsInline
                   onTimeUpdate={handleTimeUpdate}
-                  onEnded={() => setSelectedIndex(prev => (prev + 1) % videoProducts.length)}
+                  onEnded={() => {
+                    if (videoProducts.length > 1) {
+                      setSelectedIndex(prev => (prev + 1) % videoProducts.length);
+                    } else if (videoRef.current) {
+                      videoRef.current.currentTime = 0;
+                      videoRef.current.play().catch(() => { });
+                    }
+                  }}
                   className="w-full h-full object-cover transform brightness-[0.92] contrast-[1.04]"
                 />
 
                 {/* Subtle Cinematic Vignette */}
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0d0805]/80 via-transparent to-[#0d0805]/30 pointer-events-none" />
+                <div className="absolute inset-0 rh-media-scrim pointer-events-none" />
 
                 {/* Big Center Play/Pause Indicator when paused */}
                 {!isPlaying && (
@@ -225,19 +226,7 @@ export default function HarvestVideoShowcase({
                     >
                       {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                     </button>
-                    <button
-                      onClick={toggleMute}
-                      className="p-2.5 rounded-full bg-[#1c120c]/85 hover:bg-[#dfc471] text-[#dfc471] hover:text-[#0d0805] border border-[#dfc471]/40 backdrop-blur-md transition-all shadow-xl cursor-pointer"
-                      title={isMuted ? 'Unmute' : 'Mute'}
-                      aria-label={isMuted ? 'Unmute' : 'Mute'}
-                    >
-                      {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                    </button>
                   </div>
-
-                  <span className="text-[11px] font-sans text-[#faebd0]/90 bg-[#0d0805]/80 px-3 py-1 rounded-full border border-[#38281d] truncate max-w-[200px] sm:max-w-xs">
-                    {currentProduct.name}
-                  </span>
                 </div>
 
                 {/* Hairline Progress Scrubber Line */}
@@ -337,46 +326,6 @@ export default function HarvestVideoShowcase({
                 )}
               </div>
             </div>
-          </div>
-        </ScrollReveal>
-
-        {/* 6 Miniature Motion Cards Row Below */}
-        <ScrollReveal delay={0.3} className="mt-8 sm:mt-12">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
-            {videoProducts.map((p, idx) => {
-              const isSelected = selectedIndex === idx;
-              return (
-                <div
-                  key={p.id}
-                  onClick={() => setSelectedIndex(idx)}
-                  className={`group relative rounded-2xl overflow-hidden p-2.5 bg-[#140e0a] border transition-all cursor-pointer ${
-                    isSelected
-                      ? 'border-[#dfc471] ring-2 ring-[#dfc471]/30 shadow-xl -translate-y-1'
-                      : 'border-[#38281d] hover:border-[#dfc471]/50 hover:-translate-y-0.5'
-                  }`}
-                >
-                  <div className="relative aspect-video rounded-xl overflow-hidden mb-2 bg-[#0d0805]">
-                    <img
-                      src={p.image}
-                      alt={p.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                    <div className="absolute inset-0 bg-[#0d0805]/40 group-hover:bg-[#0d0805]/20 transition-colors flex items-center justify-center">
-                      <div className={`p-1.5 rounded-full backdrop-blur-md ${isSelected ? 'bg-[#dfc471] text-[#0d0805]' : 'bg-[#0d0805]/80 text-[#dfc471]'}`}>
-                        <Play className="w-3 h-3 fill-current" />
-                      </div>
-                    </div>
-                  </div>
-
-                  <span className="font-serif text-xs font-medium text-[#ede4dc] group-hover:text-[#dfc471] transition-colors truncate block">
-                    {p.name}
-                  </span>
-                  <span className="text-[10px] text-[#d5c4b4]/60 font-sans truncate block">
-                    {p.subtitle.split(' ')[0]} {p.subtitle.split(' ')[1]}
-                  </span>
-                </div>
-              );
-            })}
           </div>
         </ScrollReveal>
       </div>

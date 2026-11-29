@@ -17,6 +17,17 @@ import {
   getProductPackOptions,
   parseWeightGrams,
 } from '../utils/priceCalculator';
+import {
+  formatInventoryQty,
+  getAvailablePackCount,
+  getProductInventoryQty,
+  getProductPackBreakdown,
+  isPackVariantAvailable,
+  isProductAvailableInInventory,
+  selectDefaultAvailablePack,
+  sortCatalogProducts,
+  type CatalogSortOption,
+} from '../utils/catalogInventory';
 import { generateWhatsAppUrl } from '../utils/whatsapp';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -50,7 +61,6 @@ import {
   Truck,
   Tag,
   Lock,
-  LayoutGrid,
   List,
   RotateCcw,
   Eye,
@@ -105,19 +115,7 @@ function getDefaultPack(
   packs: ProductWeightVariant[],
   preferredLabel?: string
 ): ProductWeightVariant {
-  if (preferredLabel && preferredLabel !== 'all') {
-    const matched = packs.find(
-      p => p.weightLabel.toLowerCase() === preferredLabel.toLowerCase()
-    );
-    if (matched) return matched;
-  }
-  if (product.unit === 'kg') {
-    return (
-      packs.find(p => parseWeightGrams(p.weightLabel) === 1000) ||
-      packs[packs.length - 1]
-    );
-  }
-  return packs[0];
+  return selectDefaultAvailablePack(product, packs, preferredLabel);
 }
 
 function parseCartKey(cartKey: string): { productId: string; variantId: string | null } {
@@ -184,7 +182,7 @@ export default function Catalog({
   const [reelOnly, setReelOnly] = useState<boolean>(false);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc' | 'name'>('featured');
+  const [sortBy, setSortBy] = useState<CatalogSortOption>('featured');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
@@ -212,12 +210,44 @@ export default function Catalog({
   const [isDetailVideoMuted, setIsDetailVideoMuted] = useState<boolean>(true);
   const [isDetailZoomed, setIsDetailZoomed] = useState<boolean>(false);
   const detailVideoRef = useRef<HTMLVideoElement | null>(null);
+  const catalogResultsRef = useRef<HTMLElement | null>(null);
+
+  const scrollToCatalogResults = () => {
+    if (typeof window === 'undefined') return;
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.requestAnimationFrame(() => {
+      catalogResultsRef.current?.scrollIntoView({
+        behavior: reduceMotion ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    });
+  };
+
+  const applyFilterOption = (applyFn: () => void, idPrefix?: string) => {
+    applyFn();
+    if (idPrefix === 'mobile') {
+      setMobileFiltersOpen(false);
+    }
+    scrollToCatalogResults();
+  };
 
   useEffect(() => {
     if (openCartSignal && openCartSignal > 0) {
       onOpenCart?.();
     }
   }, [openCartSignal, onOpenCart]);
+
+  // Scroll smoothly up to the top whenever the Catalog page is entered from another page
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const raf = window.requestAnimationFrame(() => {
+      if (window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -352,7 +382,7 @@ export default function Catalog({
 
         if (!matchesOriginRegion(p.origin, selectedOrigin)) return false;
 
-        if (inStockOnly && (!p.inStock || (typeof p.stock === 'number' && p.stock <= 0))) {
+        if (inStockOnly && !isProductAvailableInInventory(p)) {
           return false;
         }
         if (featuredOnly && !(p as any).featured) return false;
@@ -366,17 +396,11 @@ export default function Catalog({
 
         return true;
       })
-      .sort((a, b) => {
-        const priceA = getEffectivePackPrice(getSelectedPackForProduct(a));
-        const priceB = getEffectivePackPrice(getSelectedPackForProduct(b));
-        if (sortBy === 'price-asc') return priceA - priceB;
-        if (sortBy === 'price-desc') return priceB - priceA;
-        if (sortBy === 'name') return a.name.localeCompare(b.name);
-        // Featured first, preserving seed order otherwise
-        const fa = (a as any).featured ? 0 : 1;
-        const fb = (b as any).featured ? 0 : 1;
-        return fa - fb;
-      });
+      .sort((a, b) =>
+        sortCatalogProducts(a, b, sortBy, prod =>
+          getEffectivePackPrice(getSelectedPackForProduct(prod))
+        )
+      );
   }, [
     products,
     selectedCategoryId,
@@ -471,8 +495,8 @@ export default function Catalog({
         if (prod) {
           const packs = packOptionsByProduct[prod.id] || getProductPackOptions(prod);
           const pack = packs.find(v => v.id === packId);
-          const maxStock = pack && typeof pack.stock === 'number'
-            ? pack.stock
+          const maxStock = pack
+            ? (getAvailablePackCount(prod, pack) ?? 999)
             : (typeof prod.stock === 'number' ? prod.stock : 999);
           if (maxStock <= 0) {
             next = 1;
@@ -490,14 +514,15 @@ export default function Catalog({
   const handleAddPackToCart = (product: CatalogProduct, pack: ProductWeightVariant) => {
     const key = getPackDraftKey(product.id, pack.id);
     let qtyToAdd = getDraftQty(product.id, pack.id);
-    if (isSuratUser && typeof pack.stock === 'number') {
-      if (pack.stock <= 0) {
+    const packAvail = isSuratUser ? getAvailablePackCount(product, pack) : null;
+    if (isSuratUser && packAvail !== null) {
+      if (packAvail <= 0) {
         setStockLimitAlert(`Sorry, ${pack.weightLabel} pack is currently out of stock.`);
         return;
       }
-      if (qtyToAdd > pack.stock) {
-        qtyToAdd = pack.stock;
-        setStockLimitAlert(`Only ${pack.stock} packet${pack.stock === 1 ? '' : 's'} of ${pack.weightLabel} available in stock.`);
+      if (qtyToAdd > packAvail) {
+        qtyToAdd = packAvail;
+        setStockLimitAlert(`Only ${packAvail} packet${packAvail === 1 ? '' : 's'} of ${pack.weightLabel} available in stock.`);
       }
     }
     onUpdateQuantity(key, qtyToAdd);
@@ -550,7 +575,7 @@ export default function Catalog({
         {activeFilterCount > 0 && (
           <button
             type="button"
-            onClick={resetAllFilters}
+            onClick={() => applyFilterOption(resetAllFilters, idPrefix)}
             className="inline-flex items-center gap-1 text-xs text-[#dfc471] hover:text-white underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-[#dfc471] rounded px-1.5 py-0.5 cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" />
@@ -578,7 +603,7 @@ export default function Catalog({
           <div className="mt-3 space-y-1.5" role="group" aria-label="Filter by category">
             <button
               type="button"
-              onClick={() => setSelectedCategoryId('all')}
+              onClick={() => applyFilterOption(() => setSelectedCategoryId('all'), idPrefix)}
               aria-pressed={selectedCategoryId === 'all'}
               className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471] ${
                 selectedCategoryId === 'all'
@@ -593,7 +618,7 @@ export default function Catalog({
               <button
                 key={cat.id}
                 type="button"
-                onClick={() => setSelectedCategoryId(cat.id)}
+                onClick={() => applyFilterOption(() => setSelectedCategoryId(cat.id), idPrefix)}
                 aria-pressed={selectedCategoryId === cat.id}
                 className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471] ${
                   selectedCategoryId === cat.id
@@ -628,7 +653,7 @@ export default function Catalog({
           <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter by pack size">
             <button
               type="button"
-              onClick={() => setSelectedPackFilter('all')}
+              onClick={() => applyFilterOption(() => setSelectedPackFilter('all'), idPrefix)}
               aria-pressed={selectedPackFilter === 'all'}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471] ${
                 selectedPackFilter === 'all'
@@ -643,7 +668,10 @@ export default function Catalog({
                 key={label}
                 type="button"
                 onClick={() =>
-                  setSelectedPackFilter(prev => (prev === label ? 'all' : label))
+                  applyFilterOption(
+                    () => setSelectedPackFilter(prev => (prev === label ? 'all' : label)),
+                    idPrefix
+                  )
                 }
                 aria-pressed={selectedPackFilter === label}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471] ${
@@ -686,11 +714,13 @@ export default function Catalog({
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => {
-                      setPricePreset(preset.id);
-                      setMinPriceInput('');
-                      setMaxPriceInput('');
-                    }}
+                    onClick={() =>
+                      applyFilterOption(() => {
+                        setPricePreset(preset.id);
+                        setMinPriceInput('');
+                        setMaxPriceInput('');
+                      }, idPrefix)
+                    }
                     aria-pressed={active}
                     className={`w-full text-left px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471] ${
                       active
@@ -804,7 +834,7 @@ export default function Catalog({
             <div className="mt-3 space-y-1.5" role="group" aria-label="Filter by origin">
               <button
                 type="button"
-                onClick={() => setSelectedOrigin('all')}
+                onClick={() => applyFilterOption(() => setSelectedOrigin('all'), idPrefix)}
                 aria-pressed={selectedOrigin === 'all'}
                 className={`w-full text-left px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
                   selectedOrigin === 'all'
@@ -818,7 +848,7 @@ export default function Catalog({
                 <button
                   key={reg.id}
                   type="button"
-                  onClick={() => setSelectedOrigin(reg.id)}
+                  onClick={() => applyFilterOption(() => setSelectedOrigin(reg.id), idPrefix)}
                   aria-pressed={selectedOrigin === reg.id}
                   className={`w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
                     selectedOrigin === reg.id
@@ -923,10 +953,10 @@ export default function Catalog({
 
   const isDetailOutOfStock = Boolean(
     isSuratUser &&
-    detailProduct && (
+    detailProduct && detailSelectedPack && (
       !detailProduct.inStock ||
       (typeof detailProduct.stock === 'number' && detailProduct.stock <= 0) ||
-      (typeof detailSelectedPack?.stock === 'number' && detailSelectedPack.stock <= 0)
+      !isPackVariantAvailable(detailProduct, detailSelectedPack)
     )
   );
 
@@ -1028,8 +1058,9 @@ export default function Catalog({
           {/* Right Product Area */}
           <section
             id="catalog-products"
+            ref={catalogResultsRef}
             aria-label="Harvest Catalog"
-            className="flex-1 min-w-0 w-full"
+            className="flex-1 min-w-0 w-full scroll-mt-24"
           >
             {/* Top Search, Sort, View Toggle & Mobile Filter Trigger */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 mb-5 bg-[#150d09] border border-[#38281d] rounded-2xl p-3.5">
@@ -1070,7 +1101,8 @@ export default function Catalog({
                     onChange={e => setSortBy(e.target.value as any)}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[#1c120c] border border-[#38281d] text-xs text-[#f9f6f2] focus:outline-none focus:border-[#dfc471] cursor-pointer"
                   >
-                    <option value="featured">Sort: Featured</option>
+                    <option value="featured">Sort: Available in Inventory First</option>
+                    <option value="inventory-desc">Inventory: High to Low</option>
                     <option value="price-asc">Price: Low to High</option>
                     <option value="price-desc">Price: High to Low</option>
                     <option value="name">Name: A to Z</option>
@@ -1084,22 +1116,10 @@ export default function Catalog({
                 >
                   <button
                     type="button"
-                    onClick={() => setViewMode('grid')}
-                    aria-pressed={viewMode === 'grid'}
-                    aria-label="Grid view"
-                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                      viewMode === 'grid'
-                        ? 'bg-[#dfc471] text-[#0d0805]'
-                        : 'text-[#d5c4b4] hover:text-white'
-                    }`}
-                  >
-                    <LayoutGrid className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('list')}
+                    onClick={() => setViewMode(prev => (prev === 'list' ? 'grid' : 'list'))}
                     aria-pressed={viewMode === 'list'}
-                    aria-label="List view"
+                    aria-label={viewMode === 'list' ? 'Switch to grid view' : 'List view'}
+                    title={viewMode === 'list' ? 'Switch to grid view' : 'List view'}
                     className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                       viewMode === 'list'
                         ? 'bg-[#dfc471] text-[#0d0805]'
@@ -1251,13 +1271,17 @@ export default function Catalog({
                   const inCartQty = cartItems[draftKey] || 0;
                   const isJustAdded = addedAnimationKey === draftKey;
                   const isWishlisted = wishlistIds.has(product.id);
-                  const maxAvailablePacks = typeof selectedPack.stock === 'number' ? selectedPack.stock : 999;
+                  const maxAvailablePacks = isSuratUser
+                    ? (getAvailablePackCount(product, selectedPack) ?? 999)
+                    : 999;
+                  const inventoryQty = getProductInventoryQty(product);
+                  const hasInventoryAvailable = isProductAvailableInInventory(product);
                   const isPackAtMax = Boolean(isSuratUser && draftQty >= maxAvailablePacks);
                   const isCardOutOfStock = Boolean(
                     isSuratUser && (
                       !product.inStock ||
                       (typeof product.stock === 'number' && product.stock <= 0) ||
-                      (typeof selectedPack?.stock === 'number' && selectedPack.stock <= 0)
+                      !isPackVariantAvailable(product, selectedPack)
                     )
                   );
 
@@ -1281,7 +1305,7 @@ export default function Catalog({
                         <div
                           className={`relative overflow-hidden bg-[#1c120c] shrink-0 group/img ${
                             viewMode === 'list'
-                              ? 'sm:w-60 aspect-square sm:aspect-auto sm:min-h-[260px]'
+                              ? 'sm:w-64 md:w-72 aspect-[4/3] sm:aspect-auto sm:min-h-[270px]'
                               : 'aspect-square w-full'
                           }`}
                         >
@@ -1323,8 +1347,11 @@ export default function Catalog({
                             </div>
                           )}
 
-                          <div className="absolute top-3 left-3 z-20 pointer-events-none flex flex-wrap gap-1.5 max-w-[75%]">
-                            <span className="text-[10px] tracking-wider uppercase font-medium bg-[#0d0805]/90 backdrop-blur-md text-[#dfc471] px-2.5 py-1 rounded-full border border-[#38281d]">
+                          <div className="absolute top-3 left-3 right-12 z-20 pointer-events-none flex items-center">
+                            <span
+                              title={product.origin}
+                              className="rh-media-pill inline-block max-w-full truncate text-[10px] tracking-wider uppercase font-medium bg-[#0d0805]/90 backdrop-blur-md text-[#dfc471] px-2.5 py-1 rounded-full border border-[#38281d]"
+                            >
                               {product.origin}
                             </span>
                           </div>
@@ -1341,7 +1368,7 @@ export default function Catalog({
                             className={`absolute top-3 right-3 z-20 w-8 h-8 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471] ${
                               isWishlisted
                                 ? 'bg-red-950/90 border-red-400/60 text-red-400'
-                                : 'bg-[#0d0805]/85 border-[#38281d] text-[#e5d8cc] hover:text-[#dfc471]'
+                                : 'rh-media-pill bg-[#0d0805]/85 border-[#38281d] text-[#e5d8cc] hover:text-[#dfc471]'
                             }`}
                           >
                             <Heart className={`w-4 h-4 ${isWishlisted ? 'fill-current' : ''}`} />
@@ -1351,7 +1378,7 @@ export default function Catalog({
                             type="button"
                             onClick={openDetails}
                             aria-label={`View full details for ${product.name}`}
-                            className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0d0805]/90 hover:bg-[#dfc471] text-[#f9f6f2] hover:text-[#0d0805] border border-[#38281d] text-[11px] font-medium backdrop-blur-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471]"
+                            className="rh-media-pill absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0d0805]/90 hover:bg-[#dfc471] text-[#f9f6f2] hover:text-[#0d0805] border border-[#38281d] text-[11px] font-medium backdrop-blur-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471]"
                           >
                             <Eye className="w-3.5 h-3.5" />
                             <span>Details</span>
@@ -1359,7 +1386,7 @@ export default function Catalog({
                         </div>
 
                         {/* Product Content */}
-                        <div className="flex-1 flex flex-col justify-between p-5">
+                        <div className={`flex-1 flex flex-col justify-between min-w-0 ${viewMode === 'list' ? 'p-5 sm:p-6' : 'p-5'}`}>
                           <div>
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 flex-wrap">
@@ -1397,17 +1424,17 @@ export default function Catalog({
                                 {product.name}
                               </button>
                             </h3>
-                            <p className="mt-1.5 text-xs sm:text-sm text-[#d5c4b4]/90 line-clamp-2">
+                            <p className={`mt-1.5 text-xs sm:text-sm text-[#d5c4b4]/90 line-clamp-2 ${viewMode === 'list' ? 'max-w-2xl leading-relaxed' : ''}`}>
                               {product.description}
                             </p>
 
                             {/* Price & Stock */}
-                            <div className="mt-4 flex items-baseline justify-between pt-3 border-t border-[#251a13]">
+                            <div className="mt-3.5 rounded-xl px-3.5 py-2.5 bg-[#1c120c]/70 border border-[#38281d] flex flex-wrap items-center justify-between gap-3">
                               <div>
                                 <div className="text-[10px] uppercase tracking-wider text-[#d5c4b4]/75">
                                   {selectedPack.weightLabel} Pack Price
                                 </div>
-                                <div className="flex items-baseline flex-wrap gap-2">
+                                <div className="flex items-baseline flex-wrap gap-2 mt-0.5">
                                   <span className="font-sans font-bold text-xl text-[#dfc471] tabular-nums">
                                     {formatINR(packPrice)}
                                   </span>
@@ -1426,17 +1453,34 @@ export default function Catalog({
                                   </span>
                                 </div>
                               </div>
-                              <span
-                                className={`text-[11px] font-medium ${
-                                  isCardOutOfStock
-                                    ? 'text-rose-400 font-semibold'
-                                    : 'text-emerald-400'
-                                }`}
-                              >
-                                {isCardOutOfStock
-                                  ? '• Out of Stock'
-                                  : '✓ In Stock'}
-                              </span>
+                              <div className="text-right shrink-0 flex flex-col items-end gap-1">
+                                <span
+                                  className={`block text-[11px] font-semibold ${
+                                    isCardOutOfStock
+                                      ? 'text-rose-400'
+                                      : hasInventoryAvailable
+                                      ? 'text-emerald-400'
+                                      : 'text-amber-300'
+                                  }`}
+                                >
+                                  {isCardOutOfStock
+                                    ? '• Out of Stock'
+                                    : hasInventoryAvailable
+                                    ? '✓ Available in Inventory'
+                                    : '• Fresh Dispatch'}
+                                </span>
+                                {inventoryQty !== null && (
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums border ${
+                                      hasInventoryAvailable
+                                        ? 'bg-emerald-950/50 border-emerald-500/35 text-emerald-300'
+                                        : 'bg-[#251a13] border-[#38281d] text-[#d5c4b4]'
+                                    }`}
+                                  >
+                                    Qty: {formatInventoryQty(inventoryQty, product.unit)}
+                                  </span>
+                                )}
+                              </div>
                             </div>
 
                             {/* Pack Size Selector Pills (250g, 500g, 1kg, or Admin-created packs) */}
@@ -1452,6 +1496,9 @@ export default function Catalog({
                                 {packs.map(pack => {
                                   const isSelected = pack.id === selectedPack.id;
                                   const pPrice = getEffectivePackPrice(pack);
+                                  const isPackUnavailable = Boolean(
+                                    isSuratUser && !isPackVariantAvailable(product, pack)
+                                  );
                                   return (
                                     <button
                                       key={pack.id}
@@ -1467,12 +1514,17 @@ export default function Catalog({
                                         isSelected
                                           ? 'bg-[#dfc471] text-[#0d0805] border-[#dfc471] font-semibold shadow-sm'
                                           : 'bg-[#1c120c] text-[#e5d8cc] border-[#38281d] hover:border-[#dfc471]/60'
-                                      }`}
+                                      } ${isPackUnavailable && !isSelected ? 'opacity-60' : ''}`}
                                     >
                                       <span>{pack.weightLabel}</span>
                                       <span className="ml-1 opacity-80 tabular-nums">
                                         ({formatINR(pPrice)})
                                       </span>
+                                      {isPackUnavailable && (
+                                        <span className="ml-1 text-[10px] text-rose-400 font-semibold">
+                                          (Out)
+                                        </span>
+                                      )}
                                     </button>
                                   );
                                 })}
@@ -1482,100 +1534,106 @@ export default function Catalog({
 
                           {/* Pack Quantity Stepper & Add CTA */}
                           <div className="pt-3.5 mt-3.5 border-t border-[#251a13] space-y-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="text-xs text-[#d5c4b4] shrink-0">Packs:</span>
-                                <div className="inline-flex items-center bg-[#251a13] border border-[#38281d] rounded-lg p-0.5 shrink-0">
-                                  <button
-                                    type="button"
-                                    aria-label={`Decrease packs of ${product.name} (${selectedPack.weightLabel})`}
-                                    onClick={() =>
-                                      handleDraftPackCountChange(product.id, selectedPack.id, -1)
-                                    }
-                                    className="w-7 h-7 flex items-center justify-center text-[#d5c4b4] hover:text-white cursor-pointer"
-                                  >
-                                    <Minus className="w-3 h-3" />
-                                  </button>
-                                  <span className="w-14 sm:w-16 text-center text-xs font-semibold text-[#f9f6f2] tabular-nums px-0.5">
-                                    {draftQty} × {selectedPack.weightLabel}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    disabled={isCardOutOfStock || isPackAtMax}
-                                    aria-label={`Increase packs of ${product.name} (${selectedPack.weightLabel})`}
-                                    onClick={() => {
-                                      if (isPackAtMax) {
-                                        setStockLimitAlert(`Only ${maxAvailablePacks} packet${maxAvailablePacks === 1 ? '' : 's'} of ${selectedPack.weightLabel} available in stock.`);
-                                        return;
-                                      }
-                                      handleDraftPackCountChange(product.id, selectedPack.id, 1);
-                                    }}
-                                    className={`w-7 h-7 flex items-center justify-center ${
-                                      isCardOutOfStock || isPackAtMax
-                                        ? 'text-[#dfc471]/30 cursor-not-allowed'
-                                        : 'text-[#dfc471] hover:text-white cursor-pointer'
-                                    }`}
-                                  >
-                                    <Plus className="w-3 h-3" />
-                                  </button>
-                                </div>
-                              </div>
-
-                              <div className="flex items-baseline gap-1.5 shrink-0 text-right">
-                                {cardHasValidDiscount && (
-                                  <span className="text-[11px] line-through text-[#d5c4b4]/60 tabular-nums font-normal">
-                                    {formatINR(Math.round(cardUnitMrp * draftQty))}
-                                  </span>
-                                )}
-                                <span className="text-xs sm:text-sm font-bold text-[#dfc471] tabular-nums">
-                                  = {formatINR(Math.round(packPrice * draftQty))}
-                                </span>
-                              </div>
-                            </div>
-
                             {/* Stock Limit Notice for Surat Patrons */}
-                            {isPackAtMax && typeof selectedPack.stock === 'number' && selectedPack.stock > 0 && (
-                              <div className="flex items-center justify-between px-2 py-1 rounded-md bg-amber-950/40 border border-amber-500/30 text-[11px] text-amber-300 font-medium">
-                                <span>Max {selectedPack.stock} {selectedPack.stock === 1 ? 'pack' : 'packs'} available in stock</span>
+                            {isPackAtMax && maxAvailablePacks > 0 && maxAvailablePacks < 999 && (
+                              <div className="flex items-center justify-between px-2.5 py-1 rounded-md bg-amber-950/40 border border-amber-500/30 text-[11px] text-amber-300 font-medium">
+                                <span>Max {maxAvailablePacks} {maxAvailablePacks === 1 ? 'pack' : 'packs'} available in stock</span>
                                 <span className="text-[10px] text-amber-400/80 uppercase font-semibold">Limit reached</span>
                               </div>
                             )}
 
-                            {isCardOutOfStock ? (
-                              <button
-                                type="button"
-                                disabled
-                                className="w-full py-3 rounded-full text-xs font-semibold tracking-wider uppercase bg-[#18120d] text-[#888B83] border border-[#38281d] flex items-center justify-center gap-2 cursor-not-allowed shadow-none"
-                              >
-                                <Ban className="w-3.5 h-3.5 text-[#888B83]" />
-                                <span>Out of Stock</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  handleAddPackToCart(product, selectedPack);
-                                }}
-                                className={`w-full py-3 rounded-full text-xs font-semibold tracking-wider uppercase transition-all flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-white ${
-                                  isJustAdded
-                                    ? 'bg-emerald-600 text-white'
-                                    : inCartQty > 0
-                                    ? 'bg-[#251a13] text-[#dfc471] border border-[#dfc471]/60 hover:bg-[#dfc471] hover:text-[#0d0805]'
-                                    : 'bg-gradient-to-r from-[#b99225] via-[#dfc471] to-[#b99225] text-[#0d0805] hover:brightness-110 shadow-lg'
-                                }`}
-                              >
-                                {isJustAdded ? (
-                                  <Check className="w-4 h-4" />
-                                ) : (
-                                  <ShoppingBag className="w-4 h-4" />
-                                )}
-                                <span>
-                                  {inCartQty > 0
-                                    ? `Update ${selectedPack.weightLabel} & Checkout`
-                                    : `Add ${selectedPack.weightLabel} Pack & Checkout`}
-                                </span>
-                              </button>
-                            )}
+                            <div className={`flex flex-col gap-3 ${viewMode === 'list' ? 'sm:flex-row sm:items-center sm:justify-between' : ''}`}>
+                              <div className={`flex items-center justify-between gap-3 ${viewMode === 'list' ? 'sm:justify-start' : ''}`}>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-xs text-[#d5c4b4] shrink-0">Packs:</span>
+                                  <div className="inline-flex items-center bg-[#251a13] border border-[#38281d] rounded-lg p-0.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      aria-label={`Decrease packs of ${product.name} (${selectedPack.weightLabel})`}
+                                      onClick={() =>
+                                        handleDraftPackCountChange(product.id, selectedPack.id, -1)
+                                      }
+                                      className="w-7 h-7 flex items-center justify-center text-[#d5c4b4] hover:text-white cursor-pointer"
+                                    >
+                                      <Minus className="w-3 h-3" />
+                                    </button>
+                                    <span className="w-14 sm:w-16 text-center text-xs font-semibold text-[#f9f6f2] tabular-nums px-0.5">
+                                      {draftQty} × {selectedPack.weightLabel}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={isCardOutOfStock || isPackAtMax}
+                                      aria-label={`Increase packs of ${product.name} (${selectedPack.weightLabel})`}
+                                      onClick={() => {
+                                        if (isPackAtMax) {
+                                          setStockLimitAlert(`Only ${maxAvailablePacks} packet${maxAvailablePacks === 1 ? '' : 's'} of ${selectedPack.weightLabel} available in stock.`);
+                                          return;
+                                        }
+                                        handleDraftPackCountChange(product.id, selectedPack.id, 1);
+                                      }}
+                                      className={`w-7 h-7 flex items-center justify-center ${
+                                        isCardOutOfStock || isPackAtMax
+                                          ? 'text-[#dfc471]/30 cursor-not-allowed'
+                                          : 'text-[#dfc471] hover:text-white cursor-pointer'
+                                      }`}
+                                    >
+                                      <Plus className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-baseline gap-1.5 shrink-0 text-right">
+                                  {cardHasValidDiscount && (
+                                    <span className="text-[11px] line-through text-[#d5c4b4]/60 tabular-nums font-normal">
+                                      {formatINR(Math.round(cardUnitMrp * draftQty))}
+                                    </span>
+                                  )}
+                                  <span className="text-xs sm:text-sm font-bold text-[#dfc471] tabular-nums">
+                                    = {formatINR(Math.round(packPrice * draftQty))}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {isCardOutOfStock ? (
+                                <button
+                                  type="button"
+                                  disabled
+                                  className={`py-3 rounded-full text-xs font-semibold tracking-wider uppercase bg-[#18120d] text-[#888B83] border border-[#38281d] flex items-center justify-center gap-2 cursor-not-allowed shadow-none ${
+                                    viewMode === 'list' ? 'w-full sm:w-auto sm:min-w-[210px] sm:px-6 shrink-0' : 'w-full'
+                                  }`}
+                                >
+                                  <Ban className="w-3.5 h-3.5 text-[#888B83]" />
+                                  <span>Out of Stock</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleAddPackToCart(product, selectedPack);
+                                  }}
+                                  className={`py-3 rounded-full text-xs font-semibold tracking-wider uppercase transition-all flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-white ${
+                                    viewMode === 'list' ? 'w-full sm:w-auto sm:min-w-[230px] sm:px-6 shrink-0' : 'w-full'
+                                  } ${
+                                    isJustAdded
+                                      ? 'bg-emerald-600 text-white'
+                                      : inCartQty > 0
+                                      ? 'bg-[#251a13] text-[#dfc471] border border-[#dfc471]/60 hover:bg-[#dfc471] hover:text-[#0d0805]'
+                                      : 'bg-gradient-to-r from-[#b99225] via-[#dfc471] to-[#b99225] text-[#0d0805] hover:brightness-110 shadow-lg'
+                                  }`}
+                                >
+                                  {isJustAdded ? (
+                                    <Check className="w-4 h-4" />
+                                  ) : (
+                                    <ShoppingBag className="w-4 h-4" />
+                                  )}
+                                  <span>
+                                    {inCartQty > 0
+                                      ? `Update ${selectedPack.weightLabel} & Checkout`
+                                      : `Add ${selectedPack.weightLabel} Pack & Checkout`}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </article>
@@ -1598,10 +1656,10 @@ export default function Catalog({
           onClick={() => setMobileFiltersOpen(false)}
         >
           <div
-            className="w-full max-w-xs bg-[#150d09] border-r border-[#38281d] h-full overflow-y-auto p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-xs bg-[#150d09] border-r border-[#38281d] h-full flex flex-col shadow-2xl"
             onClick={e => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-3 border-b border-[#38281d]">
+            <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-[#38281d]">
               <h2 id="mobile-filter-title" className="font-serif text-xl text-[#f9f6f2]">
                 Filters
               </h2>
@@ -1614,14 +1672,21 @@ export default function Catalog({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            {renderFilterPanel('mobile')}
-            <button
-              type="button"
-              onClick={() => setMobileFiltersOpen(false)}
-              className="w-full py-3 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#dfc471] text-[#0d0805] cursor-pointer"
-            >
-              Show {filteredProducts.length} Harvests
-            </button>
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+              {renderFilterPanel('mobile')}
+            </div>
+            <div className="shrink-0 p-4 border-t border-[#38281d] bg-[#150d09]">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileFiltersOpen(false);
+                  scrollToCatalogResults();
+                }}
+                className="w-full py-3 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#dfc471] text-[#0d0805] cursor-pointer"
+              >
+                Show {filteredProducts.length} Harvests
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1699,8 +1764,8 @@ export default function Catalog({
                         />
 
                         {/* Premium Quality Badge */}
-                        <div className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0d0805]/85 backdrop-blur-md border border-[#dfc471]/40 text-[#dfc471] text-xs font-medium shadow-lg pointer-events-none">
-                          <Crown className="w-3.5 h-3.5 text-[#dfc471]" />
+                        <div className="rh-media-pill absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0d0805]/85 backdrop-blur-md border border-[#dfc471]/40 text-[#dfc471] text-xs font-medium shadow-lg pointer-events-none">
+                          <Crown className="w-3.5 h-3.5 text-[#C6A15B]" />
                           <span>Premium Quality</span>
                         </div>
 
@@ -1709,9 +1774,9 @@ export default function Catalog({
                           type="button"
                           onClick={e => handleToggleWishlist(detailProduct.id, e)}
                           aria-label={wishlistIds.has(detailProduct.id) ? `Remove ${detailProduct.name} from wishlist` : `Save ${detailProduct.name} to wishlist`}
-                          className="absolute top-3 right-3 z-20 w-9 h-9 rounded-full bg-[#0d0805]/85 backdrop-blur-md border border-[#dfc471]/40 flex items-center justify-center text-[#dfc471] hover:bg-[#dfc471] hover:text-[#0d0805] transition-all cursor-pointer shadow-lg"
+                          className="rh-media-pill absolute top-3 right-3 z-20 w-9 h-9 rounded-full bg-[#0d0805]/85 backdrop-blur-md border border-[#dfc471]/40 flex items-center justify-center text-[#dfc471] hover:bg-[#dfc471] hover:text-[#0d0805] transition-all cursor-pointer shadow-lg"
                         >
-                          <Heart className={`w-4 h-4 ${wishlistIds.has(detailProduct.id) ? 'fill-[#dfc471] text-[#dfc471]' : 'text-[#dfc471]'}`} />
+                          <Heart className={`w-4 h-4 ${wishlistIds.has(detailProduct.id) ? 'fill-current' : ''}`} />
                         </button>
 
                         {/* Out of Stock Luxury Glass Overlay */}
@@ -1743,9 +1808,9 @@ export default function Catalog({
                           type="button"
                           onClick={() => setIsDetailZoomed(true)}
                           aria-label="Zoom product image"
-                          className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0d0805]/85 backdrop-blur-md border border-[#38281d] hover:border-[#dfc471]/60 text-xs text-[#ede4dc] transition-all cursor-pointer shadow-lg"
+                          className="rh-media-pill absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0d0805]/85 backdrop-blur-md border border-[#38281d] hover:border-[#dfc471]/60 text-xs text-[#ede4dc] transition-all cursor-pointer shadow-lg"
                         >
-                          <Maximize2 className="w-3.5 h-3.5 text-[#dfc471]" />
+                          <Maximize2 className="w-3.5 h-3.5 text-[#C6A15B]" />
                           <span>+ Zoom</span>
                         </button>
                       </div>
@@ -1814,7 +1879,10 @@ export default function Catalog({
                     const effectiveUnitSellingPrice = getEffectivePackPrice(detailSelectedPack);
                     const isSuratCustomer = Boolean(!user || isSurat || isSuratCity(user?.shippingAddress?.city));
                     const defaultDiscountPercent = isSuratCustomer ? 25 : 40;
-                    const maxDetailStock = typeof detailSelectedPack.stock === 'number' ? detailSelectedPack.stock : 999;
+                    const maxDetailStock = isSuratUser
+                      ? (getAvailablePackCount(detailProduct, detailSelectedPack) ?? 999)
+                      : 999;
+                    const detailBreakdown = getProductPackBreakdown(detailProduct, detailPacks);
                     const isDetailPackAtMax = Boolean(isSuratUser && draftQty >= maxDetailStock);
 
                     let unitMrp: number;
@@ -1859,14 +1927,41 @@ export default function Catalog({
                           )}
                           <span className="text-[#888B83]/60 px-0.5">|</span>
                           <span
-                            className={`text-xs font-semibold flex items-center gap-1.5 ${
+                            className={`text-xs font-semibold flex items-center gap-1.5 flex-wrap ${
                               isDetailOutOfStock ? 'text-rose-400' : 'text-emerald-400'
                             }`}
                           >
                             <span className={`w-1.5 h-1.5 rounded-full ${isDetailOutOfStock ? 'bg-rose-400' : 'bg-emerald-400'}`} />
                             {isDetailOutOfStock ? '• Out of Stock' : '• In Stock'}
+                            {(() => {
+                              const detailQty = getProductInventoryQty(detailProduct);
+                              if (detailQty === null) return null;
+                              return (
+                                <span className="ml-1 px-2 py-0.5 rounded-full text-[10px] bg-emerald-950/60 border border-emerald-500/35 text-emerald-300 tabular-nums">
+                                  Inventory: {formatInventoryQty(detailQty, detailProduct.unit)}
+                                </span>
+                              );
+                            })()}
                           </span>
                         </div>
+
+                        {detailBreakdown.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5" aria-label={`Available packet breakdown for ${detailProduct.name}`}>
+                            {detailBreakdown.map(pb => (
+                              <span
+                                key={pb.weightLabel}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono leading-none border ${
+                                  pb.available
+                                    ? 'bg-emerald-950/50 border-emerald-500/35 text-emerald-300'
+                                    : 'bg-red-950/40 border-red-500/35 text-rose-400'
+                                }`}
+                              >
+                                <span className="font-semibold">{pb.weightLabel}:</span>
+                                <span>{pb.count} pk</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
 
                         {/* SELECT VARIANT */}
                         <div className="space-y-2 pt-1">
@@ -1888,8 +1983,7 @@ export default function Catalog({
                               const pPrice = getEffectivePackPrice(pack);
                               const isPackOut = Boolean(
                                 isSuratUser &&
-                                typeof pack.stock === 'number' &&
-                                pack.stock <= 0
+                                !isPackVariantAvailable(detailProduct, pack)
                               );
                               return (
                                 <button

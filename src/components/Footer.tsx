@@ -54,7 +54,20 @@ export default function Footer() {
             </h4>
             <ul className="space-y-2.5 text-sm">
               <li><Link to="/" className="hover:text-[#dfc471] transition-colors">Home</Link></li>
-              <li><Link to="/catalog" className="hover:text-[#dfc471] transition-colors">Catalog</Link></li>
+              <li>
+                <Link
+                  to="/catalog"
+                  onClick={() => {
+                    if (window.location.pathname === '/catalog') {
+                      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+                      window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+                    }
+                  }}
+                  className="hover:text-[#dfc471] transition-colors"
+                >
+                  Catalog
+                </Link>
+              </li>
               <li><Link to="/orders" className="hover:text-[#dfc471] transition-colors">Orders &amp; Tracking</Link></li>
               <li><Link to="/account" className="hover:text-[#dfc471] transition-colors">My Account</Link></li>
               <li><Link to="/login" className="hover:text-[#dfc471] transition-colors">Patron Sign In</Link></li>
@@ -95,7 +108,14 @@ export default function Footer() {
                 <li key={product.id}>
                   <button
                     type="button"
-                    onClick={() => navigate('/catalog')}
+                    onClick={() => {
+                      if (window.location.pathname === '/catalog') {
+                        const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+                        window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+                      } else {
+                        navigate('/catalog');
+                      }
+                    }}
                     className="hover:text-[#dfc471] transition-colors cursor-pointer text-left flex items-center justify-between w-full pr-4"
                   >
                     <span>{product.name}</span>

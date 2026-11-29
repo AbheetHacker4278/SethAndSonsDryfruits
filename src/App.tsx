@@ -6,6 +6,7 @@ import Footer from './components/Footer';
 import Home from './pages/Home';
 import { isSuratCity } from './data/products';
 import { getProductPackOptions } from './utils/priceCalculator';
+import { getAvailablePackCount } from './utils/catalogInventory';
 import { apiRequest } from './services/api';
 import {
   CART_ITEMS_STORAGE_KEY,
@@ -64,6 +65,7 @@ const AdminCommunications = lazy(() => import('./pages/admin/AdminCommunications
 const AdminMarketing = lazy(() => import('./pages/admin/AdminMarketing'));
 const AdminSupport = lazy(() => import('./pages/admin/AdminSupport'));
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { ThemeProvider, useTheme } from './context/ThemeContext';
 
 function RouteLoadingFallback({ isAdmin }: { isAdmin: boolean }) {
   if (isAdmin) {
@@ -74,7 +76,7 @@ function RouteLoadingFallback({ isAdmin }: { isAdmin: boolean }) {
     );
   }
   return (
-    <div className="min-h-screen bg-[#0d0805] text-[#dfc471] flex flex-col items-center justify-center gap-3">
+    <div className="rh-storefront min-h-screen bg-[var(--rh-bg-primary)] text-[var(--rh-accent-ink)] flex flex-col items-center justify-center gap-3">
       <div className="w-8 h-8 rounded-full border-2 border-[#dfc471] border-t-transparent animate-spin" />
       <span className="text-xs uppercase tracking-[0.2em] font-sans text-[#d5c4b4]">Loading...</span>
     </div>
@@ -194,6 +196,28 @@ function AdminRoute({
   return <>{children}</>;
 }
 
+function RouteThemeSync({ isAdminPath }: { isAdminPath: boolean }) {
+  const { theme } = useTheme();
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isAdminPath) {
+      root.dataset.admin = 'true';
+      root.removeAttribute('data-theme');
+      root.classList.remove('light', 'dark');
+      root.style.colorScheme = 'light';
+    } else {
+      delete root.dataset.admin;
+      root.dataset.theme = theme;
+      root.classList.remove('light', 'dark');
+      root.classList.add(theme);
+      root.style.colorScheme = theme;
+    }
+  }, [isAdminPath, theme]);
+
+  return null;
+}
+
 function AppRoutes() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -280,7 +304,7 @@ function AppRoutes() {
     try {
       localStorage.setItem(CART_ITEMS_STORAGE_KEY, JSON.stringify(cartItems));
       localStorage.setItem(CART_TIMESTAMPS_STORAGE_KEY, JSON.stringify(cartTimestamps));
-    } catch {}
+    } catch { }
   }, [cartItems, cartTimestamps]);
 
   // Automatically remove any cart item kept >= 1 hour without ordering
@@ -342,7 +366,7 @@ function AppRoutes() {
     const timer = setTimeout(() => {
       try {
         sessionStorage.setItem('as_cart_synced_once', '1');
-      } catch {}
+      } catch { }
       const clearReason =
         entries.length === 0 && autoExpiredClearRef.current ? 'item_expired' : undefined;
       if (clearReason) autoExpiredClearRef.current = false;
@@ -357,7 +381,7 @@ function AppRoutes() {
             return { productId, variantId, quantity };
           }),
         },
-      }).catch(() => {});
+      }).catch(() => { });
     }, 800);
 
     return () => clearTimeout(timer);
@@ -409,8 +433,8 @@ function AppRoutes() {
         if (prod) {
           const packs = getProductPackOptions(prod);
           const pack = variantId ? packs.find(v => v.id === variantId) : null;
-          const maxStock = pack && typeof pack.stock === 'number'
-            ? pack.stock
+          const maxStock = pack
+            ? (getAvailablePackCount(prod, pack) ?? 999)
             : (typeof prod.stock === 'number' ? prod.stock : 999);
 
           if (maxStock <= 0) {
@@ -474,7 +498,22 @@ function AppRoutes() {
   const isAdminPath = location.pathname.startsWith('/admin') || isDedicatedAdminOrigin;
 
   return (
-    <div className="min-h-screen bg-[#0d0805] text-[#ede4dc] flex flex-col font-sans selection:bg-[#dfc471] selection:text-[#0d0805]">
+    <div
+      className={
+        isAdminPath
+          ? 'min-h-screen bg-[#F8F6F0] text-[#252923] flex flex-col font-sans'
+          : 'rh-storefront min-h-screen bg-[var(--rh-bg-primary)] text-[var(--rh-text-primary)] flex flex-col font-sans selection:bg-[var(--rh-accent-primary)] selection:text-[var(--rh-btn-text)]'
+      }
+    >
+      <RouteThemeSync isAdminPath={isAdminPath} />
+      {!isAdminPath && (
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[var(--rh-btn-bg)] focus:text-[var(--rh-btn-text)] focus:button-sm"
+        >
+          Skip to content
+        </a>
+      )}
       {!isAdminPath && (
         <>
           <Navbar selectedCount={activeSelectedCount} onOpenCart={handleOpenCart} />
@@ -489,277 +528,277 @@ function AppRoutes() {
         </>
       )}
 
-      <main className="flex-grow">
+      <main id="main-content" className="flex-grow">
         <Suspense fallback={<RouteLoadingFallback isAdmin={isAdminPath} />}>
           <Routes>
-          {isDedicatedAdminOrigin ? (
-            <>
-              <Route path="/" element={<Navigate to="/admin/dashboard" replace />} />
-            </>
-          ) : (
-            <>
-              <Route
-                path="/"
-                element={
-                  <Home
-                    onNavigateToRequest={handleRequestPurchase}
-                    onNavigateToCatalog={() => navigate('/catalog')}
-                  />
-                }
-              />
-              <Route
-                path="/catalog"
-                element={
-                  <Catalog
-                    cartItems={cartItems}
-                    onUpdateQuantity={handleUpdateQuantity}
-                    onClearCart={handleClearCart}
-                    openCartSignal={isCartOpen ? 1 : 0}
-                    onOpenCart={handleOpenCart}
-                  />
-                }
-              />
-              <Route path="/custom-order" element={<CustomOrder />} />
-              <Route path="/customer-service" element={<CustomerService />} />
-              <Route path="/orders" element={<OrderHistory onReorder={handleReorder} />} />
+            {isDedicatedAdminOrigin ? (
+              <>
+                <Route path="/" element={<Navigate to="/admin/dashboard" replace />} />
+              </>
+            ) : (
+              <>
+                <Route
+                  path="/"
+                  element={
+                    <Home
+                      onNavigateToRequest={handleRequestPurchase}
+                      onNavigateToCatalog={() => navigate('/catalog')}
+                    />
+                  }
+                />
+                <Route
+                  path="/catalog"
+                  element={
+                    <Catalog
+                      cartItems={cartItems}
+                      onUpdateQuantity={handleUpdateQuantity}
+                      onClearCart={handleClearCart}
+                      openCartSignal={isCartOpen ? 1 : 0}
+                      onOpenCart={handleOpenCart}
+                    />
+                  }
+                />
+                <Route path="/custom-order" element={<CustomOrder />} />
+                <Route path="/customer-service" element={<CustomerService />} />
+                <Route path="/orders" element={<OrderHistory onReorder={handleReorder} />} />
 
-              {/* Customer Auth & Verification (block login/register while already logged in) */}
-              <Route
-                path="/register"
-                element={
-                  <GuestOnlyRoute>
-                    <Register />
-                  </GuestOnlyRoute>
-                }
-              />
-              <Route
-                path="/login"
-                element={
-                  <GuestOnlyRoute>
-                    <Login />
-                  </GuestOnlyRoute>
-                }
-              />
-              <Route path="/verify-email" element={<VerifyEmail />} />
-              <Route
-                path="/forgot-password"
-                element={
-                  <GuestOnlyRoute>
-                    <ForgotPassword />
-                  </GuestOnlyRoute>
-                }
-              />
-              <Route path="/reset-password" element={<ResetPassword />} />
-              <Route path="/unsubscribe" element={<Unsubscribe />} />
+                {/* Customer Auth & Verification (block login/register while already logged in) */}
+                <Route
+                  path="/register"
+                  element={
+                    <GuestOnlyRoute>
+                      <Register />
+                    </GuestOnlyRoute>
+                  }
+                />
+                <Route
+                  path="/login"
+                  element={
+                    <GuestOnlyRoute>
+                      <Login />
+                    </GuestOnlyRoute>
+                  }
+                />
+                <Route path="/verify-email" element={<VerifyEmail />} />
+                <Route
+                  path="/forgot-password"
+                  element={
+                    <GuestOnlyRoute>
+                      <ForgotPassword />
+                    </GuestOnlyRoute>
+                  }
+                />
+                <Route path="/reset-password" element={<ResetPassword />} />
+                <Route path="/unsubscribe" element={<Unsubscribe />} />
 
-              {/* Customer Account Dashboard & Order Tracking */}
-              <Route
-                path="/account"
-                element={
-                  <ProtectedRoute>
-                    <Account onReorder={handleReorder} />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/account/orders/:orderId"
-                element={
-                  <ProtectedRoute>
-                    <OrderTracking />
-                  </ProtectedRoute>
-                }
-              />
-            </>
-          )}
+                {/* Customer Account Dashboard & Order Tracking */}
+                <Route
+                  path="/account"
+                  element={
+                    <ProtectedRoute>
+                      <Account onReorder={handleReorder} />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/account/orders/:orderId"
+                  element={
+                    <ProtectedRoute>
+                      <OrderTracking />
+                    </ProtectedRoute>
+                  }
+                />
+              </>
+            )}
 
-          {/* Admin Portal (Port 8000; disabled on Port 3000 storefront) */}
-          {isDedicatedStorefrontOrigin ? (
-            <>
-              <Route path="/admin" element={<Navigate to="/" replace />} />
-              <Route path="/admin/*" element={<Navigate to="/" replace />} />
-            </>
-          ) : (
-            <>
-              <Route path="/admin/login" element={<AdminLogin />} />
-              <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
-              <Route
-                path="/admin/dashboard"
-                element={
-                  <AdminRoute permission="dashboard">
-                    <AdminDashboard />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/orders"
-                element={
-                  <AdminRoute permission="orders">
-                    <AdminOrders />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/order-locations"
-                element={
-                  <AdminRoute permission="orders">
-                    <AdminOrderLocations />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/products"
-                element={
-                  <AdminRoute permission="products">
-                    <AdminProducts />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/categories"
-                element={
-                  <AdminRoute permission="categories">
-                    <AdminCategories />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/inventory"
-                element={
-                  <AdminRoute permission="inventory">
-                    <AdminInventory />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/customers"
-                element={
-                  <AdminRoute permission="customers">
-                    <AdminCustomers />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/abandoned-carts"
-                element={
-                  <AdminRoute permission="customers">
-                    <AdminAbandonedCarts />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/customer-segments"
-                element={
-                  <AdminRoute permission="customers">
-                    <AdminCustomerSegments />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/suppliers"
-                element={
-                  <AdminRoute permission="suppliers">
-                    <AdminSuppliers />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/purchases"
-                element={
-                  <AdminRoute permission="purchases">
-                    <AdminPurchases />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/sales"
-                element={
-                  <AdminRoute permission="sales">
-                    <AdminSales />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/expenses"
-                element={
-                  <AdminRoute permission="expenses">
-                    <AdminExpenses />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/coupons"
-                element={
-                  <AdminRoute permission="coupons">
-                    <AdminCoupons />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/reports"
-                element={
-                  <AdminRoute permission="reports">
-                    <AdminReports />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/communications"
-                element={
-                  <AdminRoute permission="communications">
-                    <AdminCommunications />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/support"
-                element={
-                  <AdminRoute permission="support">
-                    <AdminSupport />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/marketing"
-                element={
-                  <AdminRoute permission="marketing">
-                    <AdminMarketing />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/staff"
-                element={
-                  <AdminRoute superAdminOnly>
-                    <AdminStaff />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/settings/website"
-                element={
-                  <AdminRoute permission="settings">
-                    <AdminWebsiteSettings />
-                  </AdminRoute>
-                }
-              />
-              <Route
-                path="/admin/settings/business"
-                element={
-                  <AdminRoute permission="settings">
-                    <AdminBusinessSettings />
-                  </AdminRoute>
-                }
-              />
-            </>
-          )}
+            {/* Admin Portal (Port 8000; disabled on Port 3000 storefront) */}
+            {isDedicatedStorefrontOrigin ? (
+              <>
+                <Route path="/admin" element={<Navigate to="/" replace />} />
+                <Route path="/admin/*" element={<Navigate to="/" replace />} />
+              </>
+            ) : (
+              <>
+                <Route path="/admin/login" element={<AdminLogin />} />
+                <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
+                <Route
+                  path="/admin/dashboard"
+                  element={
+                    <AdminRoute permission="dashboard">
+                      <AdminDashboard />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/orders"
+                  element={
+                    <AdminRoute permission="orders">
+                      <AdminOrders />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/order-locations"
+                  element={
+                    <AdminRoute permission="orders">
+                      <AdminOrderLocations />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/products"
+                  element={
+                    <AdminRoute permission="products">
+                      <AdminProducts />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/categories"
+                  element={
+                    <AdminRoute permission="categories">
+                      <AdminCategories />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/inventory"
+                  element={
+                    <AdminRoute permission="inventory">
+                      <AdminInventory />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/customers"
+                  element={
+                    <AdminRoute permission="customers">
+                      <AdminCustomers />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/abandoned-carts"
+                  element={
+                    <AdminRoute permission="customers">
+                      <AdminAbandonedCarts />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/customer-segments"
+                  element={
+                    <AdminRoute permission="customers">
+                      <AdminCustomerSegments />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/suppliers"
+                  element={
+                    <AdminRoute permission="suppliers">
+                      <AdminSuppliers />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/purchases"
+                  element={
+                    <AdminRoute permission="purchases">
+                      <AdminPurchases />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/sales"
+                  element={
+                    <AdminRoute permission="sales">
+                      <AdminSales />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/expenses"
+                  element={
+                    <AdminRoute permission="expenses">
+                      <AdminExpenses />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/coupons"
+                  element={
+                    <AdminRoute permission="coupons">
+                      <AdminCoupons />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/reports"
+                  element={
+                    <AdminRoute permission="reports">
+                      <AdminReports />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/communications"
+                  element={
+                    <AdminRoute permission="communications">
+                      <AdminCommunications />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/support"
+                  element={
+                    <AdminRoute permission="support">
+                      <AdminSupport />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/marketing"
+                  element={
+                    <AdminRoute permission="marketing">
+                      <AdminMarketing />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/staff"
+                  element={
+                    <AdminRoute superAdminOnly>
+                      <AdminStaff />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/settings/website"
+                  element={
+                    <AdminRoute permission="settings">
+                      <AdminWebsiteSettings />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/settings/business"
+                  element={
+                    <AdminRoute permission="settings">
+                      <AdminBusinessSettings />
+                    </AdminRoute>
+                  }
+                />
+              </>
+            )}
 
-          <Route
-            path="*"
-            element={<Navigate to={isDedicatedAdminOrigin ? '/admin/dashboard' : '/'} replace />}
-          />
-        </Routes>
-      </Suspense>
-    </main>
+            <Route
+              path="*"
+              element={<Navigate to={isDedicatedAdminOrigin ? '/admin/dashboard' : '/'} replace />}
+            />
+          </Routes>
+        </Suspense>
+      </main>
 
       {!isAdminPath && <Footer />}
     </div>
@@ -769,9 +808,11 @@ function AppRoutes() {
 export default function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <AppRoutes />
-      </AuthProvider>
+      <ThemeProvider>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </ThemeProvider>
     </BrowserRouter>
   );
 }

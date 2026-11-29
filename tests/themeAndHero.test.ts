@@ -1,0 +1,271 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import vm from 'node:vm';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import { AuthProvider } from '../src/context/AuthContext';
+import { ThemeProvider } from '../src/context/ThemeContext';
+import ThemeToggle from '../src/components/ThemeToggle';
+import HeroVideo from '../src/components/HeroVideo';
+import { PRODUCTS, type CatalogProduct } from '../src/data/products';
+import {
+  selectCategoryShowcaseGroups,
+  selectHighestCostCategoryProducts,
+} from '../src/utils/heroShowcase';
+
+function runThemeInitScript({
+  storedTheme = null,
+  prefersDark = false,
+  throwStorage = false,
+  pathname = '/',
+  port = '3000',
+}: {
+  storedTheme?: string | null;
+  prefersDark?: boolean;
+  throwStorage?: boolean;
+  pathname?: string;
+  port?: string;
+}) {
+  const scriptSource = readFileSync(resolve(process.cwd(), 'public/theme-init.js'), 'utf8');
+  const classSet = new Set<string>();
+  const attrs: Record<string, string> = {};
+  const metaAttrs: Record<string, string> = { content: '#FAF8F3' };
+  const root = {
+    dataset: {} as Record<string, string>,
+    style: { colorScheme: '' },
+    removeAttribute: (name: string) => {
+      if (name === 'data-theme') delete attrs['data-theme'];
+    },
+    classList: {
+      add: (...cls: string[]) => cls.forEach(c => classSet.add(c)),
+      remove: (...cls: string[]) => cls.forEach(c => classSet.delete(c)),
+    },
+  };
+
+  const sandboxWindow = {
+    location: { pathname, port },
+    localStorage: {
+      getItem: () => {
+        if (throwStorage) throw new Error('Storage disabled');
+        return storedTheme;
+      },
+    },
+    matchMedia: (query: string) => ({
+      matches: query.includes('dark') ? prefersDark : false,
+    }),
+  };
+
+  const context = vm.createContext({
+    window: sandboxWindow,
+    document: {
+      documentElement: root,
+      querySelector: (sel: string) =>
+        sel === 'meta[name="theme-color"]'
+          ? { setAttribute: (k: string, v: string) => (metaAttrs[k] = v) }
+          : null,
+    },
+  });
+
+  vm.runInContext(scriptSource, context);
+
+  return {
+    theme: root.dataset.theme,
+    isAdmin: root.dataset.admin === 'true',
+    classes: Array.from(classSet),
+    colorScheme: root.style.colorScheme,
+    themeColor: metaAttrs.content,
+  };
+}
+
+describe('Royal Harvest Theme System, Fade Flow Transitions, Account Contrast & 7-Category Real Hero', () => {
+  it('pre-paint init defaults to light mode when no storage or dark preference exists', () => {
+    const res = runThemeInitScript({ storedTheme: null, prefersDark: false });
+    expect(res.isAdmin).toBe(false);
+    expect(res.theme).toBe('light');
+    expect(res.classes).toContain('light');
+    expect(res.colorScheme).toBe('light');
+    expect(res.themeColor).toBe('#FAF8F3');
+  });
+
+  it('pre-paint init follows system dark mode on storefront when nothing is stored', () => {
+    const res = runThemeInitScript({ storedTheme: null, prefersDark: true });
+    expect(res.isAdmin).toBe(false);
+    expect(res.theme).toBe('dark');
+    expect(res.classes).toContain('dark');
+    expect(res.colorScheme).toBe('dark');
+    expect(res.themeColor).toBe('#10100F');
+  });
+
+  it('pre-paint init prioritizes saved rh_theme over system preference', () => {
+    const res = runThemeInitScript({ storedTheme: 'light', prefersDark: true });
+    expect(res.theme).toBe('light');
+    expect(res.classes).toContain('light');
+    expect(res.themeColor).toBe('#FAF8F3');
+
+    const resDark = runThemeInitScript({ storedTheme: 'dark', prefersDark: false });
+    expect(resDark.theme).toBe('dark');
+    expect(resDark.classes).toContain('dark');
+    expect(resDark.themeColor).toBe('#10100F');
+  });
+
+  it('pre-paint init does not apply storefront dark/light mode to Admin routes', () => {
+    const res = runThemeInitScript({ storedTheme: 'dark', prefersDark: true, pathname: '/admin/orders' });
+    expect(res.isAdmin).toBe(true);
+    expect(res.theme).toBeUndefined();
+    expect(res.classes).toEqual([]);
+  });
+
+  it('enforces high-contrast Light Mode text, Account dark emerald & red inks, and radial fade-flow view transitions', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8');
+    const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
+    const adminLayout = readFileSync(resolve(process.cwd(), 'src/components/AdminLayout.tsx'), 'utf8');
+    const parallax = readFileSync(resolve(process.cwd(), 'src/components/ParallaxSection.tsx'), 'utf8');
+
+    const themeContext = readFileSync(resolve(process.cwd(), 'src/context/ThemeContext.tsx'), 'utf8');
+
+    for (const token of [
+      '--rh-bg-primary: #FAF8F3',
+      '--rh-text-primary: #110F0C',
+      '--rh-text-secondary: #2E2922',
+      '--rh-accent-ink: #5E3F0D',
+      '--rh-btn-bg: #1F1B16',
+      '.bg-\\[\\#064e3b\\]',
+      'color: #FAF6EC',
+      '.text-red-300',
+      'color: #B91C1C',
+      'rh-vt-active',
+      '--rh-vt-old-z',
+      '--rh-vt-new-z',
+      'rh-theme-flowing',
+      '::view-transition-new(root)',
+      '::view-transition-old(root)',
+      'data-watermark="true"',
+      'prefers-reduced-motion: reduce',
+    ]) {
+      expect(css).toContain(token);
+    }
+
+    expect(css).toContain('[class^="text-[#0d0805]"]');
+    expect(css).toContain('[class*=" text-[#0d0805]"]');
+    expect(css).not.toContain(':is([class*="text-[#0d0805]"]');
+
+    const navbarSrc = readFileSync(resolve(process.cwd(), 'src/components/Navbar.tsx'), 'utf8');
+    expect(navbarSrc).toContain('text-[var(--rh-accent-ink)] bg-[var(--rh-card-bg)]');
+
+    expect(themeContext).toContain('startViewTransition');
+    expect(themeContext).toContain('launchGpuFadeFlowAura');
+    expect(themeContext).toContain("::view-transition-new(root)");
+    expect(themeContext).toContain("::view-transition-old(root)");
+
+    expect(css).not.toContain('.rh-admin-theme');
+    expect(adminLayout).not.toContain('ThemeToggle');
+    expect(adminLayout).not.toContain('rh-admin-theme');
+    expect(parallax).toContain('data-watermark="true"');
+    expect(parallax).toContain('opacity-[0.04]');
+
+    expect(html).toContain('/theme-init.js');
+    expect(html).toContain('Manrope');
+    expect(html).toContain('Geist+Mono');
+    expect(html).toContain('Rozha+One');
+  });
+
+  it('selects the highest-price edible real product across Almonds, Cashew, Pista, Kishmish, Kesar, Anjeer, and Walnuts', () => {
+    const categories = [
+      { id: 'cat_almonds', name: 'Almonds (Badam)', slug: 'almonds' },
+      { id: 'cat_cashews', name: 'Cashews (Kaju)', slug: 'cashews' },
+      { id: 'cat_pistachios', name: 'Pistachios (Pista)', slug: 'pistachios' },
+      { id: 'cat_raisins', name: 'Raisins (Kishmish)', slug: 'raisins' },
+      { id: 'cat_figs', name: 'Figs (Anjeer)', slug: 'figs' },
+      { id: 'cat_walnuts', name: 'Walnuts (Akhrot)', slug: 'walnuts' },
+      { id: 'cat_other', name: 'Other Products', slug: 'other' },
+    ];
+
+    const seedSelected = selectHighestCostCategoryProducts(PRODUCTS, categories, 7);
+    expect(seedSelected.map(s => s.categoryLabel)).toEqual([
+      'Pista',
+      'Anjeer',
+      'Almonds',
+      'Cashew',
+      'Walnuts',
+      'Kishmish',
+      'Kesar',
+    ]);
+    // Must not select Shilajit, Soap, Cream, Attar, or Oils in place of flagship harvests
+    expect(seedSelected.some(s => /shilajit|soap|cream|scrub|attar|oil/i.test(s.name))).toBe(false);
+    // Verify Kesar pick is real Kesar (Saffron Strands)
+    const kesarPick = seedSelected.find(s => s.categoryLabel === 'Kesar');
+    expect(kesarPick?.name).toMatch(/kesar|saffron/i);
+
+    const mockProducts: CatalogProduct[] = [
+      ...PRODUCTS,
+      {
+        ...PRODUCTS[0],
+        id: 'custom-top-almond',
+        name: 'Imperial Mamra Reserve',
+        categoryId: 'cat_almonds',
+        price: 5200,
+        image: 'https://res.cloudinary.com/demo/image/upload/mamra-top.jpg',
+      },
+    ];
+    const customSelected = selectHighestCostCategoryProducts(mockProducts, categories, 7);
+    expect(customSelected.find(s => s.categoryLabel === 'Almonds')?.productId).toBe('custom-top-almond');
+  });
+
+  it('renders Hero showcase with all 7 requested categories and animated ThemeToggle', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(
+        MemoryRouter,
+        null,
+        React.createElement(
+          ThemeProvider,
+          null,
+          React.createElement(
+            AuthProvider,
+            null,
+            React.createElement(
+              'div',
+              null,
+              React.createElement(ThemeToggle, { compact: true }),
+              React.createElement(HeroVideo, {
+                onExplore: () => { },
+                onRequestOrder: () => { },
+              })
+            )
+          )
+        )
+      )
+    );
+
+    expect(html).toContain('role="switch"');
+    expect(html).toContain('कुदरत का अनमोल उपहार,');
+    expect(html).toContain('आपके अपनों के नाम।');
+    expect(html).not.toContain('Elegantly Delivered.');
+    expect(html).toContain('Explore Collection');
+    expect(html).toContain('Discover Our Story');
+    for (const label of ['Almonds', 'Cashew', 'Pista', 'Kishmish', 'Kesar', 'Anjeer', 'Walnuts']) {
+      expect(html).toContain(label);
+    }
+    // Bottom overlay info card must not cover dry-fruit photography
+    expect(html).not.toContain('Seasonal sorting and grading archive reel');
+    expect(html).toContain('Pista Varieties');
+    expect(html).toContain('Roasted &amp; Salted Pistachio');
+
+    const groups = selectCategoryShowcaseGroups(PRODUCTS, [], 7);
+    const almondGroup = groups.find(g => g.categoryLabel === 'Almonds');
+    expect(almondGroup?.variants.length).toBeGreaterThanOrEqual(5);
+    expect(groups.some(g => g.variants.some(v => /oil|soap|cream|shilajit/i.test(v.name)))).toBe(false);
+
+    const videoShowcaseSrc = readFileSync(resolve(process.cwd(), 'src/components/HarvestVideoShowcase.tsx'), 'utf8');
+    expect(videoShowcaseSrc).toContain('loop={videoProducts.length <= 1}');
+    expect(videoShowcaseSrc).toContain('video.muted = true');
+    expect(videoShowcaseSrc).not.toContain('toggleMute');
+    expect(videoShowcaseSrc).not.toContain('VolumeX');
+    expect(videoShowcaseSrc).not.toContain('Volume2');
+
+    expect(html).not.toContain('HIMALAYAN SHILAJIT');
+    expect(html).not.toContain('Shilajit');
+    expect(html).not.toContain('Harvest Film');
+  });
+});

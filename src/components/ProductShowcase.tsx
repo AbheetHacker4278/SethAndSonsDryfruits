@@ -22,7 +22,14 @@ export default function ProductShowcase({
   return (
     <section id="collection" className="relative py-24 sm:py-32 bg-[#0d0805] text-[#ede4dc] overflow-hidden">
       {/* Decorative ambient backdrop */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[700px] h-[700px] bg-[#38281d]/20 rounded-full blur-[140px] pointer-events-none" />
+      <div
+        aria-hidden="true"
+        className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[700px] h-[700px] rounded-full opacity-25 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(circle, var(--rh-accent-secondary) 0%, transparent 68%)',
+        }}
+      />
 
       <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Section Header with ScrollReveal */}

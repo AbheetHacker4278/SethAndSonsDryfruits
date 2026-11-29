@@ -17,6 +17,7 @@ import {
   getProductPackOptions,
   parseWeightGrams,
 } from '../utils/priceCalculator';
+import { getAvailablePackCount } from '../utils/catalogInventory';
 import { generateWhatsAppUrl } from '../utils/whatsapp';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -234,8 +235,8 @@ export default function CartDrawer({
         const weightLabel = pack ? pack.weightLabel : null;
         const subtotal = Math.round(unitPrice * quantity);
         const maxStock = isSuratCustomer
-          ? (pack && typeof pack.stock === 'number'
-              ? pack.stock
+          ? (pack
+              ? (getAvailablePackCount(product, pack) ?? 999)
               : (typeof product.stock === 'number' ? product.stock : 999))
           : 999;
         const isMaxReached = isSuratCustomer && quantity >= maxStock;

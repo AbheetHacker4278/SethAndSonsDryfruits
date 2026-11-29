@@ -52,8 +52,8 @@ export default function Home({ onNavigateToRequest, onNavigateToCatalog }: HomeP
   }, []);
 
   return (
-    <div className="w-full bg-[#0d0805] text-[#ede4dc] selection:bg-[#dfc471] selection:text-[#0d0805]">
-      {/* 1. Hero Section with provided video synced with scroll */}
+    <div className="w-full bg-[var(--rh-bg-primary)] text-[var(--rh-text-primary)] selection:bg-[var(--rh-accent-primary)] selection:text-[var(--rh-btn-text)]">
+      {/* 1. Hero Section */}
       <HeroVideo
         onExplore={handleScrollToCollection}
         onRequestOrder={() => onNavigateToRequest()}
@@ -104,7 +104,7 @@ export default function Home({ onNavigateToRequest, onNavigateToCatalog }: HomeP
       <ClientTestimonials />
 
       {/* 8. Customer Service Desk Callout */}
-      <section className="py-16 px-4 sm:px-6 lg:px-8 border-t border-[#251a13] bg-gradient-to-b from-[#0d0805] to-[#130c08]">
+      <section className="py-16 px-4 sm:px-6 lg:px-8 border-t border-[var(--rh-border)] bg-[var(--rh-bg-secondary)]">
         <div className="max-w-5xl mx-auto rounded-3xl bg-[#150d09] border border-[#38281d] p-8 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-6 shadow-2xl">
           <div className="space-y-2 text-center md:text-left">
             <div className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.22em] text-[#dfc471] font-semibold">
