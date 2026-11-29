@@ -154,6 +154,9 @@ describe('Royal Harvest Theme System, Fade Flow Transitions, Account Contrast & 
     const navbarSrc = readFileSync(resolve(process.cwd(), 'src/components/Navbar.tsx'), 'utf8');
     expect(navbarSrc).toContain('text-[var(--rh-accent-ink)] bg-[var(--rh-card-bg)]');
 
+    const accountSrc = readFileSync(resolve(process.cwd(), 'src/pages/Account.tsx'), 'utf8');
+    expect(accountSrc).toContain("window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' })");
+
     expect(themeContext).toContain('startViewTransition');
     expect(themeContext).toContain('launchGpuFadeFlowAura');
     expect(themeContext).toContain("::view-transition-new(root)");
@@ -261,6 +264,8 @@ describe('Royal Harvest Theme System, Fade Flow Transitions, Account Contrast & 
     expect(videoShowcaseSrc).toContain('loop={videoProducts.length <= 1}');
     expect(videoShowcaseSrc).toContain('video.muted = true');
     expect(videoShowcaseSrc).not.toContain('toggleMute');
+    expect(videoShowcaseSrc).not.toContain('togglePlay');
+    expect(videoShowcaseSrc).not.toContain('Pause video');
     expect(videoShowcaseSrc).not.toContain('VolumeX');
     expect(videoShowcaseSrc).not.toContain('Volume2');
 

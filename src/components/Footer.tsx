@@ -20,6 +20,16 @@ export default function Footer() {
   const instagramUrl = (web?.socialLinks?.instagram || '').trim();
   const facebookUrl = (web?.socialLinks?.facebook || '').trim();
 
+  const smoothScrollTop = () => {
+    if (typeof window === 'undefined') return;
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.requestAnimationFrame(() => {
+      if (window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+      }
+    });
+  };
+
   return (
     <footer className="relative bg-[#0d0805] text-[#d5c4b4] border-t border-[#38281d] pt-20 pb-12 overflow-hidden">
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-48 h-px bg-gradient-to-r from-transparent via-[#dfc471] to-transparent" />
@@ -27,7 +37,7 @@ export default function Footer() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 lg:gap-12 pb-16 border-b border-[#251a13]">
           <div className="lg:col-span-4">
-            <Link to="/">
+            <Link to="/" onClick={smoothScrollTop}>
               <AnimatedLogo size="lg" showSubtitle={true} />
             </Link>
 
@@ -53,27 +63,30 @@ export default function Footer() {
               Explore
             </h4>
             <ul className="space-y-2.5 text-sm">
-              <li><Link to="/" className="hover:text-[#dfc471] transition-colors">Home</Link></li>
+              <li><Link to="/" onClick={smoothScrollTop} className="hover:text-[#dfc471] transition-colors">Home</Link></li>
               <li>
                 <Link
                   to="/catalog"
-                  onClick={() => {
-                    if (window.location.pathname === '/catalog') {
-                      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-                      window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
-                    }
-                  }}
+                  onClick={smoothScrollTop}
                   className="hover:text-[#dfc471] transition-colors"
                 >
                   Catalog
                 </Link>
               </li>
-              <li><Link to="/orders" className="hover:text-[#dfc471] transition-colors">Orders &amp; Tracking</Link></li>
-              <li><Link to="/account" className="hover:text-[#dfc471] transition-colors">My Account</Link></li>
-              <li><Link to="/login" className="hover:text-[#dfc471] transition-colors">Patron Sign In</Link></li>
-              <li><Link to="/register" className="hover:text-[#dfc471] transition-colors">Create Account</Link></li>
+              <li><Link to="/orders" onClick={smoothScrollTop} className="hover:text-[#dfc471] transition-colors">Orders &amp; Tracking</Link></li>
               <li>
-                <Link to="/custom-order" className="text-[#dfc471] font-medium hover:underline">
+                <Link
+                  to="/account"
+                  onClick={smoothScrollTop}
+                  className="hover:text-[#dfc471] transition-colors"
+                >
+                  My Account
+                </Link>
+              </li>
+              <li><Link to="/login" onClick={smoothScrollTop} className="hover:text-[#dfc471] transition-colors">Patron Sign In</Link></li>
+              <li><Link to="/register" onClick={smoothScrollTop} className="hover:text-[#dfc471] transition-colors">Create Account</Link></li>
+              <li>
+                <Link to="/custom-order" onClick={smoothScrollTop} className="text-[#dfc471] font-medium hover:underline">
                   Custom Demand &amp; Gifting
                 </Link>
               </li>
@@ -92,7 +105,7 @@ export default function Footer() {
                 </button>
               </li>
               <li>
-                <Link to="/customer-service" className="hover:text-[#dfc471] transition-colors">
+                <Link to="/customer-service" onClick={smoothScrollTop} className="hover:text-[#dfc471] transition-colors">
                   Customer Service
                 </Link>
               </li>
@@ -109,12 +122,8 @@ export default function Footer() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (window.location.pathname === '/catalog') {
-                        const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-                        window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
-                      } else {
-                        navigate('/catalog');
-                      }
+                      navigate(`/catalog?product=${encodeURIComponent(product.id)}`);
+                      smoothScrollTop();
                     }}
                     className="hover:text-[#dfc471] transition-colors cursor-pointer text-left flex items-center justify-between w-full pr-4"
                   >

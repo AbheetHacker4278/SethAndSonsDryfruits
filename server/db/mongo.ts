@@ -1,5 +1,6 @@
 import mongoose, { Connection, Model, Schema } from 'mongoose';
 import { BRAND_CONFIG, getVariantStockUnits, parsePackPieces, parseWeightGrams, PRODUCTS_SEED } from '../../shared/catalogSeed.ts';
+import { DEFAULT_NAVBAR_ITEMS, normalizeNavbarItems } from '../../shared/navbarDefaults.ts';
 import { AppConfig } from '../config.ts';
 import { DEFAULT_EMAIL_TEMPLATES } from '../emails/defaultTemplates.ts';
 import { hashPassword, normalizeEmail } from '../utils/crypto.ts';
@@ -111,6 +112,7 @@ export const DEFAULT_WEBSITE_SETTINGS = {
   tagline: 'A Legacy of Quality & Taste',
   heroBanners: BRAND_CONFIG.heroVideos,
   featuredProductIds: ['kaju', 'badam', 'kesar'],
+  navbarItems: DEFAULT_NAVBAR_ITEMS,
   promotionalSections: [
     {
       title: 'Direct Jammu & Kashmir Provenance',
@@ -1443,6 +1445,9 @@ function normalizeWebsiteSettings(raw?: Record<string, any>): typeof DEFAULT_WEB
     featuredProductIds: Array.isArray(src.featuredProductIds)
       ? src.featuredProductIds.map(String)
       : [...DEFAULT_WEBSITE_SETTINGS.featuredProductIds],
+    navbarItems: Array.isArray(src.navbarItems)
+      ? normalizeNavbarItems(src.navbarItems)
+      : DEFAULT_WEBSITE_SETTINGS.navbarItems.map(item => ({ ...item })),
     promotionalSections: Array.isArray(src.promotionalSections)
       ? src.promotionalSections
       : [...DEFAULT_WEBSITE_SETTINGS.promotionalSections],

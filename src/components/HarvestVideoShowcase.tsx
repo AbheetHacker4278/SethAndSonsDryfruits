@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Play, Pause, Sparkles, ArrowRight, CheckCircle2, Eye } from 'lucide-react';
+import { Sparkles, ArrowRight, CheckCircle2, Eye } from 'lucide-react';
 import ScrollReveal from './ScrollReveal';
-import { PRODUCTS, CatalogProduct, GUEST_HIDDEN_PRODUCT_IDS } from '../data/products';
+import { PRODUCTS, CatalogProduct } from '../data/products';
 import { useAuth } from '../context/AuthContext';
 
 interface HarvestVideoShowcaseProps {
@@ -13,7 +13,7 @@ export default function HarvestVideoShowcase({
   onRequestPurchase,
   onViewCatalog
 }: HarvestVideoShowcaseProps) {
-  const { products, user } = useAuth();
+  const { products } = useAuth();
   const catalog = products && products.length > 0 ? products : PRODUCTS;
   // All products with active video show in this carousel for both guests and authenticated users
   const videoProducts = useMemo(() => {
@@ -21,10 +21,8 @@ export default function HarvestVideoShowcase({
   }, [catalog]);
 
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [isInView, setIsInView] = useState(false);
-  const [userInteracted, setUserInteracted] = useState(false);
 
   const sectionRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -45,11 +43,11 @@ export default function HarvestVideoShowcase({
         const [entry] = entries;
         if (entry.isIntersecting) {
           setIsInView(true);
+          videoRef.current?.play().catch(() => { });
         } else {
           // Pause when offscreen to save battery and main-thread work
           if (videoRef.current && !videoRef.current.paused) {
             videoRef.current.pause();
-            setIsPlaying(false);
           }
         }
       },
@@ -70,12 +68,7 @@ export default function HarvestVideoShowcase({
     video.defaultMuted = true;
     video.currentTime = 0;
     video.playbackRate = 1.0;
-    const playPromise = video.play();
-    if (playPromise !== undefined) {
-      playPromise
-        .then(() => setIsPlaying(true))
-        .catch(() => setIsPlaying(false));
-    }
+    video.play().catch(() => { });
   }, [selectedIndex, isInView]);
 
   if (!currentProduct || !videoDetails) {
@@ -87,18 +80,6 @@ export default function HarvestVideoShowcase({
     const video = videoRef.current;
     if (!video || !video.duration) return;
     setProgress((video.currentTime / video.duration) * 100);
-  };
-
-  const togglePlay = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    setUserInteracted(true);
-    if (video.paused) {
-      video.play().then(() => setIsPlaying(true)).catch(() => { });
-    } else {
-      video.pause();
-      setIsPlaying(false);
-    }
   };
 
   const posterImage = (currentProduct.image.startsWith('/assets/') && currentProduct.image.endsWith('.jpg'))
@@ -138,50 +119,16 @@ export default function HarvestVideoShowcase({
           </div>
         </ScrollReveal>
 
-        {/* 6 Product Selector Pills */}
-        <ScrollReveal delay={0.1}>
-          <div className="flex items-center justify-start sm:justify-center gap-2.5 overflow-x-auto pb-4 mb-8 sm:mb-12 no-scrollbar">
-            {videoProducts.map((product, idx) => {
-              const isSelected = selectedIndex === idx;
-              return (
-                <button
-                  key={product.id}
-                  onClick={() => {
-                    setUserInteracted(true);
-                    setSelectedIndex(idx);
-                  }}
-                  className={`shrink-0 flex items-center gap-2.5 px-4 sm:px-5 py-2.5 rounded-full text-xs font-medium tracking-wide transition-all cursor-pointer ${isSelected
-                    ? 'bg-gradient-to-r from-[#dfc471] via-[#faeaad] to-[#c79d2b] text-[#1c120c] font-bold shadow-xl shadow-[#dfc471]/30 scale-105'
-                    : 'bg-[#1c120c]/80 text-[#d5c4b4] hover:text-[#ede4dc] hover:bg-[#251a13] border border-[#38281d] hover:border-[#dfc471]/40'
-                    }`}
-                  aria-label={`Select harvest video for ${product.name}`}
-                >
-                  <span className="w-2 h-2 rounded-full bg-current opacity-80" />
-                  <span>{product.name}</span>
-                  {product.hindiName && (
-                    <span className={`text-[11px] opacity-75 font-serif ${isSelected ? 'text-[#1c120c]' : 'text-[#dfc471]'}`}>
-                      {product.hindiName}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </ScrollReveal>
-
         {/* Master Cinema Viewport + Craft Detail Panel */}
         <ScrollReveal delay={0.2}>
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch bg-[#140e0a]/90 border border-[#38281d] rounded-3xl p-6 sm:p-8 lg:p-10 shadow-[0_20px_50px_rgba(0,0,0,0.9)] backdrop-blur-md">
             {/* Left Column: 1080p Cinema Player */}
             <div className="lg:col-span-7 flex flex-col justify-between">
-              <div
-                onClick={togglePlay}
-                className="relative aspect-video w-full rounded-2xl overflow-hidden bg-[#0d0805] border border-[#dfc471]/30 shadow-2xl group cursor-pointer"
-              >
+              <div className="relative aspect-video w-full rounded-2xl overflow-hidden bg-[#0d0805] border border-[#dfc471]/30 shadow-2xl">
                 <video
                   ref={videoRef}
                   key={currentProduct.videoUrl}
-                  src={isInView || userInteracted ? currentProduct.videoUrl : undefined}
+                  src={isInView ? currentProduct.videoUrl : undefined}
                   poster={posterImage}
                   preload="auto"
                   autoPlay={isInView}
@@ -202,32 +149,6 @@ export default function HarvestVideoShowcase({
 
                 {/* Subtle Cinematic Vignette */}
                 <div className="absolute inset-0 rh-media-scrim pointer-events-none" />
-
-                {/* Big Center Play/Pause Indicator when paused */}
-                {!isPlaying && (
-                  <div className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none">
-                    <div className="w-16 h-16 rounded-full bg-[#1c120c]/80 border border-[#dfc471]/70 backdrop-blur-md flex items-center justify-center text-[#dfc471] shadow-2xl transform transition-transform group-hover:scale-110">
-                      <Play className="w-7 h-7 ml-1" />
-                    </div>
-                  </div>
-                )}
-
-                {/* Bottom Overlay Controls */}
-                <div
-                  className="absolute bottom-4 left-4 right-4 flex items-center justify-between gap-3 z-20"
-                  onClick={e => e.stopPropagation()}
-                >
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={togglePlay}
-                      className="p-2.5 rounded-full bg-[#1c120c]/85 hover:bg-[#dfc471] text-[#dfc471] hover:text-[#0d0805] border border-[#dfc471]/40 backdrop-blur-md transition-all shadow-xl cursor-pointer"
-                      title={isPlaying ? 'Pause video' : 'Play video'}
-                      aria-label={isPlaying ? 'Pause video' : 'Play video'}
-                    >
-                      {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
 
                 {/* Hairline Progress Scrubber Line */}
                 <div className="absolute bottom-0 left-0 right-0 h-1 bg-[#251a13]/80">

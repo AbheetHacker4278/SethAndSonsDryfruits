@@ -136,6 +136,11 @@ describe('Catalog Inventory-First Sorting, Packet Breakdown & Variant Auto-Selec
     expect(catalogSrc).toContain("window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' })");
     expect(catalogSrc).toContain('applyFilterOption');
     expect(catalogSrc).toContain('scrollToCatalogResults');
+    expect(catalogSrc).toContain('focusedProductId');
+
+    const footerSrc = readFileSync(resolve(process.cwd(), 'src/components/Footer.tsx'), 'utf8');
+    expect(footerSrc).toContain('smoothScrollTop');
+    expect(footerSrc).toContain('/catalog?product=${encodeURIComponent(product.id)}');
 
     expect(cssSrc).toContain('.rh-media-pill :is(span, svg, path)');
     expect(cssSrc).toContain('[class*=" text-[#0d0805]"]');

@@ -12,7 +12,9 @@ import {
   ShieldCheck,
   Package,
   Headphones,
+  ExternalLink,
 } from 'lucide-react';
+import { DEFAULT_NAVBAR_ITEMS, type NavbarIconKey, type NavbarItemConfig } from '../../shared/navbarDefaults';
 import { useAuth } from '../context/AuthContext';
 import ThemeToggle from './ThemeToggle';
 
@@ -23,6 +25,25 @@ interface NavbarProps {
   onOpenCart?: () => void;
 }
 
+function renderMobileNavIcon(icon?: NavbarIconKey) {
+  switch (icon) {
+    case 'home':
+      return <Home className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />;
+    case 'catalog':
+      return <LayoutGrid className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />;
+    case 'gift':
+      return <Gift className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />;
+    case 'shield':
+      return <ShieldCheck className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />;
+    case 'clock':
+      return <Package className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />;
+    case 'headphones':
+      return <Headphones className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />;
+    default:
+      return <ExternalLink className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />;
+  }
+}
+
 export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
   const [isScrolled, setIsScrolled] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -30,7 +51,12 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, logout, publicSettings } = useAuth();
+  const rawNavItems: NavbarItemConfig[] =
+    publicSettings?.website?.navbarItems !== undefined
+      ? publicSettings.website.navbarItems
+      : DEFAULT_NAVBAR_ITEMS;
+  const visibleNavItems = rawNavItems.filter(item => item.visible !== false);
 
   useEffect(() => {
     const handleScroll = () => setIsScrolled(window.scrollY > 40);
@@ -131,54 +157,59 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
 
         {/* Desktop Navigation Links */}
         <nav className="hidden lg:flex items-center gap-3 xl:gap-5 2xl:gap-7 text-xs xl:text-sm font-medium tracking-wide">
-          <Link
-            to="/"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className={`whitespace-nowrap transition-colors hover:text-[#dfc471] ${location.pathname === '/' ? 'text-[#dfc471] font-semibold' : 'text-[#ede4dc]'
-              }`}
-          >
-            Home
-          </Link>
-          <Link
-            to="/catalog"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className={`whitespace-nowrap transition-colors hover:text-[#dfc471] ${location.pathname === '/catalog' ? 'text-[#dfc471] font-semibold' : 'text-[#d5c4b4]/90'
-              }`}
-          >
-            Catalog
-          </Link>
-          <Link
-            to="/custom-order"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className={`whitespace-nowrap transition-colors hover:text-[#dfc471] ${location.pathname === '/custom-order' ? 'text-[#dfc471] font-semibold' : 'text-[#d5c4b4]/90'
-              }`}
-          >
-            Custom Demand
-          </Link>
-          <button
-            type="button"
-            onClick={handleStoryClick}
-            className="cursor-pointer whitespace-nowrap text-[#d5c4b4]/90 hover:text-[#dfc471] transition-colors"
-          >
-            Ownership &amp; Legal Declaration
-          </button>
-          <Link
-            to="/orders"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className={`whitespace-nowrap transition-colors hover:text-[#dfc471] flex items-center gap-1.5 ${location.pathname === '/orders' ? 'text-[#dfc471] font-semibold' : 'text-[#d5c4b4]/90'
-              }`}
-          >
-            <Clock className="w-3.5 h-3.5" />
-            <span>Orders</span>
-          </Link>
-          <Link
-            to="/customer-service"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className={`whitespace-nowrap transition-colors hover:text-[#dfc471] ${location.pathname === '/customer-service' ? 'text-[#dfc471] font-semibold' : 'text-[#d5c4b4]/90'
-              }`}
-          >
-            Customer Service
-          </Link>
+          {visibleNavItems.map(item => {
+            const isStory = item.path === '/#story' || item.path === '#story';
+            const isExternal =
+              Boolean(item.openInNewTab) ||
+              item.path.startsWith('https://') ||
+              item.path.startsWith('http://');
+
+            if (isStory) {
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={handleStoryClick}
+                  className="cursor-pointer whitespace-nowrap text-[#d5c4b4]/90 hover:text-[#dfc471] transition-colors"
+                >
+                  {item.label}
+                </button>
+              );
+            }
+
+            if (isExternal) {
+              return (
+                <a
+                  key={item.id}
+                  href={item.path}
+                  target={item.openInNewTab ? '_blank' : undefined}
+                  rel={item.openInNewTab ? 'noopener noreferrer' : undefined}
+                  className="whitespace-nowrap transition-colors text-[#d5c4b4]/90 hover:text-[#dfc471]"
+                >
+                  {item.label}
+                </a>
+              );
+            }
+
+            const isActive = location.pathname === item.path;
+            return (
+              <Link
+                key={item.id}
+                to={item.path}
+                onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                className={`whitespace-nowrap transition-colors hover:text-[#dfc471] flex items-center gap-1.5 ${
+                  isActive
+                    ? 'text-[#dfc471] font-semibold'
+                    : item.path === '/'
+                    ? 'text-[#ede4dc]'
+                    : 'text-[#d5c4b4]/90'
+                }`}
+              >
+                {item.icon === 'clock' && <Clock className="w-3.5 h-3.5" />}
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
         </nav>
 
         {/* Right Controls: Desktop + Mobile */}
@@ -244,7 +275,13 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
                     <Link
                       to="/account"
                       role="menuitem"
-                      onClick={() => setIsProfileMenuOpen(false)}
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        if (location.pathname === '/account') {
+                          const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+                          window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+                        }
+                      }}
                       className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#ede4dc] hover:text-[#dfc471] hover:bg-[#251a13] transition-colors"
                     >
                       <User className="w-4 h-4 text-[#dfc471]" />
@@ -367,101 +404,68 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
             </span>
           </button>
 
-          {/* 2. Home Pill */}
-          <Link
-            to="/"
-            onClick={() => {
-              setIsMobileMenuOpen(false);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            style={{ animationDelay: '60ms' }}
-            className={`rh-nav-enter w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl border transition-all shadow-sm ${location.pathname === '/'
-                ? 'bg-[#221610] border-[#dfc471] text-[#dfc471]'
-                : 'bg-[#180f0a]/90 border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc]'
-              }`}
-          >
-            <Home className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />
-            <span className="text-sm sm:text-base font-normal tracking-wide">Home</span>
-          </Link>
+          {/* Dynamic Storefront Navbar Pills */}
+          {visibleNavItems.map((item, idx) => {
+            const delayMs = `${(idx + 1) * 50}ms`;
+            const isStory = item.path === '/#story' || item.path === '#story';
+            const isExternal =
+              Boolean(item.openInNewTab) ||
+              item.path.startsWith('https://') ||
+              item.path.startsWith('http://');
+            const isActive = location.pathname === item.path;
 
-          {/* 3. Catalog Pill */}
-          <Link
-            to="/catalog"
-            onClick={() => {
-              setIsMobileMenuOpen(false);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            style={{ animationDelay: '120ms' }}
-            className={`rh-nav-enter w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl border transition-all shadow-sm ${location.pathname === '/catalog'
-                ? 'bg-[#221610] border-[#dfc471] text-[#dfc471]'
-                : 'bg-[#180f0a]/90 border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc]'
-              }`}
-          >
-            <LayoutGrid className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />
-            <span className="text-sm sm:text-base font-normal tracking-wide">Catalog</span>
-          </Link>
+            if (isStory) {
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={handleStoryClick}
+                  style={{ animationDelay: delayMs }}
+                  className="rh-nav-enter w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl bg-[#180f0a]/90 border border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc] text-sm sm:text-base font-normal text-left tracking-wide transition-all shadow-sm cursor-pointer"
+                >
+                  {renderMobileNavIcon(item.icon)}
+                  <span>{item.label}</span>
+                </button>
+              );
+            }
 
-          {/* 4. Custom Demand & Gifting Pill */}
-          <Link
-            to="/custom-order"
-            onClick={() => {
-              setIsMobileMenuOpen(false);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            style={{ animationDelay: '180ms' }}
-            className={`rh-nav-enter w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl border transition-all shadow-sm ${location.pathname === '/custom-order'
-                ? 'bg-[#221610] border-[#dfc471] text-[#dfc471]'
-                : 'bg-[#180f0a]/90 border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc]'
-              }`}
-          >
-            <Gift className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />
-            <span className="text-sm sm:text-base font-normal tracking-wide">Custom Demand &amp; Gifting</span>
-          </Link>
+            if (isExternal) {
+              return (
+                <a
+                  key={item.id}
+                  href={item.path}
+                  target={item.openInNewTab ? '_blank' : undefined}
+                  rel={item.openInNewTab ? 'noopener noreferrer' : undefined}
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  style={{ animationDelay: delayMs }}
+                  className="rh-nav-enter w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl border transition-all shadow-sm bg-[#180f0a]/90 border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc]"
+                >
+                  {renderMobileNavIcon(item.icon)}
+                  <span className="text-sm sm:text-base font-normal tracking-wide">{item.label}</span>
+                </a>
+              );
+            }
 
-          {/* 5. Ownership & Legal Declaration Pill */}
-          <button
-            type="button"
-            onClick={handleStoryClick}
-            style={{ animationDelay: '240ms' }}
-            className="rh-nav-enter w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl bg-[#180f0a]/90 border border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc] text-sm sm:text-base font-normal text-left tracking-wide transition-all shadow-sm cursor-pointer"
-          >
-            <ShieldCheck className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />
-            <span>Ownership &amp; Legal Declaration</span>
-          </button>
-
-          {/* 6. Orders & Tracking Pill */}
-          <Link
-            to="/orders"
-            onClick={() => {
-              setIsMobileMenuOpen(false);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            style={{ animationDelay: '300ms' }}
-            className={`rh-nav-enter w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl border transition-all shadow-sm ${location.pathname === '/orders'
-                ? 'bg-[#221610] border-[#dfc471] text-[#dfc471]'
-                : 'bg-[#180f0a]/90 border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc]'
-              }`}
-          >
-            <Package className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />
-            <span className="text-sm sm:text-base font-normal tracking-wide">Orders &amp; Tracking</span>
-          </Link>
-
-          {/* 7. Customer Service Pill */}
-          <Link
-            to="/customer-service"
-            onClick={() => {
-              setIsMobileMenuOpen(false);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            style={{ animationDelay: '360ms' }}
-            className={`rh-nav-enter w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl border transition-all shadow-sm ${location.pathname === '/customer-service'
-                ? 'bg-[#221610] border-[#dfc471] text-[#dfc471]'
-                : 'bg-[#180f0a]/90 border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc]'
-              }`}
-          >
-            <Headphones className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />
-            <span className="text-sm sm:text-base font-normal tracking-wide">Customer Service</span>
-          </Link>
+            return (
+              <Link
+                key={item.id}
+                to={item.path}
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                style={{ animationDelay: delayMs }}
+                className={`rh-nav-enter w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl border transition-all shadow-sm ${
+                  isActive
+                    ? 'bg-[#221610] border-[#dfc471] text-[#dfc471]'
+                    : 'bg-[#180f0a]/90 border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc]'
+                }`}
+              >
+                {renderMobileNavIcon(item.icon)}
+                <span className="text-sm sm:text-base font-normal tracking-wide">{item.label}</span>
+              </Link>
+            );
+          })}
 
           {/* 8. Login / Register Pill OR Profile + Logout */}
           {user ? (
@@ -470,7 +474,10 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
                 to="/account"
                 onClick={() => {
                   setIsMobileMenuOpen(false);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  if (location.pathname === '/account') {
+                    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+                    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+                  }
                 }}
                 className={`w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl border transition-all shadow-sm ${location.pathname === '/account'
                     ? 'bg-[#221610] border-[#dfc471] text-[#dfc471]'

@@ -1,5 +1,6 @@
 import type { CatalogProduct } from '../data/products';
-export type { CatalogProduct };
+import type { NavbarItemConfig } from '../../shared/navbarDefaults';
+export type { CatalogProduct, NavbarItemConfig };
 import type { OrderStatus } from '../types/product';
 
 export interface AddressItem {
@@ -550,6 +551,7 @@ export interface PublicWebsiteSettings {
   tagline: string;
   heroBanners: string[];
   featuredProductIds: string[];
+  navbarItems?: NavbarItemConfig[];
   promotionalSections: Array<{ title: string; subtitle: string; active: boolean }>;
   footerAbout: string;
   contactPhone: string;

@@ -1,9 +1,28 @@
 import { useEffect, useState } from 'react';
-import { Globe, Plus, Trash2, Save, Upload, Loader2 } from 'lucide-react';
+import {
+  Globe,
+  Plus,
+  Trash2,
+  Save,
+  Upload,
+  Loader2,
+  Menu,
+  Eye,
+  EyeOff,
+  ArrowUp,
+  ArrowDown,
+  RotateCcw,
+} from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
 import { AdminCard, LoadingSkeleton, ToastBanner } from '../../components/admin/AdminUI';
 import { useAuth } from '../../context/AuthContext';
 import { apiRequest, ApiError, apiUpload } from '../../services/api';
+import {
+  DEFAULT_NAVBAR_ITEMS,
+  isSafeNavPath,
+  type NavbarIconKey,
+  type NavbarItemConfig,
+} from '../../../shared/navbarDefaults';
 
 interface WebsiteSettings {
   logoUrl: string;
@@ -12,6 +31,7 @@ interface WebsiteSettings {
   tagline: string;
   heroBanners: string[];
   featuredProductIds: string[];
+  navbarItems: NavbarItemConfig[];
   promotionalSections: Array<{ title: string; subtitle: string; active: boolean }>;
   footerAbout: string;
   contactPhone: string;
@@ -37,6 +57,10 @@ export default function AdminWebsiteSettings() {
   const [saving, setSaving] = useState(false);
   const [uploadingField, setUploadingField] = useState<'logoUrl' | 'faviconUrl' | null>(null);
   const [newBanner, setNewBanner] = useState('');
+  const [newNavLabel, setNewNavLabel] = useState('');
+  const [newNavPath, setNewNavPath] = useState('');
+  const [newNavIcon, setNewNavIcon] = useState<NavbarIconKey>('link');
+  const [newNavNewTab, setNewNavNewTab] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const loadSettings = async () => {
@@ -52,6 +76,9 @@ export default function AdminWebsiteSettings() {
         ...ws,
         heroBanners: Array.isArray(ws.heroBanners) ? ws.heroBanners : [],
         featuredProductIds: Array.isArray(ws.featuredProductIds) ? ws.featuredProductIds : [],
+        navbarItems: Array.isArray(ws.navbarItems)
+          ? ws.navbarItems
+          : DEFAULT_NAVBAR_ITEMS.map(item => ({ ...item })),
         promotionalSections: Array.isArray(ws.promotionalSections) ? ws.promotionalSections : [],
         socialLinks: {
           instagram: ws.socialLinks?.instagram || '',
@@ -73,24 +100,89 @@ export default function AdminWebsiteSettings() {
     void loadSettings();
   }, []);
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!settings) return;
+  const persistWebsiteSettings = async (nextSettings: WebsiteSettings, successMsg?: string) => {
     setSaving(true);
     setToast(null);
     try {
       const res = await apiRequest<{ settings: WebsiteSettings; message?: string }>('/api/admin/settings/website', {
         method: 'PUT',
-        body: settings,
+        body: nextSettings,
       });
-      setSettings(res.settings);
+      setSettings({
+        ...res.settings,
+        navbarItems: Array.isArray(res.settings.navbarItems)
+          ? res.settings.navbarItems
+          : nextSettings.navbarItems,
+      });
       await refreshPublicSettings();
-      setToast({ type: 'ok', text: res.message || 'Storefront website settings saved.' });
+      setToast({ type: 'ok', text: successMsg || res.message || 'Storefront website settings saved.' });
     } catch (err) {
       setToast({ type: 'err', text: err instanceof ApiError ? err.message : 'Save failed.' });
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settings) return;
+    await persistWebsiteSettings(settings);
+  };
+
+  const handleAddNavbarItem = () => {
+    if (!settings) return;
+    const label = newNavLabel.trim();
+    const path = newNavPath.trim();
+    if (!label) {
+      setToast({ type: 'err', text: 'Please enter a navbar link label.' });
+      return;
+    }
+    if (!isSafeNavPath(path)) {
+      setToast({ type: 'err', text: 'Path must start with /, #, http://, or https://' });
+      return;
+    }
+    const slugBase = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'link';
+    const newItem: NavbarItemConfig = {
+      id: `${slugBase}-${Date.now()}`,
+      label,
+      path,
+      visible: true,
+      openInNewTab: newNavNewTab,
+      icon: newNavIcon,
+    };
+    setSettings({
+      ...settings,
+      navbarItems: [...settings.navbarItems, newItem],
+    });
+    setNewNavLabel('');
+    setNewNavPath('');
+    setNewNavIcon('link');
+    setNewNavNewTab(false);
+    setToast({ type: 'ok', text: `Added "${label}" to Navbar list. Click Update Navbar or Save Website Settings to publish.` });
+  };
+
+  const handleUpdateNavbarItem = (idx: number, patch: Partial<NavbarItemConfig>) => {
+    if (!settings) return;
+    const next = [...settings.navbarItems];
+    next[idx] = { ...next[idx], ...patch };
+    setSettings({ ...settings, navbarItems: next });
+  };
+
+  const handleMoveNavbarItem = (idx: number, direction: -1 | 1) => {
+    if (!settings) return;
+    const targetIdx = idx + direction;
+    if (targetIdx < 0 || targetIdx >= settings.navbarItems.length) return;
+    const next = [...settings.navbarItems];
+    [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
+    setSettings({ ...settings, navbarItems: next });
+  };
+
+  const handleRemoveNavbarItem = (idx: number) => {
+    if (!settings) return;
+    setSettings({
+      ...settings,
+      navbarItems: settings.navbarItems.filter((_, i) => i !== idx),
+    });
   };
 
   const handleUploadAsset = async (
@@ -237,6 +329,230 @@ export default function AdminWebsiteSettings() {
                   onChange={e => setSettings({ ...settings, footerAbout: e.target.value })}
                   className="w-full px-3 py-2.5 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0]"
                 />
+              </div>
+            </AdminCard>
+
+            {/* User Storefront Navbar Manager (Add, Hide, Remove, Edit, Update) */}
+            <AdminCard className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-[#183D32]">
+                  <Menu className="w-5 h-5 text-[#C8A96B]" />
+                  <div>
+                    <h2 className="font-admin-serif text-xl font-semibold">User Navbar Navigation Links</h2>
+                    <p className="text-[11px] text-[#5C6058]">
+                      Add, edit, hide/show, reorder, or remove navigation links shown in the Customer Storefront Navbar.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettings({
+                        ...settings,
+                        navbarItems: DEFAULT_NAVBAR_ITEMS.map(item => ({ ...item })),
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F8F6F0] hover:bg-[#EFECE4] text-[#5C6058] border border-[#E9E4D9] font-medium cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Restore Defaults</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void persistWebsiteSettings(settings, 'User Navbar links updated live.')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold disabled:opacity-60 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5 text-[#C8A96B]" />
+                    <span>{saving ? 'Updating...' : 'Update Navbar'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Existing Navbar Links */}
+              <div className="space-y-2.5">
+                {settings.navbarItems.length === 0 ? (
+                  <p className="text-xs text-[#5C6058] italic py-3 text-center bg-[#F8F6F0] rounded-xl border border-[#E9E4D9]">
+                    No navbar items configured. Add a link below or click Restore Defaults.
+                  </p>
+                ) : (
+                  settings.navbarItems.map((item, idx) => (
+                    <div
+                      key={item.id}
+                      className={`p-3 rounded-xl border grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center ${
+                        item.visible !== false
+                          ? 'bg-[#F8F6F0] border-[#E9E4D9]'
+                          : 'bg-[#F4F1EA]/60 border-dashed border-[#D3CBB8] opacity-80'
+                      }`}
+                    >
+                      <div className="lg:col-span-3">
+                        <label className="block text-[10px] uppercase tracking-wider text-[#5C6058] mb-0.5">
+                          Link Label
+                        </label>
+                        <input
+                          value={item.label}
+                          onChange={e => handleUpdateNavbarItem(idx, { label: e.target.value })}
+                          placeholder="e.g. Catalog"
+                          className="w-full px-3 py-1.5 rounded-lg border border-[#E9E4D9] bg-white text-[#252923] font-medium"
+                        />
+                      </div>
+
+                      <div className="lg:col-span-4">
+                        <label className="block text-[10px] uppercase tracking-wider text-[#5C6058] mb-0.5">
+                          Path / URL
+                        </label>
+                        <input
+                          value={item.path}
+                          onChange={e => handleUpdateNavbarItem(idx, { path: e.target.value })}
+                          placeholder="/catalog or https://..."
+                          className="w-full px-3 py-1.5 rounded-lg border border-[#E9E4D9] bg-white text-[#252923] font-mono text-[11px]"
+                        />
+                      </div>
+
+                      <div className="lg:col-span-2">
+                        <label className="block text-[10px] uppercase tracking-wider text-[#5C6058] mb-0.5">
+                          Mobile Icon
+                        </label>
+                        <select
+                          value={item.icon || 'link'}
+                          onChange={e =>
+                            handleUpdateNavbarItem(idx, { icon: e.target.value as NavbarIconKey })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E9E4D9] bg-white text-[#252923]"
+                        >
+                          <option value="home">Home</option>
+                          <option value="catalog">Catalog Grid</option>
+                          <option value="gift">Gift / Custom</option>
+                          <option value="shield">Shield / Story</option>
+                          <option value="clock">Orders / Clock</option>
+                          <option value="headphones">Support</option>
+                          <option value="link">Link / External</option>
+                        </select>
+                      </div>
+
+                      <div className="lg:col-span-3 flex flex-wrap items-center justify-end gap-1.5 pt-1 lg:pt-4">
+                        <label className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-[#E9E4D9] text-[11px] text-[#5C6058] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(item.openInNewTab)}
+                            onChange={e =>
+                              handleUpdateNavbarItem(idx, { openInNewTab: e.target.checked })
+                            }
+                            className="accent-[#183D32]"
+                          />
+                          <span>New Tab</span>
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateNavbarItem(idx, { visible: item.visible === false })
+                          }
+                          aria-label={item.visible !== false ? `Hide ${item.label}` : `Show ${item.label}`}
+                          title={item.visible !== false ? 'Visible to users — click to hide' : 'Hidden from users — click to show'}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                            item.visible !== false
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                              : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                          }`}
+                        >
+                          {item.visible !== false ? (
+                            <>
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Visible</span>
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff className="w-3.5 h-3.5" />
+                              <span>Hidden</span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMoveNavbarItem(idx, -1)}
+                          aria-label={`Move ${item.label} up`}
+                          className="p-1.5 rounded-lg border border-[#E9E4D9] bg-white text-[#5C6058] hover:text-[#183D32] disabled:opacity-35 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={idx === settings.navbarItems.length - 1}
+                          onClick={() => handleMoveNavbarItem(idx, 1)}
+                          aria-label={`Move ${item.label} down`}
+                          className="p-1.5 rounded-lg border border-[#E9E4D9] bg-white text-[#5C6058] hover:text-[#183D32] disabled:opacity-35 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveNavbarItem(idx)}
+                          aria-label={`Remove ${item.label}`}
+                          className="p-1.5 rounded-lg text-[#C65B50] hover:bg-[#FCECEB] cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Add New Navbar Link */}
+              <div className="pt-2 border-t border-[#E9E4D9]">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#183D32] mb-2">
+                  Add New Navbar Option
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <input
+                    value={newNavLabel}
+                    onChange={e => setNewNavLabel(e.target.value)}
+                    placeholder="Label (e.g. Corporate Gifting)"
+                    className="sm:col-span-3 px-3 py-2 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0]"
+                  />
+                  <input
+                    value={newNavPath}
+                    onChange={e => setNewNavPath(e.target.value)}
+                    placeholder="Route or URL (e.g. /catalog?category=mix)"
+                    className="sm:col-span-4 px-3 py-2 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0] font-mono text-[11px]"
+                  />
+                  <select
+                    value={newNavIcon}
+                    onChange={e => setNewNavIcon(e.target.value as NavbarIconKey)}
+                    className="sm:col-span-2 px-2.5 py-2 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0]"
+                  >
+                    <option value="link">Link / External</option>
+                    <option value="home">Home</option>
+                    <option value="catalog">Catalog Grid</option>
+                    <option value="gift">Gift / Custom</option>
+                    <option value="shield">Shield / Story</option>
+                    <option value="clock">Orders / Clock</option>
+                    <option value="headphones">Support</option>
+                  </select>
+                  <label className="sm:col-span-1 flex items-center gap-1 text-[11px] text-[#5C6058] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newNavNewTab}
+                      onChange={e => setNewNavNewTab(e.target.checked)}
+                      className="accent-[#183D32]"
+                    />
+                    <span>Tab</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleAddNavbarItem}
+                    className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-[#FAF3E3] text-[#8F6C2B] border border-[#E8D5A7] font-medium cursor-pointer hover:bg-[#F3E7C8]"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Link</span>
+                  </button>
+                </div>
               </div>
             </AdminCard>
 

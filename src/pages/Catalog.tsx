@@ -182,6 +182,7 @@ export default function Catalog({
   const [reelOnly, setReelOnly] = useState<boolean>(false);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [focusedProductId, setFocusedProductId] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<CatalogSortOption>('featured');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -237,7 +238,7 @@ export default function Catalog({
     }
   }, [openCartSignal, onOpenCart]);
 
-  // Scroll smoothly up to the top whenever the Catalog page is entered from another page
+  // Scroll smoothly up to the top whenever the Catalog page is entered or query params change
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -247,7 +248,44 @@ export default function Catalog({
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, []);
+  }, [location.search]);
+
+  // Sync deep-linked ?product=, ?category=, or ?search= params cleanly
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const productParam = params.get('product')?.trim();
+    const categoryParam = params.get('category')?.trim();
+    const searchParam = params.get('search')?.trim();
+
+    if (productParam) {
+      const matched = products.find(
+        p =>
+          p.id.toLowerCase() === productParam.toLowerCase() ||
+          p.name.toLowerCase() === productParam.toLowerCase()
+      );
+      setFocusedProductId(matched ? matched.id : productParam);
+      setSelectedCategoryId('all');
+      setSelectedPackFilter('all');
+      setPricePreset('all');
+      setMinPriceInput('');
+      setMaxPriceInput('');
+      setSelectedGrades([]);
+      setSelectedOrigin('all');
+      setInStockOnly(false);
+      setFeaturedOnly(false);
+      setReelOnly(false);
+      setSearchQuery('');
+      return;
+    }
+
+    setFocusedProductId(null);
+    if (categoryParam) {
+      setSelectedCategoryId(categoryParam);
+    }
+    if (searchParam) {
+      setSearchQuery(searchParam);
+    }
+  }, [location.search, products]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -356,6 +394,10 @@ export default function Catalog({
     const q = searchQuery.trim().toLowerCase();
     return products
       .filter(p => {
+        if (focusedProductId && p.id !== focusedProductId) {
+          return false;
+        }
+
         if (selectedCategoryId !== 'all') {
           const matchesAdminCat = p.categoryId === selectedCategoryId;
           const matchesBroadCat = p.category === selectedCategoryId;
@@ -413,6 +455,7 @@ export default function Catalog({
     featuredOnly,
     reelOnly,
     searchQuery,
+    focusedProductId,
     sortBy,
     packOptionsByProduct,
     selectedPackIdByProduct,
@@ -420,6 +463,7 @@ export default function Catalog({
 
   // Active filter chips for quick visibility & removal
   const activeFilterCount =
+    (focusedProductId ? 1 : 0) +
     (selectedCategoryId !== 'all' ? 1 : 0) +
     (selectedPackFilter !== 'all' ? 1 : 0) +
     (effectiveMinPrice !== null || effectiveMaxPrice !== null ? 1 : 0) +
@@ -430,7 +474,15 @@ export default function Catalog({
     (reelOnly ? 1 : 0) +
     (searchQuery.trim() ? 1 : 0);
 
+  const clearFocusedProduct = () => {
+    setFocusedProductId(null);
+    if (location.search.includes('product=')) {
+      navigate('/catalog', { replace: true });
+    }
+  };
+
   const resetAllFilters = () => {
+    setFocusedProductId(null);
     setSelectedCategoryId('all');
     setSelectedPackFilter('all');
     setPricePreset('all');
@@ -442,6 +494,9 @@ export default function Catalog({
     setFeaturedOnly(false);
     setReelOnly(false);
     setSearchQuery('');
+    if (location.search.includes('product=')) {
+      navigate('/catalog', { replace: true });
+    }
   };
 
   // Cart Resolution (handles both `${productId}::${variantId}` and legacy plain `productId`)
@@ -1147,6 +1202,18 @@ export default function Catalog({
 
               {activeFilterCount > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {focusedProductId && (
+                    <button
+                      type="button"
+                      onClick={clearFocusedProduct}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] bg-[#251a13] text-[#dfc471] border border-[#dfc471]/40 cursor-pointer"
+                    >
+                      <span>
+                        Product: {products.find(p => p.id === focusedProductId)?.name || focusedProductId}
+                      </span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
                   {selectedCategoryId !== 'all' && (
                     <button
                       type="button"

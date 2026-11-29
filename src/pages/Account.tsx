@@ -154,10 +154,26 @@ export default function Account({ onReorder }: AccountProps) {
     }
   }, [user?.id]);
 
+  // Smoothly scroll to top whenever entering the Profile / Account section
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const raf = window.requestAnimationFrame(() => {
+      if (window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
+
   const switchTab = (tab: AccountTab) => {
     setActiveTab(tab);
     setFeedback(null);
     setSearchParams({ tab });
+    if (typeof window !== 'undefined' && window.scrollY > 0) {
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {

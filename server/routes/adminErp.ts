@@ -4,6 +4,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import multer from 'multer';
 import { z } from 'zod';
 import { BRAND_CONFIG, parseWeightGrams, calculateOrderShippingCharge, getVariantStockUnits, isSuratCity } from '../../shared/catalogSeed.ts';
+import { isSafeNavPath, normalizeNavbarItems } from '../../shared/navbarDefaults.ts';
 import {
   ALL_ADMIN_PERMISSIONS,
   DEFAULT_BUSINESS_SETTINGS,
@@ -6208,6 +6209,24 @@ export function createAdminErpRouter(
       .max(20)
       .optional(),
     featuredProductIds: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
+    navbarItems: z
+      .array(
+        z.object({
+          id: z.string().trim().min(1).max(60),
+          label: z.string().trim().min(1, 'Navbar link label cannot be empty').max(60),
+          path: z
+            .string()
+            .trim()
+            .min(1, 'Navbar link path cannot be empty')
+            .max(300)
+            .refine(isSafeNavPath, 'Navbar path must start with /, #, http://, or https://'),
+          visible: z.boolean().optional().default(true),
+          openInNewTab: z.boolean().optional().default(false),
+          icon: z.enum(['home', 'catalog', 'gift', 'shield', 'clock', 'headphones', 'link']).optional().default('link'),
+        })
+      )
+      .max(20)
+      .optional(),
     promotionalSections: z
       .array(
         z.object({
@@ -6285,6 +6304,10 @@ export function createAdminErpRouter(
       ...input,
       heroBanners: input.heroBanners ?? current.heroBanners,
       featuredProductIds: input.featuredProductIds ?? current.featuredProductIds,
+      navbarItems:
+        input.navbarItems !== undefined
+          ? normalizeNavbarItems(input.navbarItems)
+          : current.navbarItems,
       promotionalSections: input.promotionalSections
         ? input.promotionalSections.filter(s => s.title.length > 0 || s.subtitle.length > 0)
         : current.promotionalSections,
