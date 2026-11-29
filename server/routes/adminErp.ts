@@ -4,6 +4,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import multer from 'multer';
 import { z } from 'zod';
 import { BRAND_CONFIG, parseWeightGrams, calculateOrderShippingCharge, getVariantStockUnits, isSuratCity } from '../../shared/catalogSeed.ts';
+import { normalizeInventoryType } from '../../shared/dualInventory.ts';
 import { isSafeNavPath, normalizeNavbarItems } from '../../shared/navbarDefaults.ts';
 import {
   ALL_ADMIN_PERMISSIONS,
@@ -15,6 +16,12 @@ import {
   MongoDatabase,
   syncInventoryRecord,
 } from '../db/mongo.ts';
+import {
+  adjustNonSuratStockAtomic,
+  ensureNonSuratInventoryRecord,
+  resolveServerFulfillmentSource,
+  restoreNonSuratStockAtomic,
+} from '../services/dualInventoryService.ts';
 import {
   checkAndEmitExpiryNotifications,
   clearResolvedStockAlerts,
@@ -469,12 +476,29 @@ export function createAdminErpRouter(
     const purchase = await db.models.Purchase.findOne({ id: purchaseId }).lean();
     if (!purchase) return;
 
+    const targetPool = normalizeInventoryType((purchase as any).inventoryType, 'SURAT');
     const items = await db.models.PurchaseItem.find({ purchaseId }).lean();
     const now = new Date().toISOString();
 
     for (const it of items) {
       const prod = await db.models.Product.findOne({ id: it.productId }).lean();
       if (!prod) continue;
+
+      if (targetPool === 'NON_SURAT') {
+        await adjustNonSuratStockAtomic(db, {
+          productId: it.productId,
+          movementType: 'stock_in',
+          quantity: Number(it.quantity || 0),
+          unitCost: it.purchasePrice,
+          batchNumber: it.batchNumber || `PO-${purchase.purchaseNumber}`,
+          expiryDate: it.expiryDate || null,
+          reason: `Non-Surat Purchase #${purchase.purchaseNumber} received`,
+          performedBy: adminName,
+          adminId,
+          transactionType: 'PURCHASE_RECEIVED',
+        });
+        continue;
+      }
 
       const prevStock = Number(prod.stock || 0);
       const nextStock = Number((prevStock + it.quantity).toFixed(2));
@@ -483,6 +507,7 @@ export function createAdminErpRouter(
       await db.models.InventoryBatch.create({
         id: batchId,
         productId: it.productId,
+        inventoryType: 'SURAT',
         purchaseId: purchase.id,
         supplierId: purchase.supplierId,
         batchNumber: it.batchNumber || `PO-${purchase.purchaseNumber}`,
@@ -504,13 +529,19 @@ export function createAdminErpRouter(
       await db.models.InventoryTransaction.create({
         id: `invtx_${crypto.randomUUID()}`,
         productId: it.productId,
+        inventoryType: 'SURAT',
         movementType: 'purchase_receive',
+        transactionType: 'PURCHASE_RECEIVED',
         quantity: it.quantity,
+        quantityChanged: it.quantity,
         previousStock: prevStock,
         updatedStock: nextStock,
+        previousAvailableQuantity: prevStock,
+        newAvailableQuantity: nextStock,
         unitCost: it.purchasePrice,
         batchNumber: it.batchNumber || `PO-${purchase.purchaseNumber}`,
         reason: `Purchase #${purchase.purchaseNumber} received`,
+        performedBy: adminName,
         adminId,
         adminName,
         timestamp: now,
@@ -537,12 +568,29 @@ export function createAdminErpRouter(
   async function reversePurchaseFromInventory(purchaseId: string, adminId: string, adminName: string, reasonLabel: string) {
     const purchase = await db.models.Purchase.findOne({ id: purchaseId }).lean();
     if (!purchase) return;
+    const targetPool = normalizeInventoryType((purchase as any).inventoryType, 'SURAT');
     const items = await db.models.PurchaseItem.find({ purchaseId }).lean();
     const now = new Date().toISOString();
 
     for (const it of items) {
       const prod = await db.models.Product.findOne({ id: it.productId }).lean();
       if (!prod) continue;
+
+      if (targetPool === 'NON_SURAT') {
+        await adjustNonSuratStockAtomic(db, {
+          productId: it.productId,
+          movementType: 'stock_out',
+          quantity: Number(it.quantity || 0),
+          unitCost: it.purchasePrice,
+          batchNumber: it.batchNumber || `PO-${purchase.purchaseNumber}`,
+          reason: `${reasonLabel} (PO #${purchase.purchaseNumber})`,
+          performedBy: adminName,
+          adminId,
+          transactionType: 'MANUAL_CORRECTION',
+        });
+        continue;
+      }
+
       const prevStock = Number(prod.stock || 0);
       const nextStock = Math.max(0, Number((prevStock - Number(it.quantity || 0)).toFixed(2)));
       await db.models.Product.updateOne(
@@ -558,13 +606,19 @@ export function createAdminErpRouter(
       await db.models.InventoryTransaction.create({
         id: `invtx_${crypto.randomUUID()}`,
         productId: it.productId,
+        inventoryType: 'SURAT',
         movementType: 'adjustment',
+        transactionType: 'MANUAL_CORRECTION',
         quantity: Number(it.quantity || 0),
+        quantityChanged: -Number(it.quantity || 0),
         previousStock: prevStock,
         updatedStock: nextStock,
+        previousAvailableQuantity: prevStock,
+        newAvailableQuantity: nextStock,
         unitCost: it.purchasePrice,
         batchNumber: it.batchNumber || `PO-${purchase.purchaseNumber}`,
         reason: `${reasonLabel} (PO #${purchase.purchaseNumber})`,
+        performedBy: adminName,
         adminId,
         adminName,
         timestamp: now,
@@ -1373,6 +1427,7 @@ export function createAdminErpRouter(
     });
 
     await syncInventoryRecord(db, id);
+    await ensureNonSuratInventoryRecord(db, id);
     if (d.weightVariants.length > 0) {
       await syncVariants(id, d.weightVariants, now);
     }
@@ -2070,11 +2125,31 @@ export function createAdminErpRouter(
       timestamp: now,
     });
 
+    const returnSource = ((row as any).fulfillmentSource || resolveServerFulfillmentSource((row as any).shippingCity)) as
+      | 'SURAT'
+      | 'NON_SURAT';
     const items = await db.models.OrderItem.find({ orderId: String(row.id) }).lean();
     for (const it of items) {
+      const restoreQty = Number(it.stockQuantity || it.quantity);
+      if (returnSource === 'NON_SURAT') {
+        await restoreNonSuratStockAtomic(db, {
+          productId: it.productId,
+          quantity: restoreQty,
+          transactionType: 'RETURN_RECEIVED',
+          movementType: 'order_return',
+          variantId: it.variantId || null,
+          unitCost: it.purchasePrice || 0,
+          relatedOrderId: String(row.orderNumber),
+          reason: `Non-Surat order returned #${row.orderNumber}`,
+          actorId: req.user!.id,
+          performedBy: req.user!.name,
+          now,
+        });
+        continue;
+      }
+
       const pRow = await db.models.Product.findOne({ id: it.productId }).lean();
       if (pRow) {
-        const restoreQty = Number(it.stockQuantity || it.quantity);
         const prev = Number(pRow.stock || 0);
         const next = Number((prev + restoreQty).toFixed(2));
         await db.models.Product.updateOne(
@@ -2091,13 +2166,20 @@ export function createAdminErpRouter(
         await db.models.InventoryTransaction.create({
           id: `invtx_${crypto.randomUUID()}`,
           productId: it.productId,
+          inventoryType: 'SURAT',
           variantId: it.variantId || null,
           movementType: 'order_return',
+          transactionType: 'RETURN_RECEIVED',
           quantity: restoreQty,
+          quantityChanged: restoreQty,
           previousStock: prev,
           updatedStock: next,
+          previousAvailableQuantity: prev,
+          newAvailableQuantity: next,
           unitCost: it.purchasePrice || 0,
+          relatedOrderId: String(row.orderNumber),
           reason: `Order returned #${row.orderNumber}`,
+          performedBy: req.user!.name,
           adminId: req.user!.id,
           adminName: req.user!.name,
           timestamp: now,
@@ -2391,11 +2473,17 @@ export function createAdminErpRouter(
       email: customer.email,
     };
 
+    const manualFulfillmentSource = body.fulfillmentSource
+      ? normalizeInventoryType(body.fulfillmentSource, 'SURAT')
+      : 'SURAT';
+
     const createdOrder = await db.models.Order.create({
       id: orderId,
       orderNumber,
       customerId: customer.id,
       orderType: 'standard',
+      fulfillmentSource: manualFulfillmentSource,
+      shippingCity: city,
       status: 'confirmed',
       orderSource,
       paymentMethod,
@@ -2419,7 +2507,7 @@ export function createAdminErpRouter(
       updatedAt: now,
     });
 
-    // 5. Create OrderItems & Deduct Stock
+    // 5. Create OrderItems & Deduct Stock strictly from matching fulfillmentSource pool
     for (const ri of resolvedItems) {
       await db.models.OrderItem.create({
         id: `oi_${crypto.randomUUID()}`,
@@ -2439,6 +2527,20 @@ export function createAdminErpRouter(
       });
 
       const deductAmt = ri.stockQuantity !== null ? ri.stockQuantity : ri.quantity;
+      if (manualFulfillmentSource === 'NON_SURAT') {
+        await adjustNonSuratStockAtomic(db, {
+          productId: ri.productId,
+          movementType: 'stock_out',
+          quantity: deductAmt,
+          unitCost: ri.purchasePrice,
+          reason: `Manual Non-Surat Order #${orderNumber} (${orderSource.toUpperCase()})`,
+          performedBy: req.user!.email,
+          adminId: req.user!.id,
+          transactionType: 'ORDER_DEDUCTION',
+        });
+        continue;
+      }
+
       const newStock = Math.max(0, Number((ri.currentStock - deductAmt).toFixed(2)));
       await db.models.Product.updateOne(
         { id: ri.productId },
@@ -2457,13 +2559,20 @@ export function createAdminErpRouter(
       await db.models.InventoryTransaction.create({
         id: `invtx_${crypto.randomUUID()}`,
         productId: ri.productId,
+        inventoryType: 'SURAT',
         variantId: ri.variantId,
         movementType: 'sale',
-        quantity: -deductAmt,
+        transactionType: 'ORDER_DEDUCTION',
+        quantity: deductAmt,
+        quantityChanged: -deductAmt,
         previousStock: ri.currentStock,
         updatedStock: newStock,
+        previousAvailableQuantity: ri.currentStock,
+        newAvailableQuantity: newStock,
         unitCost: ri.purchasePrice,
+        relatedOrderId: orderNumber,
         reason: `Manual Order #${orderNumber} (${orderSource.toUpperCase()})`,
+        performedBy: req.user!.email,
         adminId: req.user!.id,
         adminName: req.user!.email,
         timestamp: now,
@@ -4956,6 +5065,8 @@ export function createAdminErpRouter(
   router.post('/purchases', requirePermission('purchases'), async (req, res) => {
     const schema = z.object({
       supplierId: z.string().min(1),
+      inventoryType: z.enum(['SURAT', 'NON_SURAT']).optional().default('SURAT'),
+      relatedRequestId: z.string().optional().nullable(),
       purchaseDate: z.string().min(4),
       additionalExpenses: z.number().min(0).default(0),
       paidAmount: z.number().min(0).default(0),
@@ -5014,6 +5125,8 @@ export function createAdminErpRouter(
       id,
       purchaseNumber,
       supplierId: d.supplierId,
+      inventoryType: d.inventoryType || 'SURAT',
+      relatedRequestId: d.relatedRequestId || null,
       subtotal,
       gstAmount,
       additionalExpenses: d.additionalExpenses,
@@ -5629,9 +5742,11 @@ export function createAdminErpRouter(
     from?: string,
     to?: string,
     categoryId?: string,
-    productId?: string
+    productId?: string,
+    fulfillmentSource?: string
   ): Promise<ReportTableData> {
-    const rangeLabel = `Range: ${from || 'All-time'} to ${to || 'Present'}`;
+    const cleanSource = fulfillmentSource === 'SURAT' || fulfillmentSource === 'NON_SURAT' ? fulfillmentSource : undefined;
+    const rangeLabel = `Range: ${from || 'All-time'} to ${to || 'Present'}${cleanSource ? ` • Source: ${cleanSource}` : ''}`;
     const isoRange = () => {
       if (!from && !to) return undefined;
       const r: Record<string, string> = {};
@@ -5640,9 +5755,324 @@ export function createAdminErpRouter(
       return r;
     };
 
+    if (type === 'surat_sales' || type === 'non_surat_sales') {
+      const targetSource = type === 'surat_sales' ? 'SURAT' : 'NON_SURAT';
+      const f: Record<string, unknown> = { status: { $nin: ['cancelled', 'returned'] }, fulfillmentSource: targetSource };
+      const r = isoRange();
+      if (r) f.createdAt = r;
+      const orders = await db.models.Order.find(f, { _id: 0 }).sort({ createdAt: -1 }).lean();
+      const rows = orders.map(o => ({
+        orderNumber: o.orderNumber,
+        orderDate: String(o.createdAt).slice(0, 10),
+        city: (o as any).shippingCity || (o.deliveryAddress as any)?.city || '',
+        fulfillmentSource: (o as any).fulfillmentSource || targetSource,
+        subtotal: Number(o.subtotal || 0),
+        discountAmount: Number(o.discountAmount || 0),
+        shippingCharge: Number(o.shippingCharge || 0),
+        taxAmount: Number(o.taxAmount || 0),
+        totalAmount: Number(o.totalAmount || 0),
+        status: o.status,
+      }));
+      const totalConfirmedSales = rows.reduce((s, r2) => s + r2.totalAmount, 0);
+      return {
+        title: type === 'surat_sales' ? 'Surat Confirmed Sales Report' : 'Non-Surat Confirmed Sales Report',
+        subtitle: rangeLabel,
+        columns: [
+          { header: 'Order #', key: 'orderNumber', width: 20 },
+          { header: 'Date', key: 'orderDate', width: 14 },
+          { header: 'City', key: 'city', width: 16 },
+          { header: 'Source', key: 'fulfillmentSource', width: 12 },
+          { header: 'Subtotal (INR)', key: 'subtotal', width: 15 },
+          { header: 'Shipping (INR)', key: 'shippingCharge', width: 15 },
+          { header: 'Actual Sales (INR)', key: 'totalAmount', width: 16 },
+          { header: 'Status', key: 'status', width: 14 },
+        ],
+        rows,
+        summary: [
+          { label: `${targetSource} Confirmed Orders`, value: rows.length },
+          { label: 'Actual Confirmed Sales', value: `INR ${Math.round(totalConfirmedSales)}` },
+        ],
+      };
+    }
+
+    if (type === 'non_surat_requests') {
+      const f: Record<string, unknown> = {};
+      const r = isoRange();
+      if (r) f.createdAt = r;
+      if (productId) f.productId = productId;
+      const reqs = await db.models.NonSuratOrderRequest.find(f, { _id: 0 }).sort({ createdAt: -1 }).lean();
+      const rows = reqs.map((reqDoc: any) => ({
+        requestNumber: reqDoc.requestNumber,
+        requestDate: String(reqDoc.createdAt).slice(0, 10),
+        customerName: reqDoc.customerName,
+        city: reqDoc.city,
+        productName: reqDoc.productName,
+        requestedQuantity: reqDoc.requestedQuantity,
+        estimatedOrderTotal: Number(reqDoc.estimatedOrderTotal || 0),
+        confirmedValue: reqDoc.convertedOrderNumber ? Number(reqDoc.estimatedOrderTotal || 0) : 0,
+        status: reqDoc.status,
+      }));
+      const requestedValue = rows.reduce((s, x) => s + x.estimatedOrderTotal, 0);
+      const confirmedValue = rows.reduce((s, x) => s + x.confirmedValue, 0);
+      return {
+        title: 'Non-Surat Order Requests Report',
+        subtitle: `${rangeLabel} (Requested vs Confirmed — Unapproved excluded from Sales)`,
+        columns: [
+          { header: 'Request #', key: 'requestNumber', width: 20 },
+          { header: 'Date', key: 'requestDate', width: 14 },
+          { header: 'Customer', key: 'customerName', width: 22 },
+          { header: 'City', key: 'city', width: 16 },
+          { header: 'Product', key: 'productName', width: 26 },
+          { header: 'Qty', key: 'requestedQuantity', width: 10 },
+          { header: 'Requested Value (INR)', key: 'estimatedOrderTotal', width: 18 },
+          { header: 'Status', key: 'status', width: 24 },
+        ],
+        rows,
+        summary: [
+          { label: 'Requested Order Value', value: `INR ${Math.round(requestedValue)}` },
+          { label: 'Converted Confirmed Value', value: `INR ${Math.round(confirmedValue)}` },
+        ],
+      };
+    }
+
+    if (type === 'pending_procurement' || type === 'procurement_performance') {
+      const f: Record<string, unknown> =
+        type === 'pending_procurement'
+          ? { status: { $in: ['DRAFT', 'PENDING', 'ORDERED', 'PARTIALLY_RECEIVED'] } }
+          : {};
+      const r = isoRange();
+      if (r) f.createdAt = r;
+      if (productId) f.productId = productId;
+      const recs = await db.models.ProcurementRecord.find(f, { _id: 0 }).sort({ createdAt: -1 }).lean();
+      const rows = recs.map((p: any) => ({
+        procurementNumber: p.procurementNumber,
+        relatedRequestNumber: p.relatedRequestNumber || '—',
+        productName: p.productName,
+        supplierName: p.supplierName || 'Unassigned',
+        purchaseQuantity: Number(p.purchaseQuantity || 0),
+        receivedQuantity: Number(p.receivedQuantity || 0),
+        totalCost: Number(p.totalCost || 0),
+        status: p.status,
+        expectedArrivalDate: p.expectedArrivalDate || '—',
+      }));
+      const totalProcurementCost = rows.reduce((s, x) => s + x.totalCost, 0);
+      return {
+        title: type === 'pending_procurement' ? 'Pending Non-Surat Procurement Report' : 'Procurement Performance Report',
+        subtitle: rangeLabel,
+        columns: [
+          { header: 'Procurement #', key: 'procurementNumber', width: 20 },
+          { header: 'Request #', key: 'relatedRequestNumber', width: 18 },
+          { header: 'Product', key: 'productName', width: 26 },
+          { header: 'Supplier', key: 'supplierName', width: 22 },
+          { header: 'Ordered', key: 'purchaseQuantity', width: 12 },
+          { header: 'Received', key: 'receivedQuantity', width: 12 },
+          { header: 'Procurement Cost (INR)', key: 'totalCost', width: 18 },
+          { header: 'Status', key: 'status', width: 18 },
+        ],
+        rows,
+        summary: [
+          { label: 'Total Procurement Records', value: rows.length },
+          { label: 'Total Procurement Cost', value: `INR ${Math.round(totalProcurementCost)}` },
+        ],
+      };
+    }
+
+    if (type === 'non_surat_inventory') {
+      const [prods, invDocs] = await Promise.all([
+        db.models.Product.find(
+          { ...(categoryId ? { categoryId } : {}), ...(productId ? { id: productId } : {}) },
+          { id: 1, name: 1, sku: 1, unit: 1, weightLabel: 1, purchasePrice: 1, _id: 0 }
+        ).lean(),
+        db.models.Inventory.find({ inventoryType: 'NON_SURAT' }, { _id: 0 }).lean(),
+      ]);
+      const invMap = new Map(invDocs.map(i => [i.productId, i]));
+      const rows = prods.map(p => {
+        const inv: any = invMap.get(p.id) || {};
+        const avail = Number(inv.availableQuantity ?? 0);
+        const reserved = Number(inv.reservedQuantity ?? 0);
+        const valuation = computeVal(p, avail + reserved);
+        return {
+          sku: p.sku || '',
+          name: p.name,
+          isEnabled: inv.isEnabled !== false ? 'Yes' : 'No',
+          availabilityMode: inv.availabilityMode || 'ON_DEMAND',
+          availableQuantity: avail,
+          reservedQuantity: reserved,
+          minimumStockAlert: Number(inv.minimumStockAlert ?? 5),
+          valuation,
+        };
+      });
+      const totalVal = rows.reduce((s, x) => s + x.valuation, 0);
+      return {
+        title: 'Non-Surat Inventory Valuation Report',
+        subtitle: rangeLabel,
+        columns: [
+          { header: 'SKU', key: 'sku', width: 16 },
+          { header: 'Product', key: 'name', width: 26 },
+          { header: 'Enabled', key: 'isEnabled', width: 10 },
+          { header: 'Mode', key: 'availabilityMode', width: 14 },
+          { header: 'Available', key: 'availableQuantity', width: 12 },
+          { header: 'Reserved', key: 'reservedQuantity', width: 12 },
+          { header: 'Valuation (INR)', key: 'valuation', width: 16 },
+        ],
+        rows,
+        summary: [{ label: 'Non-Surat Total Valuation', value: `INR ${Math.round(totalVal)}` }],
+      };
+    }
+
+    if (type === 'inventory_movement') {
+      const f: Record<string, unknown> = {};
+      if (cleanSource) f.inventoryType = cleanSource;
+      if (productId) f.productId = productId;
+      if (from || to) {
+        const tr: Record<string, string> = {};
+        if (from) tr.$gte = from;
+        if (to) tr.$lte = `${to}T23:59:59.999Z`;
+        f.timestamp = tr;
+      }
+      const [txs, prods] = await Promise.all([
+        db.models.InventoryTransaction.find(f, { _id: 0 }).sort({ timestamp: -1 }).limit(300).lean(),
+        db.models.Product.find({}, { id: 1, name: 1, _id: 0 }).lean(),
+      ]);
+      const pNames = new Map(prods.map(p => [p.id, p.name]));
+      const rows = txs.map((t: any) => ({
+        timestamp: String(t.timestamp).slice(0, 19).replace('T', ' '),
+        inventoryType: t.inventoryType || 'SURAT',
+        productName: pNames.get(t.productId) || t.productId,
+        transactionType: t.transactionType || t.movementType,
+        quantityChanged: Number(t.quantityChanged ?? t.quantity ?? 0),
+        previousAvailable: Number(t.previousAvailableQuantity ?? t.previousStock ?? 0),
+        newAvailable: Number(t.newAvailableQuantity ?? t.updatedStock ?? 0),
+        performedBy: t.performedBy || t.adminName || 'System',
+        reason: t.reason || '',
+      }));
+      return {
+        title: 'Dual Inventory Movement Audit Report',
+        subtitle: rangeLabel,
+        columns: [
+          { header: 'Timestamp', key: 'timestamp', width: 20 },
+          { header: 'Pool', key: 'inventoryType', width: 12 },
+          { header: 'Product', key: 'productName', width: 24 },
+          { header: 'Transaction Type', key: 'transactionType', width: 18 },
+          { header: 'Delta', key: 'quantityChanged', width: 10 },
+          { header: 'Before', key: 'previousAvailable', width: 10 },
+          { header: 'After', key: 'newAvailable', width: 10 },
+          { header: 'By', key: 'performedBy', width: 18 },
+        ],
+        rows,
+      };
+    }
+
+    if (type === 'non_surat_demand') {
+      const f: Record<string, unknown> = {};
+      const r = isoRange();
+      if (r) f.createdAt = r;
+      const reqs = await db.models.NonSuratOrderRequest.find(f, { _id: 0 }).lean();
+      const map = new Map<string, { productName: string; requestCount: number; requestedQty: number; requestedValue: number; confirmedValue: number }>();
+      for (const reqDoc of reqs as any[]) {
+        const cur = map.get(reqDoc.productId) || {
+          productName: reqDoc.productName,
+          requestCount: 0,
+          requestedQty: 0,
+          requestedValue: 0,
+          confirmedValue: 0,
+        };
+        cur.requestCount += 1;
+        cur.requestedQty += Number(reqDoc.requestedQuantity || 0);
+        cur.requestedValue += Number(reqDoc.estimatedOrderTotal || 0);
+        if (reqDoc.convertedOrderId) {
+          cur.confirmedValue += Number(reqDoc.estimatedOrderTotal || 0);
+        }
+        map.set(reqDoc.productId, cur);
+      }
+      const rows = Array.from(map.values()).sort((a, b) => b.requestCount - a.requestCount);
+      return {
+        title: 'Product Demand Outside Surat Report',
+        subtitle: rangeLabel,
+        columns: [
+          { header: 'Product', key: 'productName', width: 28 },
+          { header: 'Requests', key: 'requestCount', width: 12 },
+          { header: 'Total Qty Requested', key: 'requestedQty', width: 16 },
+          { header: 'Requested Value (INR)', key: 'requestedValue', width: 18 },
+          { header: 'Confirmed Value (INR)', key: 'confirmedValue', width: 18 },
+        ],
+        rows,
+      };
+    }
+
+    if (type === 'non_surat_city_orders' || type === 'fulfillment_time') {
+      const f: Record<string, unknown> = { status: { $nin: ['cancelled', 'returned'] }, fulfillmentSource: 'NON_SURAT' };
+      const r = isoRange();
+      if (r) f.createdAt = r;
+      const [orders, reqs] = await Promise.all([
+        db.models.Order.find(f, { _id: 0 }).lean(),
+        db.models.NonSuratOrderRequest.find({}, { _id: 0 }).lean(),
+      ]);
+      if (type === 'fulfillment_time') {
+        const completed = (reqs as any[]).filter(rq => rq.confirmedAt || rq.completedAt);
+        const rows = completed.map(rq => {
+          const start = Date.parse(rq.createdAt);
+          const end = Date.parse(rq.completedAt || rq.dispatchedAt || rq.confirmedAt || rq.updatedAt);
+          const hours = !Number.isNaN(start) && !Number.isNaN(end) ? Math.max(0, Math.round(((end - start) / 3600_000) * 10) / 10) : 0;
+          return {
+            requestNumber: rq.requestNumber,
+            city: rq.city,
+            productName: rq.productName,
+            status: rq.status,
+            hoursToConfirmOrFulfill: hours,
+          };
+        });
+        return {
+          title: 'Non-Surat Fulfillment Time Report',
+          subtitle: rangeLabel,
+          columns: [
+            { header: 'Request #', key: 'requestNumber', width: 20 },
+            { header: 'City', key: 'city', width: 16 },
+            { header: 'Product', key: 'productName', width: 26 },
+            { header: 'Status', key: 'status', width: 22 },
+            { header: 'Turnaround (Hours)', key: 'hoursToConfirmOrFulfill', width: 18 },
+          ],
+          rows,
+        };
+      }
+      const cityMap = new Map<string, { city: string; state: string; orders: number; revenue: number }>();
+      for (const o of orders as any[]) {
+        const c = normalizeCityName(o.shippingCity || o.deliveryAddress?.city || 'Other');
+        const st = normalizeStateName(o.deliveryAddress?.state, c);
+        const key = `${c}::${st}`;
+        const cur = cityMap.get(key) || { city: c, state: st, orders: 0, revenue: 0 };
+        cur.orders += 1;
+        cur.revenue += Number(o.totalAmount || 0);
+        cityMap.set(key, cur);
+      }
+      const rows = Array.from(cityMap.values()).sort((a, b) => b.orders - a.orders);
+      return {
+        title: 'City-Wise Non-Surat Orders Report',
+        subtitle: rangeLabel,
+        columns: [
+          { header: 'City', key: 'city', width: 22 },
+          { header: 'State', key: 'state', width: 22 },
+          { header: 'Confirmed Orders', key: 'orders', width: 16 },
+          { header: 'Confirmed Revenue (INR)', key: 'revenue', width: 20 },
+        ],
+        rows,
+      };
+    }
+
+    function computeVal(p: any, qty: number) {
+      const baseUnitsPerPack =
+        p.unit === 'ml'
+          ? parseWeightGrams(String(p.weightLabel || '100ml')) || 100
+          : p.unit === 'gram'
+            ? parseWeightGrams(String(p.weightLabel || '1g')) || 1
+            : 1;
+      return Math.round((qty / Math.max(1, baseUnitsPerPack)) * Number(p.purchasePrice || 0));
+    }
+
     if (type === 'daily_sales' || type === 'monthly_sales' || type === 'yearly_sales') {
       const fmtLen = type === 'daily_sales' ? 10 : type === 'monthly_sales' ? 7 : 4;
       const f: Record<string, unknown> = { status: { $nin: ['cancelled', 'returned'] } };
+      if (cleanSource) f.fulfillmentSource = cleanSource;
       const r = isoRange();
       if (r) f.createdAt = r;
 
@@ -5988,7 +6418,9 @@ export function createAdminErpRouter(
     const to = typeof req.query.to === 'string' && req.query.to ? req.query.to : undefined;
     const categoryId = typeof req.query.categoryId === 'string' && req.query.categoryId ? req.query.categoryId : undefined;
     const productId = typeof req.query.productId === 'string' && req.query.productId ? req.query.productId : undefined;
-    res.json({ report: await buildReport(type, from, to, categoryId, productId) });
+    const fulfillmentSource =
+      typeof req.query.fulfillmentSource === 'string' && req.query.fulfillmentSource ? req.query.fulfillmentSource : undefined;
+    res.json({ report: await buildReport(type, from, to, categoryId, productId, fulfillmentSource) });
   });
 
   router.get('/reports/export', requirePermission('reports'), async (req, res) => {
@@ -5998,7 +6430,9 @@ export function createAdminErpRouter(
     const to = typeof req.query.to === 'string' && req.query.to ? req.query.to : undefined;
     const categoryId = typeof req.query.categoryId === 'string' && req.query.categoryId ? req.query.categoryId : undefined;
     const productId = typeof req.query.productId === 'string' && req.query.productId ? req.query.productId : undefined;
-    const report = await buildReport(type, from, to, categoryId, productId);
+    const fulfillmentSource =
+      typeof req.query.fulfillmentSource === 'string' && req.query.fulfillmentSource ? req.query.fulfillmentSource : undefined;
+    const report = await buildReport(type, from, to, categoryId, productId, fulfillmentSource);
 
     if (format === 'xlsx' || format === 'excel') {
       const buf = await generateExcelBuffer(report);

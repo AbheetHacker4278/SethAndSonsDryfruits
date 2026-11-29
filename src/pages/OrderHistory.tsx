@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Clock, MessageCircle, ArrowRight, ShoppingBag, Package, Printer, Truck, Lock } from 'lucide-react';
+import { Clock, MessageCircle, ArrowRight, ShoppingBag, Package, Printer, Truck, Lock, CheckCircle2, XCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { apiRequest, PersistedOrder } from '../services/api';
+import { apiRequest, ApiError, type NonSuratOrderRequest, PersistedOrder } from '../services/api';
 import { formatINR } from '../utils/priceCalculator';
 import { generateWhatsAppUrl } from '../utils/whatsapp';
 import ScrollReveal from '../components/ScrollReveal';
@@ -15,17 +15,69 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
   const { user, products } = useAuth();
   const navigate = useNavigate();
   const [orders, setOrders] = useState<PersistedOrder[]>([]);
+  const [nonSuratRequests, setNonSuratRequests] = useState<NonSuratOrderRequest[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<PersistedOrder | null>(null);
+  const [requestFeedback, setRequestFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [actingRequestId, setActingRequestId] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadAll = () => {
     if (!user) return;
     setLoading(true);
-    apiRequest<{ orders: PersistedOrder[] }>('/api/orders')
-      .then(res => setOrders(res.orders || []))
-      .catch(() => { })
+    Promise.all([
+      apiRequest<{ orders: PersistedOrder[] }>('/api/orders').catch(() => ({ orders: [] })),
+      apiRequest<{ requests: NonSuratOrderRequest[] }>('/api/non-surat-requests').catch(() => ({ requests: [] })),
+    ])
+      .then(([ordRes, reqRes]) => {
+        setOrders(ordRes.orders || []);
+        setNonSuratRequests(reqRes.requests || []);
+      })
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadAll();
   }, [user]);
+
+  const handleConfirmNonSuratRequest = async (requestNumber: string) => {
+    setRequestFeedback(null);
+    setActingRequestId(requestNumber);
+    try {
+      const res = await apiRequest<{ message: string }>(`/api/non-surat-requests/${encodeURIComponent(requestNumber)}/confirm`, {
+        method: 'POST',
+        body: {},
+      });
+      setRequestFeedback({ type: 'ok', text: res.message || `Request #${requestNumber} confirmed.` });
+      loadAll();
+    } catch (err) {
+      setRequestFeedback({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Unable to confirm order request.',
+      });
+    } finally {
+      setActingRequestId(null);
+    }
+  };
+
+  const handleCancelNonSuratRequest = async (requestNumber: string) => {
+    setRequestFeedback(null);
+    setActingRequestId(requestNumber);
+    try {
+      const res = await apiRequest<{ message: string }>(`/api/non-surat-requests/${encodeURIComponent(requestNumber)}/cancel`, {
+        method: 'POST',
+        body: { reason: 'Cancelled by customer' },
+      });
+      setRequestFeedback({ type: 'ok', text: res.message || `Request #${requestNumber} cancelled.` });
+      loadAll();
+    } catch (err) {
+      setRequestFeedback({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Unable to cancel order request.',
+      });
+    } finally {
+      setActingRequestId(null);
+    }
+  };
 
   const buildWhatsAppForPersistedOrder = (order: PersistedOrder) => {
     return generateWhatsAppUrl({
@@ -119,7 +171,7 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
           </div>
         ) : loading ? (
           <div className="text-center py-12 text-sm text-[#d5c4b4]/70">Loading your orders...</div>
-        ) : orders.length === 0 ? (
+        ) : orders.length === 0 && nonSuratRequests.length === 0 ? (
           <div className="text-center py-20 px-6 bg-[#150d09] border border-[#38281d] rounded-3xl max-w-lg mx-auto">
             <div className="w-16 h-16 rounded-full bg-[#251a13] border border-[#38281d] flex items-center justify-center mx-auto text-[#dfc471] mb-5">
               <ShoppingBag className="w-8 h-8" />
@@ -138,6 +190,118 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
           </div>
         ) : (
           <div className="space-y-8">
+            {requestFeedback && (
+              <div
+                className={`p-3.5 rounded-2xl text-xs border ${
+                  requestFeedback.type === 'ok'
+                    ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+                    : 'bg-red-950/60 border-red-500/40 text-red-200'
+                }`}
+              >
+                {requestFeedback.text}
+              </div>
+            )}
+
+            {nonSuratRequests.length > 0 && (
+              <section className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-serif text-xl sm:text-2xl text-[#dfc471]">
+                    Non-Surat Order Requests ({nonSuratRequests.length})
+                  </h2>
+                </div>
+                {nonSuratRequests.map(reqItem => {
+                  const canConfirm = ['STOCK_ALLOCATED', 'AWAITING_CUSTOMER_CONFIRMATION'].includes(reqItem.status);
+                  const canCancel = !['COMPLETED', 'REJECTED', 'CANCELLED', 'EXPIRED', 'DISPATCHED'].includes(reqItem.status);
+                  return (
+                    <div
+                      key={reqItem.id}
+                      className="bg-[#150d09] border border-[#dfc471]/35 rounded-2xl p-6 shadow-xl space-y-4"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#251a13]">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <span className="font-bold text-base text-[#f9f6f2]">#{reqItem.requestNumber}</span>
+                            <span className="inline-flex items-center px-3 py-0.5 rounded-full text-[11px] font-semibold bg-amber-950/70 text-[#dfc471] border border-[#dfc471]/35">
+                              {reqItem.status.replace(/_/g, ' ')}
+                            </span>
+                            {reqItem.convertedOrderNumber && (
+                              <span className="text-[11px] text-emerald-300 font-semibold">
+                                Confirmed Order #{reqItem.convertedOrderNumber}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#d5c4b4]/70 mt-1">
+                            Requested on {new Date(reqItem.createdAt).toLocaleString('en-IN')} • Delivering to {reqItem.city}, {reqItem.state}
+                          </div>
+                        </div>
+                        <div className="text-left sm:text-right">
+                          <span className="text-[11px] text-[#d5c4b4]/60 uppercase tracking-wider block">
+                            Estimated Total
+                          </span>
+                          <span className="font-bold text-xl text-[#dfc471] tabular-nums">
+                            {formatINR(reqItem.estimatedOrderTotal)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 text-xs">
+                        {(reqItem.items || []).map((it, idx) => (
+                          <div key={`${it.productId}_${idx}`} className="flex items-center justify-between gap-3">
+                            <span className="text-[#ede4dc]">
+                              {it.productName} ({it.weightLabel ? `${it.packQuantity} × ${it.weightLabel}` : `${it.requestedQuantity} ${it.unit}`})
+                            </span>
+                            <span className="font-semibold text-[#dfc471]">{formatINR(it.subtotal)}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {reqItem.rejectionReason && (
+                        <div className="p-3 rounded-xl bg-red-950/40 border border-red-500/30 text-xs text-red-200">
+                          Declined reason: {reqItem.rejectionReason}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#251a13]">
+                        <span className="text-[11px] text-[#d5c4b4]/70">
+                          {reqItem.status === 'PENDING_ADMIN_REVIEW' || reqItem.status === 'UNDER_REVIEW'
+                            ? 'Our concierge team is verifying product availability.'
+                            : reqItem.status === 'PROCUREMENT_REQUIRED'
+                              ? 'Fresh batch procurement is in progress for your order.'
+                              : canConfirm
+                                ? 'Stock is allocated in our Non-Surat vault! Confirm your order to begin dispatch.'
+                                : 'Non-Surat fulfillment lifecycle'}
+                        </span>
+                        <div className="flex flex-wrap gap-2">
+                          {canConfirm && (
+                            <button
+                              type="button"
+                              disabled={actingRequestId === reqItem.requestNumber}
+                              onClick={() => handleConfirmNonSuratRequest(reqItem.requestNumber)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Confirm Order</span>
+                            </button>
+                          )}
+                          {canCancel && (
+                            <button
+                              type="button"
+                              disabled={actingRequestId === reqItem.requestNumber}
+                              onClick={() => handleCancelNonSuratRequest(reqItem.requestNumber)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#1c120c] text-red-300 border border-red-500/30 cursor-pointer disabled:opacity-50"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              <span>Cancel Request</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+
             {orders.map((order, index) => (
               <ScrollReveal key={order.id} delay={index * 0.05}>
                 <div className="bg-[#150d09] border border-[#38281d] hover:border-[#dfc471]/40 rounded-2xl p-6 sm:p-8 shadow-xl">

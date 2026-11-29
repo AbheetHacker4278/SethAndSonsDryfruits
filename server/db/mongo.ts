@@ -1,5 +1,11 @@
 import mongoose, { Connection, Model, Schema } from 'mongoose';
-import { BRAND_CONFIG, getVariantStockUnits, parsePackPieces, parseWeightGrams, PRODUCTS_SEED } from '../../shared/catalogSeed.ts';
+import { BRAND_CONFIG, getVariantStockUnits, isSuratCity, parsePackPieces, parseWeightGrams, PRODUCTS_SEED } from '../../shared/catalogSeed.ts';
+import {
+  AVAILABILITY_MODES,
+  INVENTORY_TYPES,
+  NON_SURAT_REQUEST_STATUSES,
+  PROCUREMENT_STATUSES,
+} from '../../shared/dualInventory.ts';
 import { DEFAULT_NAVBAR_ITEMS, normalizeNavbarItems } from '../../shared/navbarDefaults.ts';
 import { AppConfig } from '../config.ts';
 import { DEFAULT_EMAIL_TEMPLATES } from '../emails/defaultTemplates.ts';
@@ -453,23 +459,42 @@ function createModels(conn: Connection) {
   const InventorySchema = new Schema(
     {
       id: { type: String, required: true, unique: true, index: true },
-      productId: { type: String, required: true, unique: true, index: true },
+      productId: { type: String, required: true, index: true },
+      inventoryType: { type: String, enum: [...INVENTORY_TYPES], default: 'SURAT', required: true, index: true },
       sku: { type: String, default: '' },
+      isEnabled: { type: Boolean, default: true, index: true },
+      availabilityMode: {
+        type: String,
+        enum: [...AVAILABILITY_MODES],
+        default: 'READY_STOCK',
+        index: true,
+      },
       stockQuantity: { type: Number, default: 0 },
+      availableQuantity: { type: Number, default: 0 },
+      reservedQuantity: { type: Number, default: 0 },
       minStockAlert: { type: Number, default: 5 },
+      minimumStockAlert: { type: Number, default: 5 },
+      maximumOrderQuantity: { type: Number, default: null },
+      estimatedProcurementDays: { type: Number, default: 3 },
+      estimatedDeliveryDays: { type: Number, default: 5 },
+      adminNotes: { type: String, default: '' },
       purchaseCost: { type: Number, default: 0 },
       valuation: { type: Number, default: 0 },
       updatedAt: { type: String, required: true },
     },
     baseOpts
   );
+  InventorySchema.index({ productId: 1, inventoryType: 1 }, { unique: true });
+  InventorySchema.index({ inventoryType: 1, isEnabled: 1, availabilityMode: 1 });
 
   const InventoryBatchSchema = new Schema(
     {
       id: { type: String, required: true, unique: true, index: true },
       productId: { type: String, required: true, index: true },
+      inventoryType: { type: String, enum: [...INVENTORY_TYPES], default: 'SURAT', index: true },
       supplierId: { type: String, default: null },
       purchaseId: { type: String, default: null },
+      procurementId: { type: String, default: null },
       batchNumber: { type: String, required: true },
       quantity: { type: Number, required: true },
       remainingQty: { type: Number, required: true },
@@ -485,20 +510,32 @@ function createModels(conn: Connection) {
     {
       id: { type: String, required: true, unique: true, index: true },
       productId: { type: String, required: true, index: true },
+      inventoryType: { type: String, enum: [...INVENTORY_TYPES], default: 'SURAT', index: true },
       variantId: { type: String, default: null },
       movementType: { type: String, required: true, index: true },
+      transactionType: { type: String, default: 'STOCK_ADJUSTMENT', index: true },
       quantity: { type: Number, required: true },
+      quantityChanged: { type: Number, default: 0 },
       previousStock: { type: Number, required: true },
       updatedStock: { type: Number, required: true },
+      previousAvailableQuantity: { type: Number, default: 0 },
+      newAvailableQuantity: { type: Number, default: 0 },
+      previousReservedQuantity: { type: Number, default: 0 },
+      newReservedQuantity: { type: Number, default: 0 },
       unitCost: { type: Number, default: 0 },
       batchNumber: { type: String, default: null },
+      relatedOrderId: { type: String, default: null, index: true },
+      relatedRequestId: { type: String, default: null, index: true },
+      relatedProcurementId: { type: String, default: null, index: true },
       reason: { type: String, required: true },
+      performedBy: { type: String, default: 'System' },
       adminId: { type: String, default: null },
       adminName: { type: String, default: 'System' },
       timestamp: { type: String, required: true, index: true },
     },
     baseOpts
   );
+  InventoryTransactionSchema.index({ inventoryType: 1, productId: 1, timestamp: -1 });
 
   const SupplierSchema = new Schema(
     {
@@ -512,6 +549,7 @@ function createModels(conn: Connection) {
       gstin: { type: String, default: '' },
       paymentTerms: { type: String, default: 'Net 15 Days' },
       outstandingBalance: { type: Number, default: 0 },
+      vendorProductRates: { type: [Schema.Types.Mixed], default: [] },
       notes: { type: String, default: '' },
       active: { type: Boolean, default: true },
       createdAt: { type: String, required: true },
@@ -525,6 +563,8 @@ function createModels(conn: Connection) {
       id: { type: String, required: true, unique: true, index: true },
       purchaseNumber: { type: String, required: true, unique: true, index: true },
       supplierId: { type: String, required: true, index: true },
+      inventoryType: { type: String, enum: [...INVENTORY_TYPES], default: 'SURAT', index: true },
+      relatedRequestId: { type: String, default: null, index: true },
       purchaseDate: { type: String, required: true, index: true },
       subtotal: { type: Number, default: 0 },
       gstAmount: { type: Number, default: 0 },
@@ -632,6 +672,13 @@ function createModels(conn: Connection) {
       instructions: { type: String, default: '' },
       internalNotes: { type: String, default: '' },
       orderSource: { type: String, default: 'online', index: true },
+      fulfillmentSource: {
+        type: String,
+        enum: [...INVENTORY_TYPES],
+        default: 'SURAT',
+        index: true,
+      },
+      relatedRequestId: { type: String, default: null, index: true },
       paymentScreenshotUrl: { type: String, default: null },
       paymentReference: { type: String, default: null },
       estimatedDeliveryEstimate: { type: String, default: null },
@@ -1078,6 +1125,7 @@ function createModels(conn: Connection) {
       orderId: { type: String, default: null, index: true },
       orderNumber: { type: String, default: null },
       customerId: { type: String, required: true, index: true },
+      inventoryType: { type: String, enum: [...INVENTORY_TYPES], default: 'SURAT', index: true },
       idempotencyKey: { type: String, default: null, index: true },
       couponReservationId: { type: String, default: null },
       items: [
@@ -1307,6 +1355,133 @@ function createModels(conn: Connection) {
     { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
   );
 
+  const NonSuratOrderRequestSchema = new Schema(
+    {
+      id: { type: String, required: true, unique: true, index: true },
+      requestNumber: { type: String, required: true, unique: true, index: true },
+      idempotencyKey: { type: String, default: null, index: true },
+      customerId: { type: String, required: true, index: true },
+      customerName: { type: String, required: true },
+      customerEmail: { type: String, required: true, index: true },
+      customerPhone: { type: String, default: '' },
+      deliveryAddress: { type: Schema.Types.Mixed, required: true },
+      addressText: { type: String, default: '' },
+      city: { type: String, required: true, index: true },
+      state: { type: String, default: '' },
+      postalCode: { type: String, default: '' },
+      country: { type: String, default: 'India' },
+      fulfillmentSource: { type: String, enum: ['NON_SURAT'], default: 'NON_SURAT', required: true },
+      productId: { type: String, required: true, index: true },
+      productName: { type: String, required: true },
+      productSku: { type: String, default: '' },
+      productImage: { type: String, default: '' },
+      variantId: { type: String, default: null },
+      weightLabel: { type: String, default: null },
+      unit: { type: String, default: 'kg' },
+      requestedQuantity: { type: Number, required: true },
+      packQuantity: { type: Number, default: 1 },
+      sellingPrice: { type: Number, required: true },
+      items: { type: [Schema.Types.Mixed], default: [] },
+      subtotal: { type: Number, required: true },
+      discountAmount: { type: Number, default: 0 },
+      couponCode: { type: String, default: null },
+      shippingCharges: { type: Number, default: 0 },
+      taxAmount: { type: Number, default: 0 },
+      taxRate: { type: Number, default: 0 },
+      estimatedOrderTotal: { type: Number, required: true },
+      paymentMethod: { type: String, default: 'Concierge Invoice / COD' },
+      paymentStatus: { type: String, default: 'not_captured' },
+      instructions: { type: String, default: '' },
+      status: {
+        type: String,
+        enum: [...NON_SURAT_REQUEST_STATUSES],
+        default: 'PENDING_ADMIN_REVIEW',
+        index: true,
+      },
+      procurementRequired: { type: Boolean, default: false, index: true },
+      relatedProcurementId: { type: String, default: null, index: true },
+      stockReserved: { type: Boolean, default: false },
+      allocatedQuantity: { type: Number, default: 0 },
+      convertedOrderId: { type: String, default: null, index: true },
+      convertedOrderNumber: { type: String, default: null },
+      expiresAt: { type: String, default: null, index: true },
+      adminNotes: { type: String, default: '' },
+      rejectionReason: { type: String, default: null },
+      cancellationReason: { type: String, default: null },
+      reviewedBy: { type: String, default: null },
+      reviewedAt: { type: String, default: null },
+      approvedBy: { type: String, default: null },
+      approvedAt: { type: String, default: null },
+      allocatedBy: { type: String, default: null },
+      allocatedAt: { type: String, default: null },
+      customerConfirmedAt: { type: String, default: null },
+      confirmedAt: { type: String, default: null },
+      rejectedBy: { type: String, default: null },
+      rejectedAt: { type: String, default: null },
+      cancelledBy: { type: String, default: null },
+      cancelledAt: { type: String, default: null },
+      dispatchedAt: { type: String, default: null },
+      completedAt: { type: String, default: null },
+      auditTrail: { type: [Schema.Types.Mixed], default: [] },
+      sentNotificationKeys: { type: [String], default: [] },
+      createdAt: { type: String, required: true, index: true },
+      updatedAt: { type: String, required: true },
+    },
+    baseOpts
+  );
+  NonSuratOrderRequestSchema.index(
+    { customerId: 1, idempotencyKey: 1 },
+    { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
+  );
+  NonSuratOrderRequestSchema.index({ status: 1, createdAt: -1 });
+  NonSuratOrderRequestSchema.index({ productId: 1, status: 1 });
+  NonSuratOrderRequestSchema.index({ city: 1, createdAt: -1 });
+
+  const ProcurementRecordSchema = new Schema(
+    {
+      id: { type: String, required: true, unique: true, index: true },
+      procurementNumber: { type: String, required: true, unique: true, index: true },
+      relatedRequestId: { type: String, default: null, index: true },
+      relatedRequestNumber: { type: String, default: null },
+      relatedPurchaseId: { type: String, default: null, index: true },
+      inventoryType: { type: String, enum: ['NON_SURAT'], default: 'NON_SURAT', required: true },
+      productId: { type: String, required: true, index: true },
+      productName: { type: String, required: true },
+      sku: { type: String, default: '' },
+      requiredQuantity: { type: Number, required: true },
+      supplierId: { type: String, default: null, index: true },
+      supplierName: { type: String, default: '' },
+      purchaseQuantity: { type: Number, required: true },
+      receivedQuantity: { type: Number, default: 0 },
+      customWeightValue: { type: Number, default: null },
+      customWeightUnit: { type: String, enum: ['kg', 'gms', 'ml', 'piece', null], default: null },
+      purchaseCost: { type: Number, default: 0 },
+      itemSubtotal: { type: Number, default: 0 },
+      shippingCharges: { type: Number, default: 0 },
+      totalCost: { type: Number, default: 0 },
+      isCustomAmount: { type: Boolean, default: false },
+      customTotalAmount: { type: Number, default: null },
+      expectedArrivalDate: { type: String, default: null },
+      actualArrivalDate: { type: String, default: null },
+      status: {
+        type: String,
+        enum: [...PROCUREMENT_STATUSES],
+        default: 'PENDING',
+        index: true,
+      },
+      supplierInvoiceNumber: { type: String, default: '' },
+      notes: { type: String, default: '' },
+      receiptHistory: { type: [Schema.Types.Mixed], default: [] },
+      createdById: { type: String, default: null },
+      createdByName: { type: String, default: 'System' },
+      createdAt: { type: String, required: true, index: true },
+      updatedAt: { type: String, required: true },
+    },
+    baseOpts
+  );
+  ProcurementRecordSchema.index({ status: 1, createdAt: -1 });
+  ProcurementRecordSchema.index({ productId: 1, status: 1 });
+
   function getOrCompile<T>(name: string, schema: Schema<T>): Model<T> {
     return (conn.models[name] as Model<T>) || conn.model<T>(name, schema);
   }
@@ -1359,6 +1534,8 @@ function createModels(conn: Connection) {
     CartSession: getOrCompile('CartSession', CartSessionSchema),
     AdminCrmSetting: getOrCompile('AdminCrmSetting', AdminCrmSettingSchema),
     SegmentCampaignLog: getOrCompile('SegmentCampaignLog', SegmentCampaignLogSchema),
+    NonSuratOrderRequest: getOrCompile('NonSuratOrderRequest', NonSuratOrderRequestSchema),
+    ProcurementRecord: getOrCompile('ProcurementRecord', ProcurementRecordSchema),
   };
 }
 
@@ -1381,6 +1558,16 @@ export async function connectDatabase(mongoUri: string): Promise<MongoDatabase> 
   });
   await conn.asPromise();
   const models = createModels(conn);
+  try {
+    const invIndexes = await models.Inventory.collection.indexes().catch(() => []);
+    for (const idx of invIndexes) {
+      if (idx.name === 'productId_1' && idx.unique) {
+        await models.Inventory.collection.dropIndex('productId_1').catch(() => {});
+      }
+    }
+  } catch {
+    // Non-fatal if collection does not exist yet
+  }
   await Promise.all(Object.values(models).map(m => m.syncIndexes().catch(() => { })));
 
   let isReplicaSet = false;
@@ -1520,6 +1707,7 @@ export async function syncInventoryRecord(db: MongoDatabase, productId: string):
   if (!prod) return;
   const stockQuantity = Number(prod.stock || 0);
   const purchaseCost = Number(prod.purchasePrice || 0);
+  const minAlert = Number(prod.minStockAlert ?? 5);
   const baseUnitsPerPack =
     prod.unit === 'ml'
       ? parseWeightGrams(String(prod.weightLabel || '100ml')) || 100
@@ -1528,12 +1716,15 @@ export async function syncInventoryRecord(db: MongoDatabase, productId: string):
         : 1;
   const valuation = Math.round((stockQuantity / baseUnitsPerPack) * purchaseCost);
   await db.models.Inventory.updateOne(
-    { productId },
+    { productId, inventoryType: 'SURAT' },
     {
       $set: {
         sku: prod.sku || '',
+        inventoryType: 'SURAT',
         stockQuantity,
-        minStockAlert: Number(prod.minStockAlert ?? 5),
+        availableQuantity: stockQuantity,
+        minStockAlert: minAlert,
+        minimumStockAlert: minAlert,
         purchaseCost,
         valuation,
         updatedAt: new Date().toISOString(),
@@ -1541,11 +1732,177 @@ export async function syncInventoryRecord(db: MongoDatabase, productId: string):
       $setOnInsert: {
         id: `inv_${productId}`,
         productId,
+        isEnabled: true,
+        availabilityMode: 'READY_STOCK',
+        reservedQuantity: 0,
+        maximumOrderQuantity: null,
+        estimatedProcurementDays: 1,
+        estimatedDeliveryDays: 2,
+        adminNotes: '',
       },
     },
     { upsert: true }
   );
   await syncProductVariantsStock(db, productId, stockQuantity, prod.unit);
+}
+
+/**
+ * Idempotent Dual Inventory migration:
+ * 1. Drops legacy unique index on Inventory.productId if still present.
+ * 2. Backfills legacy Inventory documents to inventoryType='SURAT' preserving stock quantities.
+ * 3. Ensures every Product has independent SURAT & NON_SURAT Inventory records (without resetting stock).
+ * 4. Backfills Order.fulfillmentSource where missing from validated city rules.
+ */
+export async function migrateDualInventory(db: MongoDatabase): Promise<{
+  legacyBackfilled: number;
+  suratEnsured: number;
+  nonSuratCreated: number;
+  ordersBackfilled: number;
+}> {
+  const now = new Date().toISOString();
+  let legacyBackfilled = 0;
+  let suratEnsured = 0;
+  let nonSuratCreated = 0;
+  let ordersBackfilled = 0;
+
+  try {
+    const indexes = await db.models.Inventory.collection.indexes().catch(() => []);
+    for (const idx of indexes) {
+      if (idx.name === 'productId_1' && idx.unique) {
+        await db.models.Inventory.collection.dropIndex('productId_1').catch(() => {});
+      }
+    }
+    await db.models.Inventory.syncIndexes().catch(() => {});
+  } catch {
+    // ignore index migration errors on fresh DB
+  }
+
+  // Backfill any legacy Inventory docs missing inventoryType -> 'SURAT' without touching quantities
+  const legacyInvDocs = await db.models.Inventory.find({
+    $or: [{ inventoryType: { $exists: false } }, { inventoryType: null }],
+  }).lean();
+  for (const doc of legacyInvDocs) {
+    const qty = Number((doc as any).availableQuantity ?? doc.stockQuantity ?? 0);
+    const minAlert = Number((doc as any).minimumStockAlert ?? doc.minStockAlert ?? 5);
+    await db.models.Inventory.updateOne(
+      { id: doc.id },
+      {
+        $set: {
+          inventoryType: 'SURAT',
+          isEnabled: (doc as any).isEnabled ?? true,
+          availabilityMode: (doc as any).availabilityMode || 'READY_STOCK',
+          availableQuantity: qty,
+          reservedQuantity: Number((doc as any).reservedQuantity ?? 0),
+          minimumStockAlert: minAlert,
+          minStockAlert: minAlert,
+          updatedAt: doc.updatedAt || now,
+        },
+      }
+    );
+    legacyBackfilled += 1;
+  }
+
+  // Ensure every catalog product has isolated SURAT and NON_SURAT inventory records
+  const products = await db.models.Product.find(
+    {},
+    { id: 1, sku: 1, stock: 1, minStockAlert: 1, purchasePrice: 1, unit: 1, weightLabel: 1, _id: 0 }
+  ).lean();
+
+  for (const p of products) {
+    const prodStock = Number(p.stock || 0);
+    const minAlert = Number(p.minStockAlert ?? 5);
+    const baseUnits =
+      p.unit === 'ml'
+        ? parseWeightGrams(String(p.weightLabel || '100ml')) || 100
+        : p.unit === 'gram'
+          ? parseWeightGrams(String(p.weightLabel || '1g')) || 1
+          : 1;
+    const suratValuation = Math.round((prodStock / baseUnits) * Number(p.purchasePrice || 0));
+
+    const suratRes = await db.models.Inventory.updateOne(
+      { productId: p.id, inventoryType: 'SURAT' },
+      {
+        $setOnInsert: {
+          id: `inv_${p.id}`,
+          productId: p.id,
+          inventoryType: 'SURAT',
+          sku: p.sku || '',
+          isEnabled: true,
+          availabilityMode: 'READY_STOCK',
+          stockQuantity: prodStock,
+          availableQuantity: prodStock,
+          reservedQuantity: 0,
+          minStockAlert: minAlert,
+          minimumStockAlert: minAlert,
+          maximumOrderQuantity: null,
+          estimatedProcurementDays: 1,
+          estimatedDeliveryDays: 2,
+          adminNotes: '',
+          purchaseCost: Number(p.purchasePrice || 0),
+          valuation: suratValuation,
+          updatedAt: now,
+        },
+      },
+      { upsert: true }
+    );
+    if (suratRes.upsertedCount > 0) suratEnsured += 1;
+
+    // Independent NON_SURAT record: defaults to 0 available stock and ON_DEMAND so Non-Surat patrons can request any product
+    const nsRes = await db.models.Inventory.updateOne(
+      { productId: p.id, inventoryType: 'NON_SURAT' },
+      {
+        $setOnInsert: {
+          id: `inv_nonsurat_${p.id}`,
+          productId: p.id,
+          inventoryType: 'NON_SURAT',
+          sku: p.sku || '',
+          isEnabled: true,
+          availabilityMode: 'ON_DEMAND',
+          stockQuantity: 0,
+          availableQuantity: 0,
+          reservedQuantity: 0,
+          minStockAlert: minAlert,
+          minimumStockAlert: minAlert,
+          maximumOrderQuantity: null,
+          estimatedProcurementDays: 3,
+          estimatedDeliveryDays: 5,
+          adminNotes: '',
+          purchaseCost: Number(p.purchasePrice || 0),
+          valuation: 0,
+          updatedAt: now,
+        },
+      },
+      { upsert: true }
+    );
+    if (nsRes.upsertedCount > 0) nonSuratCreated += 1;
+  }
+
+  // Backfill Order.fulfillmentSource idempotently where missing
+  const legacyOrders = await db.models.Order.find(
+    { $or: [{ fulfillmentSource: { $exists: false } }, { fulfillmentSource: null }] },
+    { id: 1, shippingCity: 1, deliveryAddress: 1, _id: 0 }
+  ).lean();
+  for (const ord of legacyOrders) {
+    let addr: any = {};
+    if (typeof ord.deliveryAddress === 'string') {
+      try {
+        addr = JSON.parse(ord.deliveryAddress);
+      } catch {
+        addr = {};
+      }
+    } else if (ord.deliveryAddress && typeof ord.deliveryAddress === 'object') {
+      addr = ord.deliveryAddress;
+    }
+    const city = String(addr.city || ord.shippingCity || '');
+    const inferredSource = isSuratCity(city) ? 'SURAT' : 'NON_SURAT';
+    await db.models.Order.updateOne(
+      { id: ord.id },
+      { $set: { fulfillmentSource: inferredSource } }
+    );
+    ordersBackfilled += 1;
+  }
+
+  return { legacyBackfilled, suratEnsured, nonSuratCreated, ordersBackfilled };
 }
 
 export async function syncAllIndexes(
@@ -1677,6 +2034,9 @@ export async function seedDatabase(db: MongoDatabase, config: AppConfig): Promis
       await models.Category.deleteOne({ id: obsoleteCatId });
     }
   }
+
+  // Ensure idempotent migration for legacy single-pool Inventory & Orders
+  await migrateDualInventory(db);
 
   // 4. Seed Storefront Catalog Products, Weight Variants & Inventory (safe upsert for new catalog additions, skipping permanently deleted IDs)
   const futureExpiry = new Date(Date.now() + 270 * 86400_000).toISOString().slice(0, 10);
@@ -1842,16 +2202,53 @@ export async function seedDatabase(db: MongoDatabase, config: AppConfig): Promis
     const initValuation = Math.round((initialSeedStock / basePackUnits) * meta.purchasePrice);
 
     await models.Inventory.updateOne(
-      { productId: p.id },
+      { productId: p.id, inventoryType: 'SURAT' },
       {
         $setOnInsert: {
           id: `inv_${p.id}`,
           productId: p.id,
+          inventoryType: 'SURAT',
           sku: meta.sku,
+          isEnabled: true,
+          availabilityMode: 'READY_STOCK',
           stockQuantity: initialSeedStock,
+          availableQuantity: initialSeedStock,
+          reservedQuantity: 0,
           minStockAlert: meta.minAlert,
+          minimumStockAlert: meta.minAlert,
+          maximumOrderQuantity: null,
+          estimatedProcurementDays: 1,
+          estimatedDeliveryDays: 2,
+          adminNotes: '',
           purchaseCost: meta.purchasePrice,
           valuation: initValuation,
+          updatedAt: now,
+        },
+      },
+      { upsert: true }
+    );
+
+    await models.Inventory.updateOne(
+      { productId: p.id, inventoryType: 'NON_SURAT' },
+      {
+        $setOnInsert: {
+          id: `inv_nonsurat_${p.id}`,
+          productId: p.id,
+          inventoryType: 'NON_SURAT',
+          sku: meta.sku,
+          isEnabled: true,
+          availabilityMode: 'ON_DEMAND',
+          stockQuantity: 0,
+          availableQuantity: 0,
+          reservedQuantity: 0,
+          minStockAlert: meta.minAlert,
+          minimumStockAlert: meta.minAlert,
+          maximumOrderQuantity: null,
+          estimatedProcurementDays: 3,
+          estimatedDeliveryDays: 5,
+          adminNotes: '',
+          purchaseCost: meta.purchasePrice,
+          valuation: 0,
           updatedAt: now,
         },
       },

@@ -16,6 +16,7 @@ import { createAccountRouter } from './routes/account.ts';
 import { createAdminRouter } from './routes/admin.ts';
 import { createAdminErpRouter } from './routes/adminErp.ts';
 import { createAdminQuickNotesRouter } from './routes/adminQuickNotes.ts';
+import { createDualInventoryRouter } from './routes/dualInventory.ts';
 import {
   createAdminAbandonedCartsRouter,
   createAdminSegmentsRouter,
@@ -169,6 +170,7 @@ export async function createApp(overrides?: {
   app.use('/api/orders', wrapRouterAsync(createOrdersRouter(db, emailService)));
   app.use('/api/payments', wrapRouterAsync(createPaymentsRouter(db, config)));
   app.use('/api/support', wrapRouterAsync(createSupportRouter(db, mediaStorage, emailService)));
+  app.use('/api', wrapRouterAsync(createDualInventoryRouter(db, emailService)));
   app.use('/api/admin/abandoned-carts', wrapRouterAsync(createAdminAbandonedCartsRouter(db)));
   app.use('/api/admin/segments', wrapRouterAsync(createAdminSegmentsRouter(db)));
   app.use('/api/admin', wrapRouterAsync(createAdminRouter(db, config, transport, queue, emailService, mediaStorage)));

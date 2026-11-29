@@ -98,6 +98,8 @@ export interface PersistedOrder {
   orderNumber: string;
   customerId: string;
   orderType: 'standard' | 'custom';
+  fulfillmentSource?: 'SURAT' | 'NON_SURAT';
+  relatedRequestId?: string | null;
   status: OrderStatus;
   paymentMethod: string;
   paymentStatus: string;
@@ -144,6 +146,71 @@ export interface PersistedOrder {
   paymentScreenshotUrl?: string | null;
   internalNotes?: string | null;
   emailLogs?: EmailLogItem[];
+}
+
+export interface NonSuratOrderRequestItem {
+  productId: string;
+  productName: string;
+  productSku?: string;
+  productImage: string;
+  category?: string;
+  variantId?: string | null;
+  weightLabel?: string | null;
+  unit: 'kg' | 'gram' | 'ml' | 'piece';
+  sellingPrice: number;
+  packQuantity: number;
+  requestedQuantity: number;
+  subtotal: number;
+  gstRate?: number;
+}
+
+export interface NonSuratOrderRequest {
+  id: string;
+  requestNumber: string;
+  customerId: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  deliveryAddress: Record<string, any>;
+  addressText: string;
+  city: string;
+  state: string;
+  postalCode: string;
+  country: string;
+  fulfillmentSource: 'NON_SURAT';
+  productId: string;
+  productName: string;
+  productSku: string;
+  productImage: string;
+  variantId?: string | null;
+  weightLabel?: string | null;
+  unit: 'kg' | 'gram' | 'ml' | 'piece';
+  requestedQuantity: number;
+  packQuantity: number;
+  sellingPrice: number;
+  items: NonSuratOrderRequestItem[];
+  subtotal: number;
+  discountAmount: number;
+  couponCode?: string | null;
+  shippingCharges: number;
+  taxAmount: number;
+  taxRate: number;
+  estimatedOrderTotal: number;
+  paymentMethod: string;
+  paymentStatus: string;
+  instructions?: string;
+  status: string;
+  procurementRequired: boolean;
+  relatedProcurementId?: string | null;
+  stockReserved: boolean;
+  allocatedQuantity: number;
+  convertedOrderId?: string | null;
+  convertedOrderNumber?: string | null;
+  rejectionReason?: string | null;
+  cancellationReason?: string | null;
+  adminNotes?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 

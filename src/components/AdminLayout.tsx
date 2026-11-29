@@ -86,6 +86,9 @@ export default function AdminLayout({
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [inventoryMenuOpen, setInventoryMenuOpen] = useState(() =>
+    location.pathname.startsWith('/admin/inventory')
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any>(null);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -121,6 +124,9 @@ export default function AdminLayout({
 
   useEffect(() => {
     void loadNotifications();
+    if (location.pathname.startsWith('/admin/inventory')) {
+      setInventoryMenuOpen(true);
+    }
   }, [location.pathname]);
 
   useEffect(() => {
@@ -214,6 +220,73 @@ export default function AdminLayout({
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
         {visibleNav.map(item => {
           const Icon = item.icon;
+          if (item.to === '/admin/inventory') {
+            const invSubItems = [
+              { to: '/admin/inventory', label: 'Inventory Overview' },
+              { to: '/admin/inventory/surat', label: 'Surat Inventory' },
+              { to: '/admin/inventory/non-surat', label: 'Non-Surat Inventory' },
+              { to: '/admin/inventory/requests', label: 'Non-Surat Order Requests' },
+              { to: '/admin/inventory/procurement', label: 'Procurement Management' },
+              { to: '/admin/inventory/transactions', label: 'Inventory Transactions' },
+            ];
+            const invGroupActive = location.pathname.startsWith('/admin/inventory');
+            return (
+              <div key={item.to} className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (collapsed) {
+                      navigate('/admin/inventory');
+                      setMobileOpen(false);
+                    } else {
+                      setInventoryMenuOpen(o => !o);
+                    }
+                  }}
+                  title={collapsed ? item.label : undefined}
+                  aria-expanded={inventoryMenuOpen}
+                  className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all cursor-pointer ${
+                    invGroupActive
+                      ? 'bg-[#245746] text-white shadow-sm border border-[#C8A96B]/40'
+                      : 'text-[#D6E3DC] hover:bg-[#245746]/60 hover:text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Icon className={`w-4 h-4 shrink-0 ${invGroupActive ? 'text-[#C8A96B]' : 'text-[#A8C2B7]'}`} />
+                    {!collapsed && <span className="truncate">{item.label}</span>}
+                  </span>
+                  {!collapsed && (
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 text-[#C8A96B] transition-transform ${
+                        inventoryMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  )}
+                </button>
+                {!collapsed && inventoryMenuOpen && (
+                  <div className="ml-4 pl-3 border-l border-[#2D6754] space-y-0.5 py-0.5">
+                    {invSubItems.map(sub => {
+                      const subActive = location.pathname === sub.to;
+                      return (
+                        <Link
+                          key={sub.to}
+                          to={sub.to}
+                          onClick={() => setMobileOpen(false)}
+                          className={`block px-2.5 py-1.5 rounded-lg text-[12px] transition-colors truncate ${
+                            subActive
+                              ? 'bg-[#C8A96B]/20 text-[#F4D99B] font-semibold'
+                              : 'text-[#C4D7CE] hover:bg-[#245746]/50 hover:text-white'
+                          }`}
+                        >
+                          {sub.label}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          }
+
           const active =
             location.pathname === item.to ||
             (item.to === '/admin/dashboard' && location.pathname === '/admin');

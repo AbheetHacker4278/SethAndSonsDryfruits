@@ -1338,18 +1338,34 @@ export default function Catalog({
                   const inCartQty = cartItems[draftKey] || 0;
                   const isJustAdded = addedAnimationKey === draftKey;
                   const isWishlisted = wishlistIds.has(product.id);
+                  const isNonSuratAuthUser = Boolean(user && !isSuratUser);
+                  const nsAvail = product.nonSuratAvailability;
+                  const isNonSuratUnavailable = Boolean(
+                    isNonSuratAuthUser && nsAvail && (!nsAvail.isEnabled || nsAvail.availabilityMode === 'UNAVAILABLE')
+                  );
+                  const isNonSuratOnDemand = Boolean(
+                    isNonSuratAuthUser && (!nsAvail || (nsAvail.isEnabled && nsAvail.availabilityMode === 'ON_DEMAND'))
+                  );
                   const maxAvailablePacks = isSuratUser
                     ? (getAvailablePackCount(product, selectedPack) ?? 999)
-                    : 999;
-                  const inventoryQty = getProductInventoryQty(product);
-                  const hasInventoryAvailable = isProductAvailableInInventory(product);
-                  const isPackAtMax = Boolean(isSuratUser && draftQty >= maxAvailablePacks);
+                    : (nsAvail?.availabilityMode === 'READY_STOCK'
+                      ? (getAvailablePackCount(product, selectedPack) ?? 999)
+                      : (nsAvail?.maximumOrderQuantity ?? 999));
+                  const inventoryQty = isNonSuratAuthUser
+                    ? (nsAvail ? nsAvail.availableQuantity : 0)
+                    : getProductInventoryQty(product);
+                  const hasInventoryAvailable = isNonSuratAuthUser
+                    ? Boolean(nsAvail && nsAvail.availableQuantity > 0)
+                    : isProductAvailableInInventory(product);
+                  const isPackAtMax = Boolean((isSuratUser || nsAvail?.availabilityMode === 'READY_STOCK') && draftQty >= maxAvailablePacks);
                   const isCardOutOfStock = Boolean(
-                    isSuratUser && (
-                      !product.inStock ||
-                      (typeof product.stock === 'number' && product.stock <= 0) ||
-                      !isPackVariantAvailable(product, selectedPack)
-                    )
+                    isNonSuratUnavailable ||
+                      (isNonSuratAuthUser && nsAvail?.availabilityMode === 'READY_STOCK' && (nsAvail.availableQuantity <= 0 || !isPackVariantAvailable(product, selectedPack))) ||
+                      (isSuratUser && (
+                        !product.inStock ||
+                        (typeof product.stock === 'number' && product.stock <= 0) ||
+                        !isPackVariantAvailable(product, selectedPack)
+                      ))
                   );
 
                   const openDetails = () => {
@@ -1405,10 +1421,10 @@ export default function Catalog({
                                   </svg>
                                 </div>
                                 <span className="font-serif text-base sm:text-lg font-semibold text-[#f9f6f2] tracking-tight">
-                                  Out of Stock
+                                  {isNonSuratUnavailable ? 'Unavailable Outside Surat' : 'Out of Stock'}
                                 </span>
                                 <span className="text-[10px] text-[#d5c4b4]/90 font-serif italic mt-0.5">
-                                  Currently unavailable
+                                  {isNonSuratUnavailable ? 'Disabled for Non-Surat' : 'Currently unavailable'}
                                 </span>
                               </div>
                             </div>
@@ -1531,9 +1547,11 @@ export default function Catalog({
                                   }`}
                                 >
                                   {isCardOutOfStock
-                                    ? '• Out of Stock'
+                                    ? (isNonSuratUnavailable ? '• Unavailable' : '• Out of Stock')
                                     : hasInventoryAvailable
-                                    ? '✓ Available in Inventory'
+                                    ? (isNonSuratAuthUser ? '✓ Ready Stock (Non-Surat)' : '✓ Available in Inventory')
+                                    : isNonSuratOnDemand
+                                    ? '• Available On Demand'
                                     : '• Fresh Dispatch'}
                                 </span>
                                 {inventoryQty !== null && (
@@ -1670,7 +1688,7 @@ export default function Catalog({
                                   }`}
                                 >
                                   <Ban className="w-3.5 h-3.5 text-[#888B83]" />
-                                  <span>Out of Stock</span>
+                                  <span>{isNonSuratUnavailable ? 'Unavailable' : 'Out of Stock'}</span>
                                 </button>
                               ) : (
                                 <button

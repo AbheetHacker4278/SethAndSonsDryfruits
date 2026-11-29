@@ -3,7 +3,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { AppConfig } from '../config.ts';
-import { MongoDatabase } from '../db/mongo.ts';
+import { MongoDatabase, syncInventoryRecord } from '../db/mongo.ts';
 import { DEFAULT_EMAIL_TEMPLATES } from '../emails/defaultTemplates.ts';
 import {
   createAdminNotification,
@@ -13,6 +13,10 @@ import {
   requireAuth,
   requirePermission,
 } from '../middleware/security.ts';
+import {
+  resolveServerFulfillmentSource,
+  restoreNonSuratStockAtomic,
+} from '../services/dualInventoryService.ts';
 import { MediaStorageService } from '../services/cloudinaryService.ts';
 import { EmailTransport } from '../services/emailProvider.ts';
 import { EmailQueueService } from '../services/emailQueue.ts';
@@ -234,9 +238,10 @@ export function createAdminRouter(
     });
   });
 
-  // Orders Management (supports optional page & limit pagination)
+  // Orders Management (supports optional page, limit & fulfillmentSource pagination)
   router.get('/orders', async (req, res) => {
     const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+    const sourceFilter = typeof req.query.fulfillmentSource === 'string' ? req.query.fulfillmentSource.trim().toUpperCase() : '';
     const page = Math.max(1, Number(req.query.page || 1));
     const limit = req.query.limit ? Math.max(1, Math.min(100, Number(req.query.limit))) : 0;
 
@@ -249,6 +254,9 @@ export function createAdminRouter(
       } else {
         filter.status = statusFilter;
       }
+    }
+    if (sourceFilter === 'SURAT' || sourceFilter === 'NON_SURAT') {
+      filter.fulfillmentSource = sourceFilter;
     }
 
     const total = await db.models.Order.countDocuments(filter);
@@ -420,17 +428,48 @@ export function createAdminRouter(
       }
     }
 
+    const filterQuery: Record<string, unknown> =
+      targetStatus === 'cancelled'
+        ? { id: row.id, status: { $nin: ['cancelled', 'returned'] } }
+        : { id: row.id };
+
     const updated = await db.models.Order.findOneAndUpdate(
-      { id: row.id },
+      filterQuery,
       { $set: updateSet },
       { returnDocument: 'after' }
     ).lean();
 
+    if (targetStatus === 'cancelled' && !updated) {
+      res.status(400).json({ error: 'Order is already cancelled or cannot be cancelled twice.' });
+      return;
+    }
+
     if (targetStatus === 'cancelled' && row.status !== 'cancelled') {
+      const orderFulfillmentSource = (
+        (row as any).fulfillmentSource || resolveServerFulfillmentSource((row as any).shippingCity)
+      ) as 'SURAT' | 'NON_SURAT';
+
       const items = await db.models.OrderItem.find({ orderId: row.id }).lean();
       for (const ci of items) {
         const restockWeight = Number((ci as any).stockQuantity ?? (ci as any).quantity ?? 1);
-        await db.models.Product.findOneAndUpdate(
+        if (orderFulfillmentSource === 'NON_SURAT') {
+          await restoreNonSuratStockAtomic(db, {
+            productId: String((ci as any).productId),
+            quantity: restockWeight,
+            transactionType: 'ORDER_CANCELLATION',
+            movementType: 'order_return',
+            variantId: (ci as any).variantId || null,
+            unitCost: Number((ci as any).purchasePrice || 0),
+            relatedOrderId: row.orderNumber,
+            reason: notes || `Admin cancellation restored Non-Surat stock for #${row.orderNumber}`,
+            actorId: req.user!.id,
+            performedBy: req.user!.name,
+            now,
+          });
+          continue;
+        }
+
+        const updatedProd = await db.models.Product.findOneAndUpdate(
           { id: (ci as any).productId },
           { $inc: { stock: restockWeight }, $set: { inStock: true, updatedAt: now } },
           { returnDocument: 'after' }
@@ -440,6 +479,32 @@ export function createAdminRouter(
             { id: (ci as any).variantId },
             { $inc: { stock: (ci as any).quantity }, $set: { active: true, updatedAt: now } }
           );
+        }
+        await syncInventoryRecord(db, String((ci as any).productId));
+        if (updatedProd) {
+          const next = Number(updatedProd.stock || 0);
+          const prev = Number((next - restockWeight).toFixed(2));
+          await db.models.InventoryTransaction.create({
+            id: `invtx_${crypto.randomUUID()}`,
+            productId: String((ci as any).productId),
+            inventoryType: 'SURAT',
+            variantId: (ci as any).variantId || null,
+            movementType: 'order_return',
+            transactionType: 'ORDER_CANCELLATION',
+            quantity: restockWeight,
+            quantityChanged: restockWeight,
+            previousStock: prev,
+            updatedStock: next,
+            previousAvailableQuantity: prev,
+            newAvailableQuantity: next,
+            unitCost: Number((ci as any).purchasePrice || 0),
+            relatedOrderId: row.orderNumber,
+            reason: notes || `Restored from cancelled Surat order #${row.orderNumber}`,
+            performedBy: req.user!.name,
+            adminId: req.user!.id,
+            adminName: req.user!.name,
+            timestamp: now,
+          });
         }
       }
 

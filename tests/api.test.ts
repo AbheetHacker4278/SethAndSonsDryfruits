@@ -298,6 +298,12 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
       .send({ token: rawVerifyToken });
     expect(replayVerify.status).toBe(400);
 
+    // Seed Non-Surat ready stock for Jammu checkout under Dual Inventory isolation
+    await instance.db.models.Inventory.updateOne(
+      { productId: 'kaju', inventoryType: 'NON_SURAT' },
+      { $set: { isEnabled: true, availabilityMode: 'READY_STOCK', availableQuantity: 20, stockQuantity: 20 } }
+    );
+
     // Verified customer CAN now complete checkout
     const orderRes = await agent
       .post('/api/orders')
@@ -439,9 +445,9 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
           fullName: 'Vikramaditya Seth',
           mobileNumber: '9812345678',
           deliveryAddress: '24/B Heritage Enclave',
-          city: 'Jammu',
-          state: 'Jammu & Kashmir',
-          pincode: '180001',
+          city: 'Surat',
+          state: 'Gujarat',
+          pincode: '395007',
         },
       });
     expect(ordRes.status).toBe(201);
@@ -748,9 +754,9 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
           fullName: 'Vikramaditya Seth',
           mobileNumber: '9812345678',
           deliveryAddress: '24/B Heritage Enclave',
-          city: 'Jammu',
-          state: 'Jammu & Kashmir',
-          pincode: '180001',
+          city: 'Surat',
+          state: 'Gujarat',
+          pincode: '395007',
         },
       });
     expect(ordRes.status).toBe(201);
@@ -938,9 +944,9 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
           fullName: 'Vikramaditya Seth',
           mobileNumber: '9812345678',
           deliveryAddress: '24/B Heritage Enclave',
-          city: 'Jammu',
-          state: 'Jammu & Kashmir',
-          pincode: '180001',
+          city: 'Surat',
+          state: 'Gujarat',
+          pincode: '395007',
         },
       });
     expect(ordRes.status).toBe(201);
@@ -1325,9 +1331,19 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
     const token = verifyMail!.text.match(/verify-email\?token=([a-f0-9]+)/)![1];
     await agent.post('/api/auth/verify-email').set('X-CSRF-Token', csrf).send({ token });
 
-    const beforeStock = Number((await instance.db.models.Product.findOne({ id: 'akhrot-best' }).lean())!.stock);
+    // Seed NON_SURAT READY_STOCK for akhrot-best & oil-almond-100ml under Dual Inventory isolation
+    await instance.db.models.Inventory.updateOne(
+      { productId: 'akhrot-best', inventoryType: 'NON_SURAT' },
+      { $set: { isEnabled: true, availabilityMode: 'READY_STOCK', availableQuantity: 20, stockQuantity: 20 } }
+    );
+    await instance.db.models.Inventory.updateOne(
+      { productId: 'oil-almond-100ml', inventoryType: 'NON_SURAT' },
+      { $set: { isEnabled: true, availabilityMode: 'READY_STOCK', availableQuantity: 1000, stockQuantity: 1000 } }
+    );
 
-    // Order 2 × 250g pack of akhrot-best for Mumbai customer (40% margin applies: (150 + 15) * 1.40 = 231 -> 2 * 231 = 462 subtotal, and deduct 0.5 kg stock)
+    const beforeSuratStock = Number((await instance.db.models.Product.findOne({ id: 'akhrot-best' }).lean())!.stock);
+
+    // Order 2 × 250g pack of akhrot-best for non-Surat customer (40% margin applies: (150 + 15) * 1.40 = 231 -> 2 * 231 = 462 subtotal, deduct 0.5 kg from NON_SURAT only)
     const orderRes = await agent
       .post('/api/orders')
       .set('X-CSRF-Token', csrf)
@@ -1348,10 +1364,12 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
     expect(orderRes.body.order.items[0].unitPrice).toBe(231);
     expect(orderRes.body.order.items[0].quantity).toBe(2);
 
-    const afterStock = Number((await instance.db.models.Product.findOne({ id: 'akhrot-best' }).lean())!.stock);
-    expect(afterStock).toBeCloseTo(beforeStock - 0.5, 2);
+    const afterSuratStock = Number((await instance.db.models.Product.findOne({ id: 'akhrot-best' }).lean())!.stock);
+    expect(afterSuratStock).toBe(beforeSuratStock);
+    const afterNsAkhrot = await instance.db.models.Inventory.findOne({ productId: 'akhrot-best', inventoryType: 'NON_SURAT' }).lean();
+    expect(Number(afterNsAkhrot!.availableQuantity)).toBeCloseTo(19.5, 2);
 
-    // Order 2 × 100ml cold-pressed almond oil bottle (unit: 'ml', 1000ml opening stock -> 800ml remaining)
+    // Order 2 × 100ml cold-pressed almond oil bottle (unit: 'ml', 1000ml NON_SURAT stock -> 800ml remaining)
     const oilProd = pubRes.body.products.find((p: any) => p.id === 'oil-almond-100ml');
     expect(oilProd).toBeDefined();
     expect(oilProd.unit).toBe('ml');
@@ -1375,8 +1393,8 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
     expect(oilOrderRes.status).toBe(201);
     expect(oilOrderRes.body.order.subtotal).toBe(714);
     expect(oilOrderRes.body.order.items[0].weightLabel).toBe('100ml');
-    const oilStockAfter = Number((await instance.db.models.Product.findOne({ id: 'oil-almond-100ml' }).lean())!.stock);
-    expect(oilStockAfter).toBe(800);
+    const afterNsOil = await instance.db.models.Inventory.findOne({ productId: 'oil-almond-100ml', inventoryType: 'NON_SURAT' }).lean();
+    expect(Number(afterNsOil!.availableQuantity)).toBe(800);
   });
 
   it('enforces location-based shipping charges (Surat ₹0 vs non-Surat weight-based ₹30 per 500g, excluding Oil) and location-based profit margins (Surat 25% vs other cities 40%)', async () => {
@@ -1454,7 +1472,17 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
     // Kaju base cost = 980, weight = 1000g. Shipping = 60. Total cost = 1040. At 25% margin = 1040 * 1.25 = 1300
     expect(suratOrderRes.body.order.subtotal).toBe(1300);
 
-    // 2. Non-Surat order -> Fixed ₹158 shipping fee and 40% margin applied
+    // Seed NON_SURAT READY_STOCK for Non-Surat shipping tests (kaju + oil-almond-100ml)
+    await instance.db.models.Inventory.updateOne(
+      { productId: 'kaju', inventoryType: 'NON_SURAT' },
+      { $set: { isEnabled: true, availabilityMode: 'READY_STOCK', availableQuantity: 20, stockQuantity: 20 } }
+    );
+    await instance.db.models.Inventory.updateOne(
+      { productId: 'oil-almond-100ml', inventoryType: 'NON_SURAT' },
+      { $set: { isEnabled: true, availabilityMode: 'READY_STOCK', availableQuantity: 2000, stockQuantity: 2000 } }
+    );
+
+    // 2. Non-Surat order -> Weight-based ₹30/500g shipping fee and 40% margin applied
     const outstationOrderRes = await agent
       .post('/api/orders')
       .set('X-CSRF-Token', csrf)

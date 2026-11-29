@@ -23,6 +23,13 @@ import {
   requireAuth,
   requireVerifiedEmail,
 } from '../middleware/security.ts';
+import {
+  deductNonSuratStockAtomic,
+  emitNonSuratRequestNotification,
+  ensureNonSuratInventoryRecord,
+  resolveServerFulfillmentSource,
+  restoreNonSuratStockAtomic,
+} from '../services/dualInventoryService.ts';
 import { EmailService, OrderEmailRecord } from '../services/emailService.ts';
 import { generateOrderNumber } from '../utils/crypto.ts';
 import {
@@ -344,10 +351,12 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
       }
 
       const isSurat = isSuratCity(targetCity);
+      const fulfillmentSource = resolveServerFulfillmentSource(targetCity);
       const appliedProfitMargin = isSurat ? SURAT_MARGIN_PERCENT : OTHER_CITY_MARGIN_PERCENT;
 
       const resolvedItems: Array<{
         productId: string;
+        sku: string;
         variantId: string | null;
         weightLabel: string | null;
         productName: string;
@@ -366,10 +375,13 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         currentStock: number;
         minStockAlert: number;
         gstRate: number;
+        nonSuratMode?: 'READY_STOCK' | 'ON_DEMAND' | 'UNAVAILABLE';
+        nonSuratAvailable?: number;
       }> = [];
 
       let subtotal = 0;
       let totalCostOfGoods = 0;
+      let requiresOrderRequest = false;
       for (const item of items) {
         const prod = await db.models.Product.findOne({ id: item.productId }).lean();
         if (!prod || prod.status !== 'published') {
@@ -460,18 +472,21 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         const lineCost = Number((effectiveCost * item.quantity).toFixed(2));
         const stockDeduction = Number((stockUnitsPerPack * item.quantity).toFixed(3));
 
-        // PRE-FLIGHT INVENTORY VALIDATION (SEC-02)
-        let currentProdStock = Number(prod.stock || 0);
-        if (matchedVariant && currentProdStock < stockDeduction) {
-          // If parent product stock is insufficient, clamp stale variant stock to actual packable units
-          const maxPacks = Math.max(0, Math.floor(currentProdStock / stockUnitsPerPack));
-          await db.models.ProductVariant.updateOne(
-            { id: matchedVariant.id },
-            { $set: { stock: maxPacks, active: maxPacks > 0, updatedAt: now } }
-          );
-        }
+        let itemNonSuratMode: 'READY_STOCK' | 'ON_DEMAND' | 'UNAVAILABLE' | undefined;
+        let itemNonSuratAvail: number | undefined;
 
         if (isSurat) {
+          // PRE-FLIGHT INVENTORY VALIDATION FOR SURAT POOL (SEC-02)
+          const currentProdStock = Number(prod.stock || 0);
+          if (matchedVariant && currentProdStock < stockDeduction) {
+            // If parent product stock is insufficient, clamp stale variant stock to actual packable units
+            const maxPacks = Math.max(0, Math.floor(currentProdStock / stockUnitsPerPack));
+            await db.models.ProductVariant.updateOne(
+              { id: matchedVariant.id },
+              { $set: { stock: maxPacks, active: maxPacks > 0, updatedAt: now } }
+            );
+          }
+
           if (currentProdStock < stockDeduction) {
             console.warn('[ORDERS ROUTE] Insufficient stock (Surat order):', prod.name, { currentProdStock, stockDeduction });
             res.status(400).json({
@@ -486,12 +501,46 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
             });
             return;
           }
+        } else {
+          // NON-SURAT INVENTORY ISOLATION: evaluate ONLY NON_SURAT pool; never read SURAT stock as fallback
+          const nsInv = await ensureNonSuratInventoryRecord(db, prod.id);
+          const nsEnabled = nsInv ? nsInv.isEnabled !== false : true;
+          const nsMode = (nsInv?.availabilityMode as 'READY_STOCK' | 'ON_DEMAND' | 'UNAVAILABLE') || 'ON_DEMAND';
+          const nsAvail = Math.max(0, Number(nsInv?.availableQuantity ?? 0));
+          const nsMaxQty = nsInv?.maximumOrderQuantity != null ? Number(nsInv.maximumOrderQuantity) : null;
+
+          if (!nsEnabled || nsMode === 'UNAVAILABLE') {
+            res.status(400).json({
+              error: `"${prod.name}" is currently unavailable for delivery outside Surat.`,
+              code: 'PRODUCT_UNAVAILABLE_NON_SURAT',
+            });
+            return;
+          }
+          if (nsMaxQty !== null && nsMaxQty > 0 && stockDeduction > nsMaxQty) {
+            res.status(400).json({
+              error: `Maximum order quantity for "${prod.name}" outside Surat is ${nsMaxQty} ${prod.unit}.`,
+              code: 'MAX_ORDER_QUANTITY_EXCEEDED',
+            });
+            return;
+          }
+          if (nsMode === 'ON_DEMAND') {
+            requiresOrderRequest = true;
+          } else if (nsAvail < stockDeduction) {
+            res.status(400).json({
+              error: `Insufficient Non-Surat ready stock for "${prod.name}". Only ${nsAvail} ${prod.unit} available (requested: ${stockDeduction} ${prod.unit}).`,
+              code: 'NON_SURAT_INSUFFICIENT_STOCK',
+            });
+            return;
+          }
+          itemNonSuratMode = nsMode;
+          itemNonSuratAvail = nsAvail;
         }
 
         subtotal += lineSubtotal;
         totalCostOfGoods += lineCost;
         resolvedItems.push({
           productId: prod.id,
+          sku: String((matchedVariant as any)?.sku || prod.sku || ''),
           variantId: resolvedVariantId,
           weightLabel: resolvedWeightLabel,
           productName: prod.name,
@@ -507,9 +556,11 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           stockQuantity: stockDeduction,
           variantStockRemaining,
           subtotal: lineSubtotal,
-          currentStock: Number(prod.stock || 0),
+          currentStock: isSurat ? Number(prod.stock || 0) : Number(itemNonSuratAvail || 0),
           minStockAlert: Number(prod.minStockAlert || 5),
           gstRate: Number(prod.gstRate ?? 5),
+          nonSuratMode: itemNonSuratMode,
+          nonSuratAvailable: itemNonSuratAvail,
         });
       }
 
@@ -606,62 +657,64 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           discountAmount = Math.round(coupon.maxDiscount);
         }
         discountAmount = Math.min(discountAmount, subtotal);
-
-        // ATOMIC CONDITIONAL USAGE-LIMIT & TEMPORAL VALIDATION (SEC-03, TASK 2 & TASK 3)
-        const lockedCoupon = await db.models.Coupon.findOneAndUpdate(
-          {
-            id: coupon.id,
-            active: true,
-            $and: [
-              { $or: [{ startDate: null }, { startDate: { $exists: false } }, { startDate: { $lte: nowIso } }] },
-              { $or: [{ endDate: null }, { endDate: { $exists: false } }, { endDate: { $gte: nowIso } }] },
-              {
-                $or: [
-                  { usageLimit: null },
-                  { usageLimit: { $exists: false } },
-                  { $expr: { $lt: [{ $ifNull: ['$usedCount', 0] }, '$usageLimit'] } },
-                ],
-              },
-            ],
-          },
-          { $inc: { usedCount: 1 } },
-          { returnDocument: 'after' }
-        );
-
-        if (!lockedCoupon) {
-          res.status(409).json({ error: `Coupon code "${cleanCode}" has reached its maximum usage limit or has expired.` });
-          return;
-        }
-
         appliedCoupon = coupon.code;
-        claimedCouponId = coupon.id;
 
-        if (couponReservationId) {
-          await db.models.CouponReservation.create({
-            id: couponReservationId,
-            couponId: coupon.id,
-            couponCode: cleanCode,
-            customerId: customer.id,
-            orderId: null,
-            idempotencyKey: idempotencyKey || null,
-            status: 'claimed',
-            discountAmount,
-            claimedAt: nowIso,
-            expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          });
+        if (!requiresOrderRequest) {
+          // ATOMIC CONDITIONAL USAGE-LIMIT & TEMPORAL VALIDATION (SEC-03, TASK 2 & TASK 3)
+          const lockedCoupon = await db.models.Coupon.findOneAndUpdate(
+            {
+              id: coupon.id,
+              active: true,
+              $and: [
+                { $or: [{ startDate: null }, { startDate: { $exists: false } }, { startDate: { $lte: nowIso } }] },
+                { $or: [{ endDate: null }, { endDate: { $exists: false } }, { endDate: { $gte: nowIso } }] },
+                {
+                  $or: [
+                    { usageLimit: null },
+                    { usageLimit: { $exists: false } },
+                    { $expr: { $lt: [{ $ifNull: ['$usedCount', 0] }, '$usageLimit'] } },
+                  ],
+                },
+              ],
+            },
+            { $inc: { usedCount: 1 } },
+            { returnDocument: 'after' }
+          );
 
-          try {
-            await db.models.AuditLog.create({
-              id: `audit_${crypto.randomUUID()}`,
-              action: 'coupon_reserved',
-              entityType: 'coupon',
-              entityId: coupon.id,
-              details: { reservationId: couponReservationId, code: cleanCode, customerId: customer.id },
-              timestamp: nowIso,
+          if (!lockedCoupon) {
+            res.status(409).json({ error: `Coupon code "${cleanCode}" has reached its maximum usage limit or has expired.` });
+            return;
+          }
+
+          claimedCouponId = coupon.id;
+
+          if (couponReservationId) {
+            await db.models.CouponReservation.create({
+              id: couponReservationId,
+              couponId: coupon.id,
+              couponCode: cleanCode,
+              customerId: customer.id,
+              orderId: null,
+              idempotencyKey: idempotencyKey || null,
+              status: 'claimed',
+              discountAmount,
+              claimedAt: nowIso,
+              expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+              createdAt: nowIso,
+              updatedAt: nowIso,
             });
-          } catch { }
+
+            try {
+              await db.models.AuditLog.create({
+                id: `audit_${crypto.randomUUID()}`,
+                action: 'coupon_reserved',
+                entityType: 'coupon',
+                entityId: coupon.id,
+                details: { reservationId: couponReservationId, code: cleanCode, customerId: customer.id },
+                timestamp: nowIso,
+              });
+            } catch { }
+          }
         }
       }
 
@@ -718,6 +771,132 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         });
       }
 
+      // SCENARIO B (NON-SURAT ON_DEMAND): Create Pending Admin Review Request without deducting stock or capturing payment
+      if (!isSurat && requiresOrderRequest) {
+        const requestId = `nsreq_${crypto.randomUUID()}`;
+        const requestNumber = `NSR-${new Date().getFullYear()}-${crypto.randomInt(100000, 999999)}`;
+        const primaryItem = resolvedItems[0];
+        const requestDoc = await db.models.NonSuratOrderRequest.create({
+          id: requestId,
+          requestNumber,
+          idempotencyKey: idempotencyKey || null,
+          customerId: customer.id,
+          customerName: addressPayload.fullName,
+          customerEmail: customer.email,
+          customerPhone: addressPayload.mobileNumber,
+          deliveryAddress: addressPayload,
+          addressText: [targetAddressLine, targetCity, targetState, targetPincode].filter(Boolean).join(', '),
+          city: targetCity,
+          state: targetState,
+          postalCode: targetPincode,
+          country: addressPayload.country,
+          fulfillmentSource: 'NON_SURAT',
+          productId: primaryItem.productId,
+          productName: primaryItem.productName,
+          productSku: primaryItem.sku || '',
+          productImage: primaryItem.productImage,
+          variantId: primaryItem.variantId,
+          weightLabel: primaryItem.weightLabel,
+          unit: primaryItem.unit,
+          requestedQuantity: resolvedItems.reduce((sum, ri) => sum + ri.stockQuantity, 0),
+          packQuantity: resolvedItems.reduce((sum, ri) => sum + ri.quantity, 0),
+          sellingPrice: primaryItem.unitPrice,
+          items: resolvedItems.map(ri => ({
+            productId: ri.productId,
+            productName: ri.productName,
+            productSku: ri.sku || '',
+            productImage: ri.productImage,
+            category: ri.category,
+            variantId: ri.variantId,
+            weightLabel: ri.weightLabel,
+            unit: ri.unit,
+            sellingPrice: ri.unitPrice,
+            packQuantity: ri.quantity,
+            requestedQuantity: ri.stockQuantity,
+            subtotal: ri.subtotal,
+            gstRate: ri.gstRate,
+          })),
+          subtotal,
+          discountAmount,
+          couponCode: appliedCoupon,
+          shippingCharges: shippingCharge,
+          taxAmount,
+          taxRate: defaultGst,
+          estimatedOrderTotal: totalAmount,
+          paymentMethod,
+          paymentStatus: 'not_captured',
+          instructions,
+          status: 'PENDING_ADMIN_REVIEW',
+          procurementRequired: resolvedItems.some(ri => Number(ri.nonSuratAvailable || 0) < ri.stockQuantity),
+          stockReserved: false,
+          allocatedQuantity: 0,
+          expiresAt: new Date(Date.now() + 14 * 86400_000).toISOString(),
+          auditTrail: [
+            {
+              action: 'request_submitted',
+              fromStatus: null,
+              toStatus: 'PENDING_ADMIN_REVIEW',
+              performedById: customer.id,
+              performedByName: customer.name,
+              reason: 'Submitted via storefront checkout for Non-Surat On-Demand fulfillment review',
+              timestamp: now,
+            },
+          ],
+          sentNotificationKeys: [],
+          createdAt: now,
+          updatedAt: now,
+        });
+
+        await createAdminNotification(db, {
+          type: 'non_surat_order_request',
+          title: `New Non-Surat Order Request #${requestNumber}`,
+          message: `${customer.name} (${targetCity}) requested ${primaryItem.productName}${resolvedItems.length > 1 ? ` + ${resolvedItems.length - 1} more` : ''} for ₹${totalAmount.toLocaleString('en-IN')}.`,
+          severity: 'info',
+          entityType: 'non_surat_request',
+          entityId: requestNumber,
+        });
+
+        await emitNonSuratRequestNotification(db, {
+          requestId,
+          requestNumber,
+          customerId: customer.id,
+          customerEmail: customer.email,
+          customerName: customer.name,
+          type: 'non_surat_request_submitted',
+          title: `Order Request #${requestNumber} Received`,
+          message:
+            'Your order request has been received successfully. Our team will verify product availability and confirm your order shortly. You will receive an update once your request has been reviewed.',
+          dedupeKey: `submitted_${requestId}`,
+        });
+
+        const savedRequestObj = requestDoc.toObject ? requestDoc.toObject() : requestDoc;
+        const requestSnapshot = {
+          isOrderRequest: true,
+          fulfillmentSource: 'NON_SURAT',
+          message:
+            'Your order request has been received successfully. Our team will verify product availability and confirm your order shortly. You will receive an update once your request has been reviewed.',
+          request: savedRequestObj,
+        };
+
+        if (idempotencyKey) {
+          await db.models.IdempotencyRecord.updateOne(
+            { customerId: customer.id, idempotencyKey },
+            {
+              $set: {
+                status: 'completed',
+                orderId: requestId,
+                orderNumber: requestNumber,
+                responseSnapshot: requestSnapshot,
+                updatedAt: now,
+              },
+            }
+          );
+        }
+
+        res.status(201).json(requestSnapshot);
+        return;
+      }
+
       // DURABLE INVENTORY OPERATION TRACKING (TASK 4)
       const inventoryOpId = `invop_${crypto.randomUUID()}`;
       const leaseExpiresAt = new Date(Date.now() + 30000).toISOString();
@@ -726,6 +905,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         orderId: null,
         orderNumber: null,
         customerId: customer.id,
+        inventoryType: fulfillmentSource,
         idempotencyKey: idempotencyKey || null,
         couponReservationId: couponReservationId || null,
         items: [],
@@ -735,9 +915,10 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         updatedAt: now,
       });
 
-      // ATOMIC CONDITIONAL STOCK RESERVATION (SEC-02)
+      // ATOMIC CONDITIONAL STOCK RESERVATION (SEC-02 + STRICT DUAL INVENTORY ISOLATION)
       const successfullyDeducted: Array<{
         productId: string;
+        inventoryType: 'SURAT' | 'NON_SURAT';
         stockQuantity: number;
         variantId: string | null;
         variantQuantity: number;
@@ -750,6 +931,57 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
       let failedItemName = '';
 
       for (const ri of resolvedItems) {
+        if (!isSurat) {
+          // NON-SURAT READY_STOCK ORDER: deduct ONLY from NON_SURAT pool; never read/touch SURAT Product.stock
+          const nsDeducted = await deductNonSuratStockAtomic(db, {
+            productId: ri.productId,
+            quantity: ri.stockQuantity,
+            variantId: ri.variantId,
+            unitCost: ri.purchasePrice,
+            relatedOrderId: orderNumber,
+            reason: `Non-Surat Order #${orderNumber}${ri.weightLabel ? ` (${ri.quantity} × ${ri.weightLabel})` : ''}`,
+            actorId: customer.id,
+            performedBy: customer.name,
+            now,
+          });
+
+          if (!nsDeducted.ok) {
+            stockAllocationFailed = true;
+            failedItemName = ri.productName;
+            break;
+          }
+
+          successfullyDeducted.push({
+            productId: ri.productId,
+            inventoryType: 'NON_SURAT',
+            stockQuantity: ri.stockQuantity,
+            variantId: ri.variantId,
+            variantQuantity: ri.quantity,
+            previousStock: nsDeducted.previousAvailable,
+            updatedStock: nsDeducted.newAvailable,
+            ri,
+          });
+
+          await db.models.InventoryOperation.updateOne(
+            { id: inventoryOpId },
+            {
+              $push: {
+                items: {
+                  productId: ri.productId,
+                  variantId: ri.variantId,
+                  packWeight: ri.quantity > 0 ? Number((ri.stockQuantity / ri.quantity).toFixed(3)) : ri.stockQuantity,
+                  quantity: ri.quantity,
+                  weightDeducted: ri.stockQuantity,
+                  previousStock: nsDeducted.previousAvailable,
+                  updatedStock: nsDeducted.newAvailable,
+                },
+              },
+              $set: { status: 'reserved', updatedAt: now },
+            }
+          );
+          continue;
+        }
+
         let updatedProd = await db.models.Product.findOneAndUpdate(
           {
             id: ri.productId,
@@ -821,6 +1053,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
 
         successfullyDeducted.push({
           productId: ri.productId,
+          inventoryType: 'SURAT',
           stockQuantity: ri.stockQuantity,
           variantId: ri.variantId,
           variantQuantity: ri.quantity,
@@ -855,8 +1088,23 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           { $set: { status: 'compensation_pending', updatedAt: now } }
         );
 
-        // Roll back prior deducted items
+        // Roll back prior deducted items ONLY in their respective inventory pool
         for (const prior of successfullyDeducted) {
+          if (prior.inventoryType === 'NON_SURAT') {
+            await restoreNonSuratStockAtomic(db, {
+              productId: prior.productId,
+              quantity: prior.stockQuantity,
+              transactionType: 'STOCK_RELEASED',
+              movementType: 'stock_released',
+              variantId: prior.variantId,
+              relatedOrderId: orderNumber,
+              reason: `Rollback Non-Surat allocation failure on Order #${orderNumber}`,
+              actorId: customer.id,
+              performedBy: customer.name,
+              now,
+            });
+            continue;
+          }
           await db.models.Product.updateOne(
             { id: prior.productId },
             { $inc: { stock: prior.stockQuantity }, $set: { inStock: true, updatedAt: now } }
@@ -898,6 +1146,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           orderNumber,
           customerId: customer.id,
           orderType,
+          fulfillmentSource,
           status: 'placed',
           paymentMethod,
           paymentStatus,
@@ -950,28 +1199,37 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
             subtotal: it.ri.subtotal,
           });
 
-          await syncInventoryRecord(db, it.productId);
+          if (it.inventoryType === 'SURAT') {
+            await syncInventoryRecord(db, it.productId);
 
-          await db.models.InventoryTransaction.create({
-            id: `invtx_${crypto.randomUUID()}`,
-            productId: it.productId,
-            variantId: it.variantId,
-            movementType: 'order_deduct',
-            quantity: it.stockQuantity,
-            previousStock: it.previousStock,
-            updatedStock: it.updatedStock,
-            unitCost: it.ri.purchasePrice,
-            reason: `Order #${orderNumber}${it.ri.weightLabel ? ` (${it.ri.quantity} × ${it.ri.weightLabel})` : ''}`,
-            adminId: customer.id,
-            adminName: customer.name,
-            timestamp: now,
-          });
+            await db.models.InventoryTransaction.create({
+              id: `invtx_${crypto.randomUUID()}`,
+              productId: it.productId,
+              inventoryType: 'SURAT',
+              variantId: it.variantId,
+              movementType: 'order_deduct',
+              transactionType: 'ORDER_DEDUCTION',
+              quantity: it.stockQuantity,
+              quantityChanged: -it.stockQuantity,
+              previousStock: it.previousStock,
+              updatedStock: it.updatedStock,
+              previousAvailableQuantity: it.previousStock,
+              newAvailableQuantity: it.updatedStock,
+              unitCost: it.ri.purchasePrice,
+              relatedOrderId: orderNumber,
+              reason: `Order #${orderNumber}${it.ri.weightLabel ? ` (${it.ri.quantity} × ${it.ri.weightLabel})` : ''}`,
+              performedBy: customer.name,
+              adminId: customer.id,
+              adminName: customer.name,
+              timestamp: now,
+            });
+          }
 
           if (it.updatedStock === 0) {
             await createAdminNotification(db, {
               type: 'out_of_stock',
-              title: `Out of Stock: ${it.ri.productName}`,
-              message: `Stock reached 0 after order #${orderNumber}.`,
+              title: `Out of Stock (${it.inventoryType}): ${it.ri.productName}`,
+              message: `${it.inventoryType} stock reached 0 after order #${orderNumber}.`,
               severity: 'critical',
               entityType: 'product',
               entityId: it.productId,
@@ -979,8 +1237,8 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           } else if (it.updatedStock <= it.ri.minStockAlert) {
             await createAdminNotification(db, {
               type: 'low_stock',
-              title: `Low Stock Alert: ${it.ri.productName}`,
-              message: `Remaining stock is ${it.updatedStock} ${it.ri.unit} (alert threshold: ${it.ri.minStockAlert}).`,
+              title: `Low Stock Alert (${it.inventoryType}): ${it.ri.productName}`,
+              message: `Remaining ${it.inventoryType} stock is ${it.updatedStock} ${it.ri.unit} (alert threshold: ${it.ri.minStockAlert}).`,
               severity: 'warning',
               entityType: 'product',
               entityId: it.productId,
@@ -992,8 +1250,23 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           { id: inventoryOpId },
           { $set: { status: 'compensation_pending', updatedAt: now } }
         );
-        // Roll back all deductions and coupon upon order creation failure
+        // Roll back all deductions ONLY in their respective pool upon order creation failure
         for (const prior of successfullyDeducted) {
+          if (prior.inventoryType === 'NON_SURAT') {
+            await restoreNonSuratStockAtomic(db, {
+              productId: prior.productId,
+              quantity: prior.stockQuantity,
+              transactionType: 'STOCK_RELEASED',
+              movementType: 'stock_released',
+              variantId: prior.variantId,
+              relatedOrderId: orderNumber,
+              reason: `Rollback Non-Surat order creation failure on #${orderNumber}`,
+              actorId: customer.id,
+              performedBy: customer.name,
+              now,
+            });
+            continue;
+          }
           await db.models.Product.updateOne(
             { id: prior.productId },
             { $inc: { stock: prior.stockQuantity }, $set: { inStock: true, updatedAt: now } }
@@ -1244,10 +1517,31 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
       entityId: row.orderNumber,
     });
 
+    const orderFulfillmentSource = (
+      (row as any).fulfillmentSource || resolveServerFulfillmentSource((row as any).shippingCity)
+    ) as 'SURAT' | 'NON_SURAT';
+
     const cancelledItems = await db.models.OrderItem.find({ orderId: row.id }).lean();
     for (const ci of cancelledItems) {
       const restockWeight = Number(ci.stockQuantity ?? ci.quantity ?? 1);
-      // ATOMIC CONDITIONAL RESTORATION (TASK 1: Eliminates read-calculate-$set overwrite risk)
+      if (orderFulfillmentSource === 'NON_SURAT') {
+        await restoreNonSuratStockAtomic(db, {
+          productId: ci.productId,
+          quantity: restockWeight,
+          transactionType: 'ORDER_CANCELLATION',
+          movementType: 'order_return',
+          variantId: ci.variantId || null,
+          unitCost: ci.purchasePrice || 0,
+          relatedOrderId: row.orderNumber,
+          reason: `Restored from cancelled Non-Surat order #${row.orderNumber}`,
+          actorId: req.user!.id,
+          performedBy: req.user!.name,
+          now,
+        });
+        continue;
+      }
+
+      // ATOMIC CONDITIONAL RESTORATION FOR SURAT (TASK 1: Eliminates read-calculate-$set overwrite risk)
       const updatedProduct = await db.models.Product.findOneAndUpdate(
         { id: ci.productId },
         {
@@ -1271,13 +1565,20 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         await db.models.InventoryTransaction.create({
           id: `invtx_${crypto.randomUUID()}`,
           productId: ci.productId,
+          inventoryType: 'SURAT',
           variantId: ci.variantId,
           movementType: 'order_return',
+          transactionType: 'ORDER_CANCELLATION',
           quantity: restockWeight,
+          quantityChanged: restockWeight,
           previousStock: prev,
           updatedStock: next,
+          previousAvailableQuantity: prev,
+          newAvailableQuantity: next,
           unitCost: ci.purchasePrice || 0,
+          relatedOrderId: row.orderNumber,
           reason: `Restored from cancelled order #${row.orderNumber}`,
+          performedBy: req.user!.name,
           adminId: req.user!.id,
           adminName: req.user!.name,
           timestamp: now,

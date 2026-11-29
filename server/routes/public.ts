@@ -241,7 +241,7 @@ export function createPublicRouter(
       ? (req.user.profitMargin ?? (req.user.shippingAddress?.city && !isSuratCity(req.user.shippingAddress.city) ? OTHER_CITY_MARGIN_PERCENT : SURAT_MARGIN_PERCENT))
       : GUEST_MARGIN_PERCENT;
 
-    const [rows, variantsAll, categories] = await Promise.all([
+    const [rows, variantsAll, categories, nonSuratInvRows] = await Promise.all([
       db.models.Product.find({ status: 'published' }).sort({ createdAt: 1 }).lean(),
       db.models.ProductVariant.find(
         { active: true },
@@ -250,16 +250,59 @@ export function createPublicRouter(
         .sort({ sellingPrice: 1 })
         .lean(),
       db.models.Category.find({}, { id: 1, name: 1, _id: 0 }).lean(),
+      db.models.Inventory.find(
+        { inventoryType: 'NON_SURAT' },
+        {
+          productId: 1,
+          isEnabled: 1,
+          availabilityMode: 1,
+          availableQuantity: 1,
+          maximumOrderQuantity: 1,
+          estimatedProcurementDays: 1,
+          estimatedDeliveryDays: 1,
+          _id: 0,
+        }
+      ).lean(),
     ]);
 
     const catMap = new Map(categories.map(c => [String(c.id), String(c.name)]));
+    const nonSuratInvMap = new Map(nonSuratInvRows.map(inv => [String(inv.productId), inv]));
 
+    const isAuthenticated = Boolean(req.user);
     const isSuratUser = Boolean(req.user && isSuratCity(req.user.shippingAddress?.city));
+    const isNonSuratAuthUser = Boolean(req.user && !isSuratUser);
     const visibleRows = rows;
 
     const products = visibleRows.map(r => {
       const base = parseProductRow(r);
-      const effectiveInStock = isSuratUser ? Boolean(r.inStock && Number(r.stock ?? 0) > 0) : true;
+      const nsInv = nonSuratInvMap.get(String(r.id));
+      const nsIsEnabled = nsInv ? nsInv.isEnabled !== false : true;
+      const nsMode = (nsInv?.availabilityMode as 'READY_STOCK' | 'ON_DEMAND' | 'UNAVAILABLE') || 'ON_DEMAND';
+      const nsAvailableQty = Math.max(0, Number(nsInv?.availableQuantity ?? 0));
+      const nsMaxQty = nsInv?.maximumOrderQuantity != null ? Number(nsInv.maximumOrderQuantity) : null;
+
+      let effectiveInStock = true;
+      let effectiveStock = Number(base.stock ?? 0);
+      if (isSuratUser) {
+        effectiveInStock = Boolean(r.inStock && Number(r.stock ?? 0) > 0);
+        effectiveStock = Number(r.stock ?? 0);
+      } else if (isNonSuratAuthUser) {
+        if (!nsIsEnabled || nsMode === 'UNAVAILABLE') {
+          effectiveInStock = false;
+          effectiveStock = 0;
+        } else if (nsMode === 'READY_STOCK') {
+          effectiveStock = nsAvailableQty;
+          effectiveInStock = nsAvailableQty > 0;
+        } else {
+          // ON_DEMAND: eligible for order request even when Non-Surat stock is 0
+          effectiveStock = nsAvailableQty;
+          effectiveInStock = true;
+        }
+      } else {
+        // Guest visitor
+        effectiveInStock = isSuratUser ? Boolean(r.inStock && Number(r.stock ?? 0) > 0) : true;
+      }
+
       const baseCost = getProductBaseCost(base);
       const prodWeight = parseWeightGrams(base.weightLabel || (base.unit === 'gram' ? '1g' : '1kg')) || (base.unit === 'gram' ? 1 : 1000);
       const dynamicPrice = calculateDynamicSellingPrice(baseCost, userMargin, prodWeight);
@@ -267,6 +310,12 @@ export function createPublicRouter(
         base.discountPrice && base.discountPrice > 0
           ? calculateDynamicSellingPrice(Math.round(base.discountPrice / 1.40), userMargin, prodWeight)
           : null;
+
+      const prodBaseUnit = (r.unit === 'gram' || r.unit === 'ml' || r.unit === 'piece' ? r.unit : 'kg') as
+        | 'kg'
+        | 'gram'
+        | 'ml'
+        | 'piece';
 
       const weightVariants = variantsAll
         .filter(v => v.productId === r.id)
@@ -287,6 +336,31 @@ export function createPublicRouter(
             v.discountPrice && Number(v.discountPrice) > 0
               ? calculateDynamicSellingPrice(Math.round(Number(v.discountPrice) / 1.40), userMargin, vWeight)
               : null;
+          let vStock = 999;
+          let vActive = true;
+          if (isSuratUser) {
+            vStock = Number(v.stock ?? 0);
+            vActive = Boolean(v.active);
+          } else if (isNonSuratAuthUser) {
+            if (!nsIsEnabled || nsMode === 'UNAVAILABLE') {
+              vStock = 0;
+              vActive = false;
+            } else if (nsMode === 'READY_STOCK') {
+              const packGrams = parseWeightGrams(String(v.weightLabel)) || 1000;
+              const unitsPerPack =
+                prodBaseUnit === 'kg'
+                  ? packGrams / 1000
+                  : prodBaseUnit === 'piece'
+                    ? 1
+                    : packGrams;
+              vStock = Math.max(0, Math.floor((nsAvailableQty + 1e-9) / Math.max(0.0001, unitsPerPack)));
+              vActive = Boolean(v.active && vStock > 0);
+            } else {
+              // ON_DEMAND
+              vStock = nsMaxQty ?? 999;
+              vActive = Boolean(v.active);
+            }
+          }
           return {
             id: String(v.id),
             productId: String(v.productId),
@@ -295,8 +369,8 @@ export function createPublicRouter(
             appliedProfitMargin: userMargin,
             sellingPrice: vDynamicPrice,
             discountPrice: vDynamicDiscount,
-            stock: isSuratUser ? Number(v.stock ?? 0) : 999,
-            active: isSuratUser ? Boolean(v.active) : true,
+            stock: vStock,
+            active: vActive,
           };
         });
 
@@ -308,12 +382,28 @@ export function createPublicRouter(
 
       return {
         ...publicBase,
+        stock: isAuthenticated ? effectiveStock : base.stock,
         inStock: effectiveInStock,
         appliedProfitMargin: userMargin,
         price: dynamicPrice,
         discountPrice: dynamicDiscountPrice,
         categoryName: r.categoryId ? catMap.get(String(r.categoryId)) || String(r.category) : String(r.category),
         weightVariants,
+        ...(isNonSuratAuthUser
+          ? {
+              fulfillmentSource: 'NON_SURAT',
+              nonSuratAvailability: {
+                isEnabled: nsIsEnabled,
+                availabilityMode: nsMode,
+                availableQuantity: nsAvailableQty,
+                maximumOrderQuantity: nsMaxQty,
+                estimatedProcurementDays: Number(nsInv?.estimatedProcurementDays ?? 3),
+                estimatedDeliveryDays: Number(nsInv?.estimatedDeliveryDays ?? 5),
+              },
+            }
+          : isSuratUser
+            ? { fulfillmentSource: 'SURAT' }
+            : {}),
       };
     });
 

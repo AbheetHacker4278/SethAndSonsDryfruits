@@ -20,6 +20,15 @@ export interface ProductWeightVariant {
   appliedProfitMargin?: number;
 }
 
+export interface NonSuratAvailabilityInfo {
+  isEnabled: boolean;
+  availabilityMode: 'READY_STOCK' | 'ON_DEMAND' | 'UNAVAILABLE';
+  availableQuantity: number;
+  maximumOrderQuantity: number | null;
+  estimatedProcurementDays: number;
+  estimatedDeliveryDays: number;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -31,6 +40,8 @@ export interface Product {
   appliedProfitMargin?: number;
   stock?: number;
   inStock?: boolean;
+  fulfillmentSource?: 'SURAT' | 'NON_SURAT';
+  nonSuratAvailability?: NonSuratAvailabilityInfo;
   unit: 'kg' | 'gram' | 'ml' | 'piece';
   weightLabel?: string;
   step: number;

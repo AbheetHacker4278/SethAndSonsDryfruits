@@ -66,6 +66,7 @@ export default function AdminOrders() {
   const [orders, setOrders] = useState<PersistedOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [fulfillmentSourceFilter, setFulfillmentSourceFilter] = useState<'all' | 'SURAT' | 'NON_SURAT'>('all');
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
   const [pdfPreview, setPdfPreview] = useState<{ title: string; subtitle: string; url: string } | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string; link?: { label: string; href: string } } | null>(null);
@@ -306,11 +307,11 @@ export default function AdminOrders() {
         if (Array.isArray(res.products) && res.products.length > 0) {
           setCatalogProducts(res.products);
         } else {
-          fetchPublishedProducts().then(setCatalogProducts).catch(() => {});
+          fetchPublishedProducts().then(setCatalogProducts).catch(() => { });
         }
       })
       .catch(() => {
-        fetchPublishedProducts().then(setCatalogProducts).catch(() => {});
+        fetchPublishedProducts().then(setCatalogProducts).catch(() => { });
       });
   }, []);
 
@@ -318,7 +319,7 @@ export default function AdminOrders() {
     if (createModalOpen) {
       apiRequest<{ customers: any[] }>('/api/admin/customers')
         .then(res => setExistingCustomers(res.customers || []))
-        .catch(() => {});
+        .catch(() => { });
     }
   }, [createModalOpen]);
 
@@ -869,11 +870,13 @@ export default function AdminOrders() {
     }
   };
 
-  const loadOrders = async (filter = statusFilter) => {
+  const loadOrders = async (filter = statusFilter, sourceFilter = fulfillmentSourceFilter) => {
     setLoading(true);
     try {
+      const qs = new URLSearchParams({ status: filter });
+      if (sourceFilter !== 'all') qs.set('fulfillmentSource', sourceFilter);
       const res = await apiRequest<{ orders: PersistedOrder[] }>(
-        `/api/admin/orders?status=${encodeURIComponent(filter)}`
+        `/api/admin/orders?${qs.toString()}`
       );
       setOrders(res.orders);
       if (selectedOrder) {
@@ -889,8 +892,8 @@ export default function AdminOrders() {
   };
 
   useEffect(() => {
-    void loadOrders(statusFilter);
-  }, [statusFilter]);
+    void loadOrders(statusFilter, fulfillmentSourceFilter);
+  }, [statusFilter, fulfillmentSourceFilter]);
 
   const selectOrder = (ord: any) => {
     setSelectedOrder(ord);
@@ -1099,9 +1102,9 @@ export default function AdminOrders() {
       const name = String(ord.customerObj?.name || ord.deliveryAddressObj?.fullName || 'Guest').trim();
       const phone = String(
         ord.customerObj?.phone ||
-          ord.deliveryAddressObj?.mobileNumber ||
-          ord.deliveryAddressObj?.whatsappNumber ||
-          ''
+        ord.deliveryAddressObj?.mobileNumber ||
+        ord.deliveryAddressObj?.whatsappNumber ||
+        ''
       ).trim();
       const key = email
         ? `email:${email}`
@@ -1388,11 +1391,10 @@ export default function AdminOrders() {
               <button
                 key={s.id}
                 onClick={() => setStatusFilter(s.id)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer border transition-colors ${
-                  statusFilter === s.id
-                    ? 'bg-[#183D32] text-white border-[#183D32]'
-                    : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:border-[#183D32]/40'
-                }`}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer border transition-colors ${statusFilter === s.id
+                  ? 'bg-[#183D32] text-white border-[#183D32]'
+                  : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:border-[#183D32]/40'
+                  }`}
               >
                 {s.label}
               </button>
@@ -1400,6 +1402,16 @@ export default function AdminOrders() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by Fulfillment Source"
+              value={fulfillmentSourceFilter}
+              onChange={e => setFulfillmentSourceFilter(e.target.value as 'all' | 'SURAT' | 'NON_SURAT')}
+              className="px-3 py-2 rounded-xl border border-[#E9E4D9] bg-white text-xs font-medium text-[#183D32]"
+            >
+              <option value="all">All Sources</option>
+              <option value="SURAT">Surat Inventory</option>
+              <option value="NON_SURAT">Non-Surat Inventory</option>
+            </select>
             {unpaidOrders.length > 0 && (
               <button
                 onClick={() => {
@@ -1473,20 +1485,27 @@ export default function AdminOrders() {
                       <tr
                         key={ord.id}
                         onClick={() => selectOrder(ord)}
-                        className={`cursor-pointer transition-colors ${
-                          selectedOrder?.id === ord.id ? 'bg-[#FAF3E3]' : 'hover:bg-[#F8F6F0]'
-                        }`}
+                        className={`cursor-pointer transition-colors ${selectedOrder?.id === ord.id ? 'bg-[#FAF3E3]' : 'hover:bg-[#F8F6F0]'
+                          }`}
                       >
                         <td className="py-3 pr-3 font-bold text-[#183D32]">
                           <div>#{ord.orderNumber}</div>
+                          <span
+                            className={`inline-flex items-center text-[10px] px-1.5 py-0.5 rounded-md font-semibold mt-0.5 mr-1 ${
+                              (ord.fulfillmentSource || 'SURAT') === 'NON_SURAT'
+                                ? 'bg-[#FAF3E3] text-[#8F6C2B] border border-[#E8D5A7]'
+                                : 'bg-[#E7F3EE] text-[#183D32] border border-[#B7DEC9]'
+                            }`}
+                          >
+                            {ord.fulfillmentSource || 'SURAT'}
+                          </span>
                           {ord.orderSource && ord.orderSource !== 'online' && (
-                            <span className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md font-semibold mt-0.5 ${
-                              ord.orderSource === 'whatsapp'
-                                ? 'bg-[#E7F6ED] text-[#128C7E]'
-                                : ord.orderSource === 'phone'
+                            <span className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md font-semibold mt-0.5 ${ord.orderSource === 'whatsapp'
+                              ? 'bg-[#E7F6ED] text-[#128C7E]'
+                              : ord.orderSource === 'phone'
                                 ? 'bg-[#EBF5FB] text-[#2980B9]'
                                 : 'bg-[#FAF3E3] text-[#C8A96B]'
-                            }`}>
+                              }`}>
                               {ord.orderSource === 'whatsapp' ? <MessageCircle className="w-2.5 h-2.5" /> : <Phone className="w-2.5 h-2.5" />}
                               <span className="capitalize">{ord.orderSource}</span>
                             </span>
@@ -1552,6 +1571,10 @@ export default function AdminOrders() {
                       <h3 className="font-admin-serif text-xl font-semibold text-[#183D32]">
                         #{selectedOrder.orderNumber}
                       </h3>
+                      <StatusBadge
+                        status={`Source: ${selectedOrder.fulfillmentSource || 'SURAT'}`}
+                        tone={(selectedOrder.fulfillmentSource || 'SURAT') === 'NON_SURAT' ? 'gold' : 'emerald'}
+                      />
                       {isSelectedManual ? (
                         <span className="inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full font-bold bg-[#183D32] text-[#C8A96B] border border-[#C8A96B]/50 shadow-sm">
                           {selectedOrder.orderSource === 'whatsapp' ? (
@@ -1565,13 +1588,12 @@ export default function AdminOrders() {
                         </span>
                       ) : (
                         selectedOrder.orderSource && selectedOrder.orderSource !== 'online' && (
-                          <span className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-semibold ${
-                            selectedOrder.orderSource === 'whatsapp'
-                              ? 'bg-[#E7F6ED] text-[#128C7E]'
-                              : selectedOrder.orderSource === 'phone'
+                          <span className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-semibold ${selectedOrder.orderSource === 'whatsapp'
+                            ? 'bg-[#E7F6ED] text-[#128C7E]'
+                            : selectedOrder.orderSource === 'phone'
                               ? 'bg-[#EBF5FB] text-[#2980B9]'
                               : 'bg-[#FAF3E3] text-[#C8A96B]'
-                          }`}>
+                            }`}>
                             {selectedOrder.orderSource === 'whatsapp' ? <MessageCircle className="w-3 h-3" /> : <Phone className="w-3 h-3" />}
                             <span className="capitalize">{selectedOrder.orderSource}</span>
                           </span>
@@ -2178,11 +2200,10 @@ export default function AdminOrders() {
                       key={item.id}
                       type="button"
                       onClick={() => setOrderSource(item.id as any)}
-                      className={`p-2.5 rounded-xl border text-center flex flex-col items-center gap-1 transition-all cursor-pointer ${
-                        isSelected
-                          ? `${item.color} font-bold ring-2 ring-offset-1 ring-[#183D32]`
-                          : 'bg-[#F8F6F0] border-[#E9E4D9] text-[#5C6058] hover:bg-white'
-                      }`}
+                      className={`p-2.5 rounded-xl border text-center flex flex-col items-center gap-1 transition-all cursor-pointer ${isSelected
+                        ? `${item.color} font-bold ring-2 ring-offset-1 ring-[#183D32]`
+                        : 'bg-[#F8F6F0] border-[#E9E4D9] text-[#5C6058] hover:bg-white'
+                        }`}
                     >
                       <Icon className="w-4 h-4" />
                       <span className="text-[11px]">{item.label}</span>
@@ -2207,22 +2228,20 @@ export default function AdminOrders() {
                     <button
                       type="button"
                       onClick={() => handlePricingTierChange('surat')}
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition-all ${
-                        pricingTier === 'surat'
-                          ? 'bg-[#183D32] text-[#DFC471] shadow-xs'
-                          : 'text-[#5C6058] hover:text-[#183D32]'
-                      }`}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition-all ${pricingTier === 'surat'
+                        ? 'bg-[#183D32] text-[#DFC471] shadow-xs'
+                        : 'text-[#5C6058] hover:text-[#183D32]'
+                        }`}
                     >
                       🏛️ Surat (25%)
                     </button>
                     <button
                       type="button"
                       onClick={() => handlePricingTierChange('non_surat')}
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition-all ${
-                        pricingTier === 'non_surat'
-                          ? 'bg-[#183D32] text-[#DFC471] shadow-xs'
-                          : 'text-[#5C6058] hover:text-[#183D32]'
-                      }`}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition-all ${pricingTier === 'non_surat'
+                        ? 'bg-[#183D32] text-[#DFC471] shadow-xs'
+                        : 'text-[#5C6058] hover:text-[#183D32]'
+                        }`}
                     >
                       🚚 Non-Surat (40%)
                     </button>
@@ -2431,11 +2450,10 @@ export default function AdminOrders() {
                                 key={g}
                                 type="button"
                                 onClick={() => handleCustomGramsChange(String(g))}
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors ${
-                                  pickerCustomGrams === String(g)
-                                    ? 'bg-[#183D32] text-[#DFC471] border-[#183D32]'
-                                    : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:bg-[#F8F6F0]'
-                                }`}
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors ${pickerCustomGrams === String(g)
+                                  ? 'bg-[#183D32] text-[#DFC471] border-[#183D32]'
+                                  : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:bg-[#F8F6F0]'
+                                  }`}
                               >
                                 {g >= 1000 ? `${g / 1000}kg` : `${g}g`}
                               </button>
@@ -2692,11 +2710,10 @@ export default function AdminOrders() {
                         key={pm.id}
                         type="button"
                         onClick={() => setPaymentMethod(pm.id as any)}
-                        className={`flex-1 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                          paymentMethod === pm.id
-                            ? 'bg-[#183D32] text-white border-[#183D32]'
-                            : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:bg-[#F8F6F0]'
-                        }`}
+                        className={`flex-1 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${paymentMethod === pm.id
+                          ? 'bg-[#183D32] text-white border-[#183D32]'
+                          : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:bg-[#F8F6F0]'
+                          }`}
                       >
                         {pm.label}
                       </button>
@@ -3055,11 +3072,10 @@ export default function AdminOrders() {
                                 key={g}
                                 type="button"
                                 onClick={() => handleEditCustomGramsChange(String(g))}
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors ${
-                                  editPickerCustomGrams === String(g)
-                                    ? 'bg-[#183D32] text-[#DFC471] border-[#183D32]'
-                                    : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:bg-[#F8F6F0]'
-                                }`}
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors ${editPickerCustomGrams === String(g)
+                                  ? 'bg-[#183D32] text-[#DFC471] border-[#183D32]'
+                                  : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:bg-[#F8F6F0]'
+                                  }`}
                               >
                                 {g >= 1000 ? `${g / 1000}kg` : `${g}g`}
                               </button>
@@ -3321,11 +3337,10 @@ export default function AdminOrders() {
                         key={pm.id}
                         type="button"
                         onClick={() => setEditPaymentMethod(pm.id as any)}
-                        className={`flex-1 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                          editPaymentMethod === pm.id
-                            ? 'bg-[#183D32] text-white border-[#183D32]'
-                            : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:bg-[#F8F6F0]'
-                        }`}
+                        className={`flex-1 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${editPaymentMethod === pm.id
+                          ? 'bg-[#183D32] text-white border-[#183D32]'
+                          : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:bg-[#F8F6F0]'
+                          }`}
                       >
                         {pm.label}
                       </button>
@@ -3597,11 +3612,10 @@ export default function AdminOrders() {
                               : 'Direct Payment Instructions hidden from customers.'
                           );
                         }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
-                          paymentInstructions.enabled
-                            ? 'bg-white border-[#E9E4D9] text-[#5C6058] hover:text-[#183D32]'
-                            : 'bg-[#183D32] border-[#183D32] text-white'
-                        }`}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${paymentInstructions.enabled
+                          ? 'bg-white border-[#E9E4D9] text-[#5C6058] hover:text-[#183D32]'
+                          : 'bg-[#183D32] border-[#183D32] text-white'
+                          }`}
                         title={
                           paymentInstructions.enabled
                             ? 'Hide Direct Payment Instructions from customer emails'
@@ -3861,11 +3875,10 @@ export default function AdminOrders() {
                                     },
                                   }));
                                 }}
-                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer transition ${
-                                  custInstrEffective.enabled
-                                    ? 'bg-[#F8F6F0] border-[#E9E4D9] text-[#183D32] hover:border-[#183D32]'
-                                    : 'bg-gray-100 border-gray-300 text-gray-700'
-                                }`}
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer transition ${custInstrEffective.enabled
+                                  ? 'bg-[#F8F6F0] border-[#E9E4D9] text-[#183D32] hover:border-[#183D32]'
+                                  : 'bg-gray-100 border-gray-300 text-gray-700'
+                                  }`}
                                 title={
                                   custInstrEffective.enabled
                                     ? 'Hide Direct Payment Instructions for this customer'
@@ -3992,17 +4005,16 @@ export default function AdminOrders() {
                                         : [...prev, ord.orderNumber]
                                     );
                                   }}
-                                  className={`p-2.5 rounded-xl border flex items-start justify-between gap-3 cursor-pointer transition ${
-                                    isSelected
-                                      ? 'bg-[#FAF8F5] border-[#C8A96B]/70'
-                                      : 'bg-[#FBFBF9] border-[#E9E4D9] opacity-65 hover:opacity-100'
-                                  }`}
+                                  className={`p-2.5 rounded-xl border flex items-start justify-between gap-3 cursor-pointer transition ${isSelected
+                                    ? 'bg-[#FAF8F5] border-[#C8A96B]/70'
+                                    : 'bg-[#FBFBF9] border-[#E9E4D9] opacity-65 hover:opacity-100'
+                                    }`}
                                 >
                                   <div className="flex items-start gap-2 min-w-0">
                                     <input
                                       type="checkbox"
                                       checked={isSelected}
-                                      onChange={() => {}}
+                                      onChange={() => { }}
                                       className="mt-0.5 rounded border-[#C8A96B] text-[#183D32] focus:ring-[#C8A96B] cursor-pointer"
                                     />
                                     <div className="min-w-0">
@@ -4065,9 +4077,8 @@ export default function AdminOrders() {
                       <span>
                         {sendingReminders
                           ? 'Dispatching Consolidated Emails...'
-                          : `Send ${selectedCustomerCount} Consolidated ${
-                              selectedCustomerCount === 1 ? 'Email' : 'Emails'
-                            } (${selectedReminderOrderNumbers.length} Orders)`}
+                          : `Send ${selectedCustomerCount} Consolidated ${selectedCustomerCount === 1 ? 'Email' : 'Emails'
+                          } (${selectedReminderOrderNumbers.length} Orders)`}
                       </span>
                     </button>
                   </div>
@@ -4118,7 +4129,7 @@ export default function AdminOrders() {
                     onClick={() => {
                       const currentlyVisible = Boolean(
                         reminderPreviewModal.directPaymentInstructionsUsed?.enabled &&
-                          !reminderPreviewModal.directPaymentInstructionsUsed?.deleted
+                        !reminderPreviewModal.directPaymentInstructionsUsed?.deleted
                       );
                       const nextEnabled = !currentlyVisible;
                       const nextCfg: DirectPaymentInstructionsConfig = {
@@ -4141,15 +4152,14 @@ export default function AdminOrders() {
                         overrideInstructions: nextCfg,
                       });
                     }}
-                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition ${
-                      reminderPreviewModal.directPaymentInstructionsUsed?.enabled &&
+                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition ${reminderPreviewModal.directPaymentInstructionsUsed?.enabled &&
                       !reminderPreviewModal.directPaymentInstructionsUsed?.deleted
-                        ? 'bg-white border-[#C8A96B] text-[#183D32] hover:bg-[#F8F6F0]'
-                        : 'bg-[#183D32] border-[#183D32] text-white'
-                    }`}
+                      ? 'bg-white border-[#C8A96B] text-[#183D32] hover:bg-[#F8F6F0]'
+                      : 'bg-[#183D32] border-[#183D32] text-white'
+                      }`}
                   >
                     {reminderPreviewModal.directPaymentInstructionsUsed?.enabled &&
-                    !reminderPreviewModal.directPaymentInstructionsUsed?.deleted ? (
+                      !reminderPreviewModal.directPaymentInstructionsUsed?.deleted ? (
                       <>
                         <EyeOff className="w-3.5 h-3.5 text-[#8F6C2B]" />
                         <span>Hide Direct Payment Instructions</span>
@@ -4167,11 +4177,10 @@ export default function AdminOrders() {
                     <button
                       type="button"
                       onClick={() => setReminderPreviewDevice('desktop')}
-                      className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1 cursor-pointer transition ${
-                        reminderPreviewDevice === 'desktop'
-                          ? 'bg-[#183D32] text-white'
-                          : 'text-[#5C6058] hover:text-[#183D32]'
-                      }`}
+                      className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1 cursor-pointer transition ${reminderPreviewDevice === 'desktop'
+                        ? 'bg-[#183D32] text-white'
+                        : 'text-[#5C6058] hover:text-[#183D32]'
+                        }`}
                     >
                       <Monitor className="w-3.5 h-3.5" />
                       <span>Desktop</span>
@@ -4179,11 +4188,10 @@ export default function AdminOrders() {
                     <button
                       type="button"
                       onClick={() => setReminderPreviewDevice('mobile')}
-                      className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1 cursor-pointer transition ${
-                        reminderPreviewDevice === 'mobile'
-                          ? 'bg-[#183D32] text-white'
-                          : 'text-[#5C6058] hover:text-[#183D32]'
-                      }`}
+                      className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1 cursor-pointer transition ${reminderPreviewDevice === 'mobile'
+                        ? 'bg-[#183D32] text-white'
+                        : 'text-[#5C6058] hover:text-[#183D32]'
+                        }`}
                     >
                       <Smartphone className="w-3.5 h-3.5" />
                       <span>Mobile</span>
@@ -4224,9 +4232,8 @@ export default function AdminOrders() {
                   <span>
                     {sendingReminders
                       ? 'Dispatching...'
-                      : `Dispatch ${reminderPreviewModal.orderCount > 1 ? 'Consolidated ' : ''}Reminder (${
-                          reminderPreviewModal.totalStr
-                        })`}
+                      : `Dispatch ${reminderPreviewModal.orderCount > 1 ? 'Consolidated ' : ''}Reminder (${reminderPreviewModal.totalStr
+                      })`}
                   </span>
                 </button>
               </div>

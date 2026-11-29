@@ -303,9 +303,9 @@ describe('Admin Abandoned Cart Tracker & Customer Segmentation', () => {
           fullName: 'Vikramaditya Seth',
           mobileNumber: '9812345678',
           deliveryAddress: '14 Heritage Lane',
-          city: 'Jammu',
-          state: 'Jammu & Kashmir',
-          pincode: '180002',
+          city: 'Surat',
+          state: 'Gujarat',
+          pincode: '395007',
         },
         paymentMethod: 'upi',
       });

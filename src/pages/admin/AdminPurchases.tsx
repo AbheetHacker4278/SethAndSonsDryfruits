@@ -75,6 +75,7 @@ export default function AdminPurchases() {
   const [paymentStatus, setPaymentStatus] = useState<'pending' | 'partial' | 'paid'>('paid');
   const [paidAmount, setPaidAmount] = useState('0');
   const [receiveImmediately, setReceiveImmediately] = useState(true);
+  const [inventoryType, setInventoryType] = useState<'SURAT' | 'NON_SURAT'>('SURAT');
   const [invoiceFile, setInvoiceFile] = useState('');
   const [invoiceLabel, setInvoiceLabel] = useState('');
   const [notes, setNotes] = useState('');
@@ -379,6 +380,7 @@ export default function AdminPurchases() {
       paymentStatus,
       paidAmount: Number(paidAmount || 0),
       receiveImmediately,
+      inventoryType,
       invoiceFile: invoiceFile || null,
       notes: notes.trim(),
       items: lineItems.map(({ categoryId: _categoryId, ...li }) => ({
@@ -1224,6 +1226,21 @@ export default function AdminPurchases() {
                 placeholder="Transport details, quality grade remarks, or mandi reference..."
                 className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#D8D1C3] text-[#252923]"
               />
+            </div>
+
+            <div>
+              <label htmlFor="po-inventory-pool" className="block font-medium text-[#252923] mb-1">
+                Destination Inventory Pool
+              </label>
+              <select
+                id="po-inventory-pool"
+                value={inventoryType}
+                onChange={e => setInventoryType(e.target.value as 'SURAT' | 'NON_SURAT')}
+                className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#D8D1C3] text-[#252923]"
+              >
+                <option value="SURAT">Surat Inventory (Existing Warehouse)</option>
+                <option value="NON_SURAT">Non-Surat Inventory (Independent Pool)</option>
+              </select>
             </div>
 
             <label className="flex items-center gap-2 cursor-pointer font-medium text-[#183D32]">

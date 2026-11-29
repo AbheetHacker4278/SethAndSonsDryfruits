@@ -35,9 +35,23 @@ export default function ProductCard({ product, onRequestPurchase, index }: Produ
 
   const { user, isSurat } = useAuth();
   const isSuratUser = Boolean(user && isSurat);
-  const isOutOfStock = Boolean(
-    isSuratUser && (product.inStock === false || (typeof product.stock === 'number' && product.stock <= 0))
+  const isNonSuratAuthUser = Boolean(user && !isSurat);
+  const nsAvail = product.nonSuratAvailability;
+  const isNonSuratUnavailable = Boolean(
+    isNonSuratAuthUser && nsAvail && (!nsAvail.isEnabled || nsAvail.availabilityMode === 'UNAVAILABLE')
   );
+  const isNonSuratReadyOutOfStock = Boolean(
+    isNonSuratAuthUser && nsAvail && nsAvail.isEnabled && nsAvail.availabilityMode === 'READY_STOCK' && nsAvail.availableQuantity <= 0
+  );
+  const isNonSuratOnDemand = Boolean(
+    isNonSuratAuthUser && (!nsAvail || (nsAvail.isEnabled && nsAvail.availabilityMode === 'ON_DEMAND' && nsAvail.availableQuantity <= 0))
+  );
+  const isOutOfStock = Boolean(
+    (isSuratUser && (product.inStock === false || (typeof product.stock === 'number' && product.stock <= 0))) ||
+      isNonSuratUnavailable ||
+      isNonSuratReadyOutOfStock
+  );
+  const unavailableLabel = isNonSuratUnavailable ? 'Unavailable Outside Surat' : 'Out of Stock';
 
   return (
     <article
@@ -89,10 +103,10 @@ export default function ProductCard({ product, onRequestPurchase, index }: Produ
                 </svg>
               </div>
               <span className="font-serif text-base font-semibold text-[#f9f6f2] tracking-tight">
-                Out of Stock
+                {unavailableLabel}
               </span>
               <span className="text-[10px] text-[#d5c4b4]/90 font-serif italic mt-0.5">
-                Currently unavailable
+                {isNonSuratUnavailable ? 'Disabled for Non-Surat' : 'Currently unavailable'}
               </span>
             </div>
           </div>
@@ -150,7 +164,10 @@ export default function ProductCard({ product, onRequestPurchase, index }: Produ
             <div className="text-[11px] uppercase tracking-wider text-[#d5c4b4]/60 font-sans flex items-center gap-2">
               <span>Price / {product.unit}</span>
               {isOutOfStock && (
-                <span className="text-rose-400 font-semibold">• Out of Stock</span>
+                <span className="text-rose-400 font-semibold">• {isNonSuratUnavailable ? 'Unavailable' : 'Out of Stock'}</span>
+              )}
+              {!isOutOfStock && isNonSuratOnDemand && (
+                <span className="text-amber-300 font-semibold">• On-Demand</span>
               )}
             </div>
             <div className="font-sans font-bold text-lg sm:text-xl text-[#f9f6f2] tabular-nums tracking-tight">
@@ -168,14 +185,14 @@ export default function ProductCard({ product, onRequestPurchase, index }: Produ
               className="inline-flex items-center gap-1.5 px-3 py-2 sm:px-4 sm:py-2.5 rounded-full text-xs font-semibold tracking-wider uppercase bg-[#18120d] text-[#888B83] border border-[#38281d] cursor-not-allowed whitespace-nowrap shrink-0 shadow-none"
             >
               <Ban className="w-3.5 h-3.5 text-[#888B83]" />
-              <span>Out of Stock</span>
+              <span>{isNonSuratUnavailable ? 'Unavailable' : 'Out of Stock'}</span>
             </button>
           ) : (
             <button
               onClick={() => onRequestPurchase(product.id)}
               className="inline-flex items-center gap-1.5 px-3 py-2 sm:px-4 sm:py-2.5 rounded-full text-xs font-semibold tracking-wider uppercase bg-[#251a13] hover:bg-[#dfc471] text-[#ede4dc] hover:text-[#0d0805] border border-[#dfc471]/30 hover:border-transparent transition-all duration-300 cursor-pointer shadow-md group-hover:shadow-[#dfc471]/20 whitespace-nowrap shrink-0"
             >
-              <span>Request<span className="hidden sm:inline"> to Purchase</span></span>
+              <span>{isNonSuratOnDemand ? 'Request Order' : 'Request'}<span className="hidden sm:inline">{isNonSuratOnDemand ? '' : ' to Purchase'}</span></span>
               <ArrowUpRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
             </button>
           )}

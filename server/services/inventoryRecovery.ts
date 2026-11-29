@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { MongoDatabase, syncInventoryRecord } from '../db/mongo.ts';
+import { restoreNonSuratStockAtomic } from './dualInventoryService.ts';
 
 export interface RecoveryResult {
   recoveredCount: number;
@@ -118,9 +119,25 @@ export async function reconcileOrphanedInventory(
         result.operations.push({ opId: claimed.id, action: 'committed', details: `Linked to existing order #${matchingOrder.orderNumber}` });
       } else {
         // No committed order exists! The process crashed after inventory deduction.
-        // Perform idempotent compensation (restocking).
+        // Perform idempotent compensation (restocking) isolated strictly to the operation's inventoryType.
         const compensationTime = new Date().toISOString();
+        const opInventoryType = (claimed as any).inventoryType === 'NON_SURAT' ? 'NON_SURAT' : 'SURAT';
         for (const it of claimed.items) {
+          if (opInventoryType === 'NON_SURAT') {
+            await restoreNonSuratStockAtomic(db, {
+              productId: it.productId,
+              quantity: it.weightDeducted,
+              transactionType: 'ORDER_CANCELLATION',
+              movementType: 'order_return',
+              variantId: it.variantId || null,
+              reason: `Orphaned Non-Surat crash recovery for operation ${claimed.id}`,
+              actorId: 'system_recovery',
+              performedBy: `Recovery Worker (${workerId})`,
+              now: compensationTime,
+            });
+            continue;
+          }
+
           await db.models.Product.updateOne(
             { id: it.productId },
             {
@@ -144,13 +161,19 @@ export async function reconcileOrphanedInventory(
           await db.models.InventoryTransaction.create({
             id: `invtx_${crypto.randomUUID()}`,
             productId: it.productId,
+            inventoryType: 'SURAT',
             variantId: it.variantId,
             movementType: 'order_return',
+            transactionType: 'ORDER_CANCELLATION',
             quantity: it.weightDeducted,
+            quantityChanged: it.weightDeducted,
             previousStock: 0,
             updatedStock: 0,
+            previousAvailableQuantity: 0,
+            newAvailableQuantity: 0,
             unitCost: 0,
             reason: `Orphaned crash recovery for operation ${claimed.id}`,
+            performedBy: `Recovery Worker (${workerId})`,
             adminId: 'system_recovery',
             adminName: `Recovery Worker (${workerId})`,
             timestamp: compensationTime,

@@ -622,10 +622,10 @@ describe('Seth And Sons DryFruits ERP — RBAC, Catalog, Inventory, Purchases, R
         deliveryAddress: {
           fullName: 'Vikramaditya Seth',
           mobileNumber: '9812345678',
-          deliveryAddress: '14 Heritage Lane, Talab Tillo',
-          city: 'Jammu',
-          state: 'Jammu & Kashmir',
-          pincode: '180002',
+          deliveryAddress: '14 Ring Road, Vesu',
+          city: 'Surat',
+          state: 'Gujarat',
+          pincode: '395007',
         },
         paymentMethod: 'upi',
       });
@@ -1005,7 +1005,8 @@ describe('Seth And Sons DryFruits ERP — RBAC, Catalog, Inventory, Purchases, R
 
   it('omits GSTIN and GST 0% on all invoices and omits complimentary shipping only on Surat invoices', async () => {
     const { agent: adminAgent, csrf: adminInitCsrf } = await getAgentWithCsrf(instance.app);
-    await loginAdminViaOtp(adminAgent, adminInitCsrf, spyTransport.sent, 'aseth9588@gmail.com');
+    const adminLoginRes = await loginAdminViaOtp(adminAgent, adminInitCsrf, spyTransport.sent, 'aseth9588@gmail.com');
+    const adminCsrf = extractCookieValue(adminLoginRes.headers['set-cookie'], 'as_csrf') || adminInitCsrf;
 
     const { agent: custAgent, csrf: custCsrf0 } = await getAgentWithCsrf(instance.app);
     const custLogin = await custAgent
@@ -1047,7 +1048,16 @@ describe('Seth And Sons DryFruits ERP — RBAC, Catalog, Inventory, Purchases, R
     expect(suratPdfText).not.toContain('Shipping:');
     expect(suratPdfText).not.toContain('Complimentary');
 
-    // 2. Non-Surat order with paid shipping -> PDF must NOT show GSTIN or GST (0%), but MUST show Shipping
+    // 2. Non-Surat order with paid shipping -> configure Non-Surat READY_STOCK for badam so instant checkout completes without touching Surat stock
+    await adminAgent
+      .put('/api/admin/inventory/non-surat/badam/availability')
+      .set('x-csrf-token', adminCsrf)
+      .send({ isEnabled: true, availabilityMode: 'READY_STOCK' });
+    await adminAgent
+      .post('/api/admin/inventory/non-surat/adjust')
+      .set('x-csrf-token', adminCsrf)
+      .send({ productId: 'badam', movementType: 'stock_in', quantity: 10, reason: 'Non-Surat invoice test stock' });
+
     const nonSuratPaidRes = await custAgent
       .post('/api/orders')
       .set('x-csrf-token', custCsrf)

@@ -18,6 +18,16 @@ const REPORT_TYPES = [
   { id: 'expense', label: 'Operating Expense Report', desc: 'Category-wise vouchers, payment modes, and vendor spend.' },
   { id: 'profit_loss', label: 'Profit & Loss Statement', desc: 'Net sales, COGS, gross profit, operating expenses, and net profit.' },
   { id: 'gst_summary', label: 'GST Tax Summary', desc: 'Output GST collected on sales vs input GST credits on purchases.' },
+  { id: 'surat_sales', label: 'Surat Confirmed Sales', desc: 'Actual confirmed sales fulfilled from SURAT inventory only.' },
+  { id: 'non_surat_sales', label: 'Non-Surat Confirmed Sales', desc: 'Actual confirmed sales fulfilled from NON_SURAT inventory only.' },
+  { id: 'non_surat_requests', label: 'Non-Surat Order Requests', desc: 'Requested order values vs confirmed conversions (unapproved excluded from revenue).' },
+  { id: 'pending_procurement', label: 'Pending Non-Surat Procurement', desc: 'Active sourcing orders awaiting vendor dispatch or receipt.' },
+  { id: 'non_surat_inventory', label: 'Non-Surat Inventory Valuation', desc: 'Independent Non-Surat available, reserved stock & cost valuation.' },
+  { id: 'inventory_movement', label: 'Dual Inventory Movement Ledger', desc: 'Isolated SURAT vs NON_SURAT stock audit movements.' },
+  { id: 'non_surat_demand', label: 'Product Demand Outside Surat', desc: 'Top requested items outside Surat by volume and conversion value.' },
+  { id: 'non_surat_city_orders', label: 'City-Wise Non-Surat Orders', desc: 'City-level breakdown of confirmed Non-Surat orders and sales.' },
+  { id: 'procurement_performance', label: 'Procurement Performance', desc: 'All Non-Surat procurement records, costs & receipt completion.' },
+  { id: 'fulfillment_time', label: 'Non-Surat Fulfillment Time', desc: 'Turnaround duration from request submission to confirmation/completion.' },
 ] as const;
 
 const CURRENCY_KEYS = new Set([
@@ -46,6 +56,7 @@ export default function AdminReports() {
   const [to, setTo] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [productId, setProductId] = useState('');
+  const [fulfillmentSource, setFulfillmentSource] = useState('');
 
   const [categories, setCategories] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
@@ -78,6 +89,7 @@ export default function AdminReports() {
     if (to) qs.set('to', to);
     if (categoryId) qs.set('categoryId', categoryId);
     if (productId) qs.set('productId', productId);
+    if (fulfillmentSource) qs.set('fulfillmentSource', fulfillmentSource);
     if (extra) {
       Object.entries(extra).forEach(([k, v]) => qs.set(k, v));
     }
@@ -101,7 +113,7 @@ export default function AdminReports() {
 
   useEffect(() => {
     void loadPreview();
-  }, [selectedType, from, to, categoryId, productId]);
+  }, [selectedType, from, to, categoryId, productId, fulfillmentSource]);
 
   const formatCell = (key: string, val: any) => {
     if (val === null || val === undefined || val === '') return '—';
@@ -187,7 +199,7 @@ export default function AdminReports() {
           {/* Right Filters + Preview */}
           <div className="lg:col-span-8 space-y-6">
             <AdminCard padding="p-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
                 <div>
                   <label className="block text-[11px] font-medium text-[#888B83] mb-1">From Date</label>
                   <input
@@ -234,6 +246,18 @@ export default function AdminReports() {
                         {p.name}
                       </option>
                     ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#888B83] mb-1">Inventory Source</label>
+                  <select
+                    value={fulfillmentSource}
+                    onChange={e => setFulfillmentSource(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0] text-[#252923]"
+                  >
+                    <option value="">All Sources (Surat &amp; Non-Surat)</option>
+                    <option value="SURAT">SURAT Inventory Only</option>
+                    <option value="NON_SURAT">NON_SURAT Inventory Only</option>
                   </select>
                 </div>
               </div>

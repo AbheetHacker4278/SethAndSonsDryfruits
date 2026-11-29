@@ -49,6 +49,11 @@ const AdminOrderLocations = lazy(() => import('./pages/admin/AdminOrderLocations
 const AdminProducts = lazy(() => import('./pages/admin/AdminProducts'));
 const AdminCategories = lazy(() => import('./pages/admin/AdminCategories'));
 const AdminInventory = lazy(() => import('./pages/admin/AdminInventory'));
+const AdminDualInventoryOverview = lazy(() => import('./pages/admin/AdminDualInventoryOverview'));
+const AdminNonSuratInventory = lazy(() => import('./pages/admin/AdminNonSuratInventory'));
+const AdminNonSuratRequests = lazy(() => import('./pages/admin/AdminNonSuratRequests'));
+const AdminProcurement = lazy(() => import('./pages/admin/AdminProcurement'));
+const AdminInventoryTransactions = lazy(() => import('./pages/admin/AdminInventoryTransactions'));
 const AdminCustomers = lazy(() => import('./pages/admin/AdminCustomers'));
 const AdminAbandonedCarts = lazy(() => import('./pages/admin/AdminAbandonedCarts'));
 const AdminCustomerSegments = lazy(() => import('./pages/admin/AdminCustomerSegments'));
@@ -665,7 +670,47 @@ function AppRoutes() {
                   path="/admin/inventory"
                   element={
                     <AdminRoute permission="inventory">
+                      <AdminDualInventoryOverview />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/inventory/surat"
+                  element={
+                    <AdminRoute permission="inventory">
                       <AdminInventory />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/inventory/non-surat"
+                  element={
+                    <AdminRoute permission="inventory">
+                      <AdminNonSuratInventory />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/inventory/requests"
+                  element={
+                    <AdminRoute permission="orders">
+                      <AdminNonSuratRequests />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/inventory/procurement"
+                  element={
+                    <AdminRoute permission="purchases">
+                      <AdminProcurement />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/inventory/transactions"
+                  element={
+                    <AdminRoute permission="inventory">
+                      <AdminInventoryTransactions />
                     </AdminRoute>
                   }
                 />

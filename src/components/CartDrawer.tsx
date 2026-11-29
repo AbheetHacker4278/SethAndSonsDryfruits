@@ -24,6 +24,7 @@ import {
   AddressItem,
   apiRequest,
   ApiError,
+  type NonSuratOrderRequest,
   PersistedOrder,
 } from '../services/api';
 import confetti from 'canvas-confetti';
@@ -97,6 +98,10 @@ export default function CartDrawer({
   const { user, isSurat: authIsSurat } = useAuth();
 
   const [submittedOrder, setSubmittedOrder] = useState<PersistedOrder | null>(null);
+  const [submittedRequest, setSubmittedRequest] = useState<{
+    request: NonSuratOrderRequest;
+    message: string;
+  } | null>(null);
   const [checkoutError, setCheckoutError] = useState('');
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [resendVerificationMsg, setResendVerificationMsg] = useState('');
@@ -132,7 +137,7 @@ export default function CartDrawer({
 
   // Body scroll lock when drawer or confirmation is open
   useEffect(() => {
-    if (isOpen || submittedOrder) {
+    if (isOpen || submittedOrder || submittedRequest) {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = '';
@@ -140,20 +145,21 @@ export default function CartDrawer({
     return () => {
       document.body.style.overflow = '';
     };
-  }, [isOpen, submittedOrder]);
+  }, [isOpen, submittedOrder, submittedRequest]);
 
   // Escape key handler
   useEffect(() => {
-    if (!isOpen && !submittedOrder) return;
+    if (!isOpen && !submittedOrder && !submittedRequest) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (submittedOrder) setSubmittedOrder(null);
+        if (submittedRequest) setSubmittedRequest(null);
+        else if (submittedOrder) setSubmittedOrder(null);
         else onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, submittedOrder, onClose]);
+  }, [isOpen, submittedOrder, submittedRequest, onClose]);
 
   // Load public settings for GST calculation
   useEffect(() => {
@@ -161,7 +167,7 @@ export default function CartDrawer({
       .then(res => {
         if (res.settings) setPublicSettings(res.settings);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   // Sync user info and saved addresses
@@ -203,7 +209,7 @@ export default function CartDrawer({
           }));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [user, isOpen]);
 
   // Pack options cache
@@ -236,10 +242,18 @@ export default function CartDrawer({
         const subtotal = Math.round(unitPrice * quantity);
         const maxStock = isSuratCustomer
           ? (pack
+            ? (getAvailablePackCount(product, pack) ?? 999)
+            : (typeof product.stock === 'number' ? product.stock : 999))
+          : (product.nonSuratAvailability?.availabilityMode === 'READY_STOCK'
+            ? (pack
               ? (getAvailablePackCount(product, pack) ?? 999)
-              : (typeof product.stock === 'number' ? product.stock : 999))
-          : 999;
-        const isMaxReached = isSuratCustomer && quantity >= maxStock;
+              : (typeof product.nonSuratAvailability.availableQuantity === 'number' ? product.nonSuratAvailability.availableQuantity : 999))
+            : (product.nonSuratAvailability?.maximumOrderQuantity ?? 999));
+        const isMaxReached = (isSuratCustomer || product.nonSuratAvailability?.availabilityMode === 'READY_STOCK') && quantity >= maxStock;
+        const nsMode = !isSuratCustomer ? (product.nonSuratAvailability?.availabilityMode || 'ON_DEMAND') : null;
+        const nsEnabled = !isSuratCustomer ? (product.nonSuratAvailability?.isEnabled !== false) : true;
+        const isNonSuratUnavailable = Boolean(!isSuratCustomer && (!nsEnabled || nsMode === 'UNAVAILABLE'));
+        const isNonSuratOnDemand = Boolean(!isSuratCustomer && nsEnabled && nsMode === 'ON_DEMAND');
 
         return {
           cartKey,
@@ -252,10 +266,15 @@ export default function CartDrawer({
           subtotal,
           maxStock,
           isMaxReached,
+          isNonSuratUnavailable,
+          isNonSuratOnDemand,
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
   }, [cartItems, products, packOptionsByProduct, isSuratCustomer]);
+
+  const isNonSuratRequestCart = !isSuratCustomer && activeOrderItems.some(it => it.isNonSuratOnDemand);
+  const hasUnavailableNonSuratItem = !isSuratCustomer && activeOrderItems.some(it => it.isNonSuratUnavailable);
 
   // Reconcile items exceeding available packet stock for Surat patrons
   useEffect(() => {
@@ -301,9 +320,9 @@ export default function CartDrawer({
 
   const shippingCharge = activeOrderItems.length > 0
     ? calculateOrderShippingCharge(eligibleItemsForWeight, netAfterDiscount, {
-        shippingCity: effectiveShippingCity,
-        weightGrams: billableWeightGrams,
-      })
+      shippingCity: effectiveShippingCity,
+      weightGrams: billableWeightGrams,
+    })
     : 0;
 
   const taxAmount = Math.round(netAfterDiscount * (gstRatePct / 100));
@@ -380,10 +399,20 @@ export default function CartDrawer({
       return;
     }
 
+    if (hasUnavailableNonSuratItem) {
+      setCheckoutError('One or more products in your bag are unavailable for delivery outside Surat. Please remove them to proceed.');
+      return;
+    }
+
     setCheckoutError('');
     setSubmittingOrder(true);
     try {
-      const res = await apiRequest<{ order: PersistedOrder }>('/api/orders', {
+      const res = await apiRequest<{
+        order?: PersistedOrder;
+        isOrderRequest?: boolean;
+        request?: NonSuratOrderRequest;
+        message?: string;
+      }>('/api/orders', {
         method: 'POST',
         body: {
           orderType: 'standard',
@@ -417,9 +446,18 @@ export default function CartDrawer({
           origin: { y: 0.6 },
           colors: ['#dfc471', '#d4af37', '#f9f6f2', '#b99225'],
         });
-      } catch {}
+      } catch { }
 
-      setSubmittedOrder(res.order);
+      if (res.isOrderRequest && res.request) {
+        setSubmittedRequest({
+          request: res.request,
+          message:
+            res.message ||
+            'Your order request has been received successfully. Our team will verify product availability and confirm your order shortly. You will receive an update once your request has been reviewed.',
+        });
+      } else if (res.order) {
+        setSubmittedOrder(res.order);
+      }
       onClearCart();
     } catch (err) {
       setCheckoutError(err instanceof ApiError ? err.message : 'Order submission failed.');
@@ -428,7 +466,7 @@ export default function CartDrawer({
     }
   };
 
-  if (!isOpen && !submittedOrder) return null;
+  if (!isOpen && !submittedOrder && !submittedRequest) return null;
 
   return (
     <>
@@ -569,11 +607,10 @@ export default function CartDrawer({
                               }
                               onUpdateQuantity(item.cartKey, item.quantity + 1);
                             }}
-                            className={`w-6 h-6 flex items-center justify-center ${
-                              item.isMaxReached
-                                ? 'text-[#dfc471]/30 cursor-not-allowed'
-                                : 'text-[#dfc471] hover:text-white cursor-pointer'
-                            }`}
+                            className={`w-6 h-6 flex items-center justify-center ${item.isMaxReached
+                              ? 'text-[#dfc471]/30 cursor-not-allowed'
+                              : 'text-[#dfc471] hover:text-white cursor-pointer'
+                              }`}
                           >
                             <Plus className="w-3 h-3" />
                           </button>
@@ -646,27 +683,27 @@ export default function CartDrawer({
                 <span className="text-[#d5c4b4]/80">
                   {effectiveShippingCity
                     ? (isSurat
+                      ? 'Shipping Charges (Surat — Free Delivery)'
+                      : isFreeNonSurat
+                        ? `Shipping Charges (${effectiveShippingCity} — Free over ₹5,000)`
+                        : billableWeightGrams === 0
+                          ? `Shipping Charges (${effectiveShippingCity} — Oil Items Free Delivery)`
+                          : `Shipping Charges (${effectiveShippingCity} Courier — ${(billableWeightGrams / 1000).toFixed(billableWeightGrams % 1000 === 0 ? 0 : 2)}kg)`)
+                    : (user?.shippingAddress?.city
+                      ? (isSuratCity(user.shippingAddress.city)
                         ? 'Shipping Charges (Surat — Free Delivery)'
                         : isFreeNonSurat
-                          ? `Shipping Charges (${effectiveShippingCity} — Free over ₹5,000)`
+                          ? `Shipping Charges (${user.shippingAddress.city} — Free over ₹5,000)`
                           : billableWeightGrams === 0
-                            ? `Shipping Charges (${effectiveShippingCity} — Oil Items Free Delivery)`
-                            : `Shipping Charges (${effectiveShippingCity} Courier — ${(billableWeightGrams / 1000).toFixed(billableWeightGrams % 1000 === 0 ? 0 : 2)}kg)`)
-                    : (user?.shippingAddress?.city
-                        ? (isSuratCity(user.shippingAddress.city)
-                            ? 'Shipping Charges (Surat — Free Delivery)'
-                            : isFreeNonSurat
-                              ? `Shipping Charges (${user.shippingAddress.city} — Free over ₹5,000)`
-                              : billableWeightGrams === 0
-                                ? `Shipping Charges (${user.shippingAddress.city} — Oil Items Free Delivery)`
-                                : `Shipping Charges (${user.shippingAddress.city} Courier — ${(billableWeightGrams / 1000).toFixed(billableWeightGrams % 1000 === 0 ? 0 : 2)}kg)`)
-                        : (isSurat
-                            ? 'Shipping Charges (Surat — Free Delivery)'
-                            : isFreeNonSurat
-                              ? 'Shipping Charges (Free over ₹5,000)'
-                              : billableWeightGrams === 0
-                                ? 'Shipping Charges (Oil Items Free Delivery)'
-                                : `Shipping Charges (Standard Courier — ${(billableWeightGrams / 1000).toFixed(billableWeightGrams % 1000 === 0 ? 0 : 2)}kg)`))}
+                            ? `Shipping Charges (${user.shippingAddress.city} — Oil Items Free Delivery)`
+                            : `Shipping Charges (${user.shippingAddress.city} Courier — ${(billableWeightGrams / 1000).toFixed(billableWeightGrams % 1000 === 0 ? 0 : 2)}kg)`)
+                      : (isSurat
+                        ? 'Shipping Charges (Surat — Free Delivery)'
+                        : isFreeNonSurat
+                          ? 'Shipping Charges (Free over ₹5,000)'
+                          : billableWeightGrams === 0
+                            ? 'Shipping Charges (Oil Items Free Delivery)'
+                            : `Shipping Charges (Standard Courier — ${(billableWeightGrams / 1000).toFixed(billableWeightGrams % 1000 === 0 ? 0 : 2)}kg)`))}
                 </span>
                 <span className={shippingCharge === 0 ? 'text-emerald-400 font-semibold' : 'text-[#f9f6f2] font-medium'}>
                   {shippingCharge === 0 ? '₹0 (Free Shipping)' : formatINR(shippingCharge)}
@@ -831,6 +868,17 @@ export default function CartDrawer({
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#1c120c] border border-[#38281d] text-xs text-[#f9f6f2]"
                 />
 
+                {isNonSuratRequestCart && (
+                  <div className="p-3.5 rounded-2xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200 space-y-1">
+                    <div className="font-semibold text-[#dfc471]">
+                      Non-Surat On-Demand Order Request
+                    </div>
+                    <p className="text-[#ede4dc]/85 leading-relaxed">
+                      These items are curated for Non-Surat fulfillment on demand. No payment is captured now — our team will verify availability and send a confirmation request first.
+                    </p>
+                  </div>
+                )}
+
                 {checkoutError && (
                   <div
                     role="alert"
@@ -842,20 +890,96 @@ export default function CartDrawer({
 
                 <button
                   type="submit"
-                  disabled={!hasSavedAddress || activeOrderItems.length === 0 || submittingOrder}
+                  disabled={!hasSavedAddress || activeOrderItems.length === 0 || submittingOrder || hasUnavailableNonSuratItem}
                   className="w-full py-3.5 rounded-full text-xs font-semibold tracking-wider uppercase bg-gradient-to-r from-[#b99225] via-[#dfc471] to-[#b99225] text-[#0d0805] disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
                 >
                   <Send className="w-4 h-4" />
                   <span>
                     {submittingOrder
-                      ? 'Placing Order...'
+                      ? (isNonSuratRequestCart ? 'Submitting Order Request...' : 'Placing Order...')
+                      : hasUnavailableNonSuratItem
+                        ? 'Remove Unavailable Items to Proceed'
                       : !hasSavedAddress
-                      ? 'Add Shipping Address in Profile to Checkout'
-                      : `Place Verified Order (${formatINR(finalTotal)})`}
+                        ? 'Add Shipping Address in Profile to Checkout'
+                        : isNonSuratRequestCart
+                          ? `Submit Order Request (${formatINR(finalTotal)})`
+                          : `Place Verified Order (${formatINR(finalTotal)})`}
                   </span>
                 </button>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Non-Surat Order Request Confirmation Modal */}
+      {submittedRequest && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0d0805]/85 backdrop-blur-md"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="request-confirm-title"
+        >
+          <div className="relative w-full max-w-lg bg-[#150d09] border border-[#dfc471]/40 rounded-3xl p-6 sm:p-8 shadow-2xl text-[#ede4dc] space-y-5">
+            <div className="text-center space-y-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] tracking-[0.22em] text-[#dfc471] uppercase font-semibold px-3 py-1 rounded-full bg-[#251a13] border border-[#dfc471]/30">
+                Request #{submittedRequest.request.requestNumber}
+              </span>
+              <h2 id="request-confirm-title" className="font-serif text-2xl sm:text-3xl text-[#f9f6f2] mt-1">
+                Order Request Received
+              </h2>
+              <p className="text-xs text-[#d5c4b4]/90 leading-relaxed">
+                {submittedRequest.message}
+              </p>
+              <div className="inline-block text-[11px] text-amber-300 bg-amber-950/50 border border-amber-500/30 px-3 py-1 rounded-full">
+                Status: Pending Admin Review • Payment Not Captured Yet
+              </div>
+            </div>
+
+            <div className="py-4 border-y border-[#38281d] space-y-2 text-xs">
+              {(submittedRequest.request.items || []).map((it, idx) => (
+                <div key={`${it.productId}_${idx}`} className="flex justify-between">
+                  <span>
+                    {it.productName} (
+                    {it.weightLabel
+                      ? `${it.packQuantity} × ${it.weightLabel}`
+                      : `${it.requestedQuantity} ${it.unit}`}
+                    )
+                  </span>
+                  <span className="font-bold text-[#dfc471]">{formatINR(it.subtotal)}</span>
+                </div>
+              ))}
+              <div className="pt-2 border-t border-[#251a13] flex justify-between font-bold text-sm">
+                <span>Estimated Order Total:</span>
+                <span className="text-[#dfc471] text-base">
+                  {formatINR(submittedRequest.request.estimatedOrderTotal)}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <Link
+                to="/orders"
+                onClick={() => {
+                  setSubmittedRequest(null);
+                  onClose();
+                }}
+                className="w-full py-3.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#064e3b] text-[#dfc471] border border-[#dfc471]/40 flex items-center justify-center gap-2"
+              >
+                <Truck className="w-4 h-4" />
+                <span>Track Order Request Status</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setSubmittedRequest(null);
+                  onClose();
+                }}
+                className="w-full py-3 rounded-full text-xs font-semibold uppercase bg-[#251a13] text-[#ede4dc] cursor-pointer"
+              >
+                Continue Browsing
+              </button>
+            </div>
           </div>
         </div>
       )}
