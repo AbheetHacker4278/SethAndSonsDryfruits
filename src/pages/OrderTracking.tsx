@@ -164,6 +164,7 @@ export default function OrderTracking() {
 
         {showCancelForm && (
           <form
+            data-clarity-mask="true"
             onSubmit={handleCancelOrder}
             className="bg-[#150d09] border border-red-500/40 rounded-2xl p-5 space-y-3"
           >
@@ -343,7 +344,7 @@ export default function OrderTracking() {
               </div>
             )}
 
-            <div className="pt-2 space-y-1.5 text-xs text-[#d5c4b4]/80">
+            <div data-clarity-mask="true" className="pt-2 space-y-1.5 text-xs text-[#d5c4b4]/80">
               <div className="flex items-center gap-1.5 text-[#dfc471] font-semibold uppercase tracking-wider text-[11px]">
                 <MapPin className="w-3.5 h-3.5" />
                 <span>Delivery Address</span>

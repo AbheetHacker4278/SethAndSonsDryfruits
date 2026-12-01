@@ -3,6 +3,7 @@ import { MessageCircle, Mail, Phone, MapPin, Instagram, Facebook, ShieldCheck } 
 import { BRAND_CONFIG } from '../data/products';
 import { useAuth } from '../context/AuthContext';
 import AnimatedLogo from './AnimatedLogo';
+import { OPEN_ANALYTICS_PREFS_EVENT } from '../services/analytics/clarity';
 
 export default function Footer() {
   const currentYear = new Date().getFullYear();
@@ -191,10 +192,18 @@ export default function Footer() {
 
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#d5c4b4]/60">
           <p>© {currentYear} {brandName}. All rights reserved.</p>
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6">
             <span>Pure Mountain Harvest</span>
             <span>·</span>
             <span>Earthen Shade Cured</span>
+            <span>·</span>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent(OPEN_ANALYTICS_PREFS_EVENT))}
+              className="hover:text-[#dfc471] transition-colors cursor-pointer underline-offset-4 hover:underline"
+            >
+              Analytics Preferences
+            </button>
           </div>
         </div>
       </div>

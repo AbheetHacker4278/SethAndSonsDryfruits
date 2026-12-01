@@ -199,6 +199,8 @@ export function createSecurityHeaders(config?: AppConfig) {
       ...(config?.isProduction ? [] : ["'unsafe-eval'"]),
       'https://checkout.razorpay.com',
       'https://accounts.google.com',
+      'https://www.clarity.ms',
+      'https://*.clarity.ms',
     ].join(' ');
 
     const styleSrc = [
@@ -212,9 +214,9 @@ export function createSecurityHeaders(config?: AppConfig) {
       `script-src ${scriptSrc}`,
       `style-src ${styleSrc}`,
       "font-src 'self' https://fonts.gstatic.com data:",
-      "img-src 'self' data: blob: https://res.cloudinary.com https://images.unsplash.com https://*.razorpay.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com https://server.arcgisonline.com",
+      "img-src 'self' data: blob: https://res.cloudinary.com https://images.unsplash.com https://*.razorpay.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://*.clarity.ms https://c.bing.com",
       "media-src 'self' data: blob: https://res.cloudinary.com",
-      "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://res.cloudinary.com https://accounts.google.com",
+      "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://res.cloudinary.com https://accounts.google.com https://*.clarity.ms https://c.bing.com",
       "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://accounts.google.com",
       "frame-ancestors 'none'",
       "object-src 'none'",

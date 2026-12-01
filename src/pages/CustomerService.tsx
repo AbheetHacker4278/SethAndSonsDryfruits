@@ -600,7 +600,7 @@ export default function CustomerService() {
                 </div>
               )}
 
-              <form onSubmit={handleSubmit} className="space-y-5">
+              <form data-clarity-mask="true" onSubmit={handleSubmit} className="space-y-5">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs font-medium uppercase tracking-wider text-[#d5c4b4] mb-1.5">
@@ -798,6 +798,7 @@ export default function CustomerService() {
               </div>
 
               <form
+                data-clarity-mask="true"
                 onSubmit={e => {
                   e.preventDefault();
                   void handleTrackLookup(trackTicketInput, trackEmailInput);

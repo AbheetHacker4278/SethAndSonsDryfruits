@@ -42,7 +42,7 @@ export default function Unsubscribe() {
         </h1>
 
         {status === 'done' && (
-          <p className="text-xs sm:text-sm text-[#d5c4b4]/80 leading-relaxed">
+          <p data-clarity-mask="true" className="text-xs sm:text-sm text-[#d5c4b4]/80 leading-relaxed">
             {email ? `(${email}) ` : ''}You have been unsubscribed from promotional, festival, and product announcement emails. Essential transactional order &amp; security emails remain active.
           </p>
         )}

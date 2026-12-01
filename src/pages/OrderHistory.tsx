@@ -352,7 +352,7 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
                   </div>
 
                   <div className="pt-5 border-t border-[#251a13] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                    <div className="text-xs text-[#d5c4b4]/70 max-w-md">
+                    <div data-clarity-mask="true" className="text-xs text-[#d5c4b4]/70 max-w-md">
                       {order.shipment ? (
                         <span className="text-emerald-300">
                           Shipped via {order.shipment.courierPartner} • AWB: {order.shipment.trackingNumber}
@@ -415,9 +415,9 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
               <div className="text-center pb-6 border-b border-[#38281d]">
                 <h3 className="font-serif text-2xl font-bold text-[#f9f6f2]">Seth And Sons DryFruits</h3>
                 <p className="text-xs text-[#dfc471] tracking-wider uppercase mt-1">Heritage Dry Fruit Mandi, Jammu (J&amp;K)</p>
-                <p className="text-xs text-[#d5c4b4]/60 mt-1">Order Receipt #{selectedOrderForReceipt.orderNumber}</p>
+                <p data-clarity-mask="true" className="text-xs text-[#d5c4b4]/60 mt-1">Order Receipt #{selectedOrderForReceipt.orderNumber}</p>
               </div>
-              <div className="py-5 space-y-2 text-xs">
+              <div data-clarity-mask="true" className="py-5 space-y-2 text-xs">
                 <div className="flex justify-between">
                   <span className="text-[#d5c4b4]/60">Customer:</span>
                   <span className="font-semibold text-[#ede4dc]">{selectedOrderForReceipt.deliveryAddressObj.fullName}</span>

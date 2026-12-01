@@ -501,7 +501,7 @@ export default function Account({ onReorder }: AccountProps) {
                 user.name.charAt(0).toUpperCase()
               )}
             </div>
-            <div>
+            <div data-clarity-mask="true">
               <h2 className="font-serif text-lg sm:text-xl text-[#f9f6f2]">{user.name}</h2>
               <p className="text-xs text-[#d5c4b4]/70 break-all">{user.email}</p>
             </div>
@@ -589,7 +589,7 @@ export default function Account({ onReorder }: AccountProps) {
         <main className="lg:col-span-9 space-y-6">
           {!user.emailVerified && (
             <div className="p-4 rounded-2xl bg-amber-950/50 border border-amber-500/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div className="text-xs sm:text-sm text-amber-100">
+              <div data-clarity-mask="true" className="text-xs sm:text-sm text-amber-100">
                 <strong>Email Verification Required for Checkout:</strong> Please verify {user.email} to place orders.
               </div>
               <button
@@ -699,7 +699,7 @@ export default function Account({ onReorder }: AccountProps) {
                   </label>
                 </div>
 
-                <form onSubmit={handleSaveProfile} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <form data-clarity-mask="true" onSubmit={handleSaveProfile} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs uppercase tracking-wider text-[#d5c4b4] mb-1.5">Full Name</label>
                     <input
@@ -733,13 +733,13 @@ export default function Account({ onReorder }: AccountProps) {
 
               <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-4">
                 <h3 className="font-serif text-xl text-[#f9f6f2]">Change Email Address</h3>
-                <p className="text-xs text-[#d5c4b4]/75">
+                <p data-clarity-mask="true" className="text-xs text-[#d5c4b4]/75">
                   Current Email: <strong className="text-[#f9f6f2]">{user.email}</strong>
                   {user.pendingEmail && (
                     <span className="ml-2 text-amber-300">(Pending verification: {user.pendingEmail})</span>
                   )}
                 </p>
-                <form onSubmit={handleRequestEmailChange} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <form data-clarity-mask="true" onSubmit={handleRequestEmailChange} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <input
                     type="email"
                     required
@@ -826,6 +826,7 @@ export default function Account({ onReorder }: AccountProps) {
             <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-5">
               <h2 className="font-serif text-2xl text-[#f9f6f2]">Track My Order</h2>
               <form
+                data-clarity-mask="true"
                 onSubmit={e => {
                   e.preventDefault();
                   if (trackSearch.trim()) {
@@ -895,7 +896,7 @@ export default function Account({ onReorder }: AccountProps) {
                 {addresses.length === 0 ? (
                   <p className="text-xs text-[#d5c4b4]/70">No saved addresses found. Please complete the form below.</p>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div data-clarity-mask="true" className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {addresses.map(a => {
                       const isSurat = isSuratCity(a.city);
                       const displayAddr = a.houseFlat && a.streetArea ? `${a.houseFlat}, ${a.streetArea}` : a.addressLine;
@@ -957,7 +958,7 @@ export default function Account({ onReorder }: AccountProps) {
 
               {/* Single Address Policy: Show Add Form only when no address exists; otherwise show policy card */}
               {addresses.length === 0 ? (
-                <form onSubmit={handleSaveAddress} className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-4">
+                <form data-clarity-mask="true" onSubmit={handleSaveAddress} className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-4">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <h3 className="font-serif text-xl text-[#f9f6f2] flex items-center gap-2">
                       <Plus className="w-4 h-4 text-[#dfc471]" />
@@ -1330,7 +1331,7 @@ export default function Account({ onReorder }: AccountProps) {
           {activeTab === 'password' && (
             <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-5">
               <h2 className="font-serif text-2xl text-[#f9f6f2]">Change Account Password</h2>
-              <form onSubmit={handleChangePassword} className="space-y-4 max-w-md">
+              <form data-clarity-mask="true" onSubmit={handleChangePassword} className="space-y-4 max-w-md">
                 <div>
                   <label className="block text-xs uppercase tracking-wider text-[#d5c4b4] mb-1.5">
                     Current Password

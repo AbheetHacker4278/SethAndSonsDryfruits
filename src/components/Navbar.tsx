@@ -239,7 +239,7 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
                     {user.name.charAt(0).toUpperCase()}
                   </div>
                 )}
-                <span className="hidden min-[380px]:inline whitespace-nowrap max-w-[46px] min-[420px]:max-w-[75px] sm:max-w-[110px] truncate text-xs text-[#ede4dc] font-medium">
+                <span data-clarity-mask="true" className="hidden min-[380px]:inline whitespace-nowrap max-w-[46px] min-[420px]:max-w-[75px] sm:max-w-[110px] truncate text-xs text-[#ede4dc] font-medium">
                   {user.name.split(' ')[0]}
                 </span>
                 <ChevronDown
@@ -265,7 +265,7 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
                         {user.name.charAt(0).toUpperCase()}
                       </div>
                     )}
-                    <div className="min-w-0 flex-1">
+                    <div data-clarity-mask="true" className="min-w-0 flex-1">
                       <p className="text-xs font-semibold text-[#f9f6f2] truncate">{user.name}</p>
                       <p className="text-[11px] text-[#d5c4b4]/70 truncate">{user.email}</p>
                     </div>
@@ -485,7 +485,7 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
                   }`}
               >
                 <User className="w-5 h-5 text-[#dfc471] shrink-0" strokeWidth={1.6} />
-                <span className="text-sm sm:text-base font-normal tracking-wide">
+                <span data-clarity-mask="true" className="text-sm sm:text-base font-normal tracking-wide">
                   Profile ({user.name.split(' ')[0]})
                 </span>
               </Link>

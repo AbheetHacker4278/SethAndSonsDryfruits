@@ -78,7 +78,7 @@ export default function ForgotPassword() {
                 <p className="leading-relaxed text-[#ede4dc]">{submittedMsg}</p>
               </div>
             ) : (
-              <form onSubmit={handleSubmit} className="space-y-5">
+              <form data-clarity-mask="true" onSubmit={handleSubmit} className="space-y-5">
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-[#f5eed3] mb-1.5">
                     Registered Email Address <span className="text-[#dfc471] font-bold">*</span>

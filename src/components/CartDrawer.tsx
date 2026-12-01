@@ -20,6 +20,7 @@ import {
 import { getAvailablePackCount } from '../utils/catalogInventory';
 import { generateWhatsAppUrl } from '../utils/whatsapp';
 import { useAuth } from '../context/AuthContext';
+import { useRef as useAnalyticsRef } from 'react';
 import {
   AddressItem,
   apiRequest,
@@ -28,6 +29,11 @@ import {
   PersistedOrder,
 } from '../services/api';
 import confetti from 'canvas-confetti';
+import {
+  trackCheckoutStarted,
+  trackCouponApplied,
+  trackOrderPlaced,
+} from '../services/analytics/analytics';
 import {
   ShoppingBag,
   Plus,
@@ -124,6 +130,7 @@ export default function CartDrawer({
 
   const [savedAddresses, setSavedAddresses] = useState<AddressItem[]>([]);
   const [publicSettings, setPublicSettings] = useState<any>(null);
+  const checkoutOpenRef = useAnalyticsRef(false);
 
   const [customer, setCustomer] = useState({
     fullName: user?.name || '',
@@ -137,6 +144,11 @@ export default function CartDrawer({
 
   // Body scroll lock when drawer or confirmation is open
   useEffect(() => {
+    if (isOpen && !checkoutOpenRef.current && Object.values(cartItems).some(qty => qty > 0)) {
+      trackCheckoutStarted();
+    }
+    checkoutOpenRef.current = isOpen;
+
     if (isOpen || submittedOrder || submittedRequest) {
       document.body.style.overflow = 'hidden';
     } else {
@@ -344,6 +356,7 @@ export default function CartDrawer({
         title: res.coupon.title,
         discountAmount: res.discountAmount,
       });
+      trackCouponApplied();
     } catch (err) {
       setAppliedCoupon(null);
       setCouponError(err instanceof ApiError ? err.message : 'Invalid coupon code.');
@@ -449,6 +462,7 @@ export default function CartDrawer({
       } catch { }
 
       if (res.isOrderRequest && res.request) {
+        trackOrderPlaced();
         setSubmittedRequest({
           request: res.request,
           message:
@@ -456,6 +470,7 @@ export default function CartDrawer({
             'Your order request has been received successfully. Our team will verify product availability and confirm your order shortly. You will receive an update once your request has been reviewed.',
         });
       } else if (res.order) {
+        trackOrderPlaced();
         setSubmittedOrder(res.order);
       }
       onClearCart();
@@ -634,7 +649,7 @@ export default function CartDrawer({
             </div>
 
             {/* Coupon Input */}
-            <div className="space-y-2 pt-2 border-t border-[#251a13]">
+            <div className="space-y-2 pt-2 border-t border-[#251a13]" data-clarity-mask="true">
               <div className="flex gap-2">
                 <div className="relative flex-1">
                   <label htmlFor="checkout-coupon" className="sr-only">
@@ -752,7 +767,7 @@ export default function CartDrawer({
                   <AlertCircle className="w-4 h-4" />
                   <span>Email Verification Required Before Checkout</span>
                 </div>
-                <p className="text-[#ede4dc]/85">
+                <p data-clarity-mask="true" className="text-[#ede4dc]/85">
                   Your account ({user.email}) is unverified. You can browse freely, and checkout unlocks immediately once your email is verified.
                 </p>
                 {resendVerificationMsg && (
@@ -778,7 +793,7 @@ export default function CartDrawer({
                 </div>
               </div>
             ) : (
-              <form onSubmit={handlePlaceOrder} className="space-y-3.5 pt-2 border-t border-[#38281d]">
+              <form data-clarity-mask="true" onSubmit={handlePlaceOrder} className="space-y-3.5 pt-2 border-t border-[#38281d]">
                 <div className="flex items-center justify-between">
                   <span className="text-xs uppercase tracking-wider text-[#dfc471] font-semibold block">
                     Delivery &amp; Payment Details
@@ -920,7 +935,7 @@ export default function CartDrawer({
           aria-modal="true"
           aria-labelledby="request-confirm-title"
         >
-          <div className="relative w-full max-w-lg bg-[#150d09] border border-[#dfc471]/40 rounded-3xl p-6 sm:p-8 shadow-2xl text-[#ede4dc] space-y-5">
+          <div data-clarity-mask="true" className="relative w-full max-w-lg bg-[#150d09] border border-[#dfc471]/40 rounded-3xl p-6 sm:p-8 shadow-2xl text-[#ede4dc] space-y-5">
             <div className="text-center space-y-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] tracking-[0.22em] text-[#dfc471] uppercase font-semibold px-3 py-1 rounded-full bg-[#251a13] border border-[#dfc471]/30">
                 Request #{submittedRequest.request.requestNumber}
@@ -992,7 +1007,7 @@ export default function CartDrawer({
           aria-modal="true"
           aria-labelledby="order-confirm-title"
         >
-          <div className="relative w-full max-w-lg bg-[#150d09] border border-[#dfc471]/40 rounded-3xl p-6 sm:p-8 shadow-2xl text-[#ede4dc] space-y-5">
+          <div data-clarity-mask="true" className="relative w-full max-w-lg bg-[#150d09] border border-[#dfc471]/40 rounded-3xl p-6 sm:p-8 shadow-2xl text-[#ede4dc] space-y-5">
             <div className="text-center">
               <span className="text-[11px] tracking-[0.25em] text-[#dfc471] uppercase font-semibold">
                 Order #{submittedOrder.orderNumber}

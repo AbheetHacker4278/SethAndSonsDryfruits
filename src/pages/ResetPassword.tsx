@@ -154,7 +154,7 @@ export default function ResetPassword() {
             )}
 
             {tokenState === 'valid' && !successMsg && (
-              <form onSubmit={handleSubmit} className="space-y-5">
+              <form data-clarity-mask="true" onSubmit={handleSubmit} className="space-y-5">
                 {error && (
                   <div className="p-4 rounded-2xl bg-red-950/80 border-2 border-red-500/50 text-red-200 text-xs sm:text-sm flex items-start gap-3 shadow-lg">
                     <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />

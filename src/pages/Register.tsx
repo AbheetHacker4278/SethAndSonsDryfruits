@@ -195,7 +195,7 @@ export default function Register() {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-7">
+            <form data-clarity-mask="true" onSubmit={handleSubmit} className="space-y-7">
               {/* SECTION 1: Personal Profile */}
               <div className="bg-[#170e0a]/80 border border-[#3e2b1e] rounded-2xl p-4 sm:p-6 space-y-4">
                 <div className="flex items-center gap-2.5 pb-2 border-b border-[#342419]">

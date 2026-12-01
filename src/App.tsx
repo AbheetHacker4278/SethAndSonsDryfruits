@@ -71,6 +71,9 @@ const AdminMarketing = lazy(() => import('./pages/admin/AdminMarketing'));
 const AdminSupport = lazy(() => import('./pages/admin/AdminSupport'));
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
+import AnalyticsConsentBanner from './components/AnalyticsConsentBanner';
+import { syncClarityLifecycle } from './services/analytics/clarity';
+import { trackAddToCart, trackRemoveFromCart } from './services/analytics/analytics';
 
 function RouteLoadingFallback({ isAdmin }: { isAdmin: boolean }) {
   if (isAdmin) {
@@ -402,13 +405,17 @@ function AppRoutes() {
 
   const handleRequestPurchase = (productId?: string) => {
     if (productId) {
+      let shouldTrackAdd = true;
       setCartItems(prev => {
         let qty = Math.max(1, prev[productId] || 1);
         if (isSuratUser) {
           const prod = products.find(p => p.id === productId);
           if (prod) {
             const maxStock = typeof prod.stock === 'number' ? prod.stock : 999;
-            if (maxStock <= 0) return prev;
+            if (maxStock <= 0) {
+              shouldTrackAdd = false;
+              return prev;
+            }
             if (qty > maxStock) qty = maxStock;
           }
         }
@@ -417,12 +424,22 @@ function AppRoutes() {
           [productId]: qty,
         };
       });
+      if (shouldTrackAdd) {
+        trackAddToCart();
+      }
     }
     navigate('/catalog');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleUpdateQuantity = (cartKey: string, quantity: number) => {
+    const prevQty = cartItems[cartKey] || 0;
+    if (quantity <= 0 && prevQty > 0) {
+      trackRemoveFromCart();
+    } else if (quantity > prevQty) {
+      trackAddToCart();
+    }
+
     setCartItems(prev => {
       const next = { ...prev };
       if (quantity <= 0) {
@@ -501,6 +518,14 @@ function AppRoutes() {
   const isDedicatedAdminOrigin = currentPort === '8000' || currentHost.startsWith('admin.');
   const isDedicatedStorefrontOrigin = currentPort === '3000';
   const isAdminPath = location.pathname.startsWith('/admin') || isDedicatedAdminOrigin;
+
+  // Synchronize Microsoft Clarity lifecycle cleanly on customer routes only (excluded on Admin routes)
+  useEffect(() => {
+    syncClarityLifecycle(location.pathname, {
+      port: currentPort,
+      hostname: currentHost,
+    });
+  }, [location.pathname, currentPort, currentHost, isAdminPath]);
 
   return (
     <div
@@ -845,7 +870,12 @@ function AppRoutes() {
         </Suspense>
       </main>
 
-      {!isAdminPath && <Footer />}
+      {!isAdminPath && (
+        <>
+          <Footer />
+          <AnalyticsConsentBanner currentPathname={location.pathname} />
+        </>
+      )}
     </div>
   );
 }

@@ -117,7 +117,7 @@ export default function Login() {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form data-clarity-mask="true" onSubmit={handleSubmit} className="space-y-5">
               {/* Email Address */}
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-[#f5eed3] mb-1.5">

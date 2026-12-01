@@ -227,7 +227,7 @@ export default function VerifyEmail() {
                     </Link>
                   </div>
                 ) : (
-                  <form onSubmit={handleResend} className="space-y-3 text-left pt-2">
+                  <form data-clarity-mask="true" onSubmit={handleResend} className="space-y-3 text-left pt-2">
                     <label className="block text-xs uppercase tracking-wider text-[#d5c4b4] font-medium">
                       Resend Verification Email
                     </label>

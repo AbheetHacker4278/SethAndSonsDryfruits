@@ -28,8 +28,14 @@ import {
   sortCatalogProducts,
   type CatalogSortOption,
 } from '../utils/catalogInventory';
+import { useRef as useAnalyticsRef } from 'react';
 import { generateWhatsAppUrl } from '../utils/whatsapp';
 import { useAuth } from '../context/AuthContext';
+import {
+  trackCategoryView,
+  trackProductView,
+  trackSearchUsed,
+} from '../services/analytics/analytics';
 import {
   AddressItem,
   apiRequest,
@@ -308,6 +314,40 @@ export default function Catalog({
       .then(res => setWishlistIds(new Set(res.items.map(i => i.product.id))))
       .catch(() => {});
   }, [user]);
+
+  const prevDetailProductIdRef = useAnalyticsRef<string | null>(null);
+  useEffect(() => {
+    const nextId = detailProduct?.id ?? null;
+    if (nextId && nextId !== prevDetailProductIdRef.current) {
+      trackProductView();
+    }
+    prevDetailProductIdRef.current = nextId;
+  }, [detailProduct]);
+
+  const prevCategoryIdRef = useAnalyticsRef<string>(selectedCategoryId);
+  useEffect(() => {
+    if (selectedCategoryId !== prevCategoryIdRef.current) {
+      prevCategoryIdRef.current = selectedCategoryId;
+      trackCategoryView();
+    }
+  }, [selectedCategoryId]);
+
+  const prevSearchRef = useAnalyticsRef<string>('');
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      prevSearchRef.current = '';
+      return;
+    }
+    if (trimmed === prevSearchRef.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      prevSearchRef.current = trimmed;
+      trackSearchUsed();
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   // Build pack options map for every product
   const packOptionsByProduct = useMemo(() => {

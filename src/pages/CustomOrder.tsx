@@ -540,7 +540,7 @@ export default function CustomOrder() {
             aria-labelledby="submitted-order-heading"
             className="bg-[#150d09] border border-[#dfc471]/50 rounded-3xl p-6 sm:p-10 shadow-2xl space-y-8 max-w-3xl mx-auto"
           >
-            <div className="text-center space-y-3">
+            <div data-clarity-mask="true" className="text-center space-y-3">
               <div className="w-16 h-16 rounded-full bg-emerald-950 border border-emerald-400/50 flex items-center justify-center mx-auto text-emerald-300">
                 <PackageCheck className="w-8 h-8" aria-hidden="true" />
               </div>
@@ -608,7 +608,7 @@ export default function CustomOrder() {
             </div>
           </section>
         ) : (
-          <form onSubmit={handleSubmit} noValidate className="space-y-6">
+          <form data-clarity-mask="true" onSubmit={handleSubmit} noValidate className="space-y-6">
             {/* Account & Email Verification Callouts */}
             {!user && (
               <div
