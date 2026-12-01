@@ -1,11 +1,13 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { formatINR } from '../utils/priceCalculator';
 import {
   selectCategoryShowcaseGroups,
   type HeroCategoryGroup,
   type HeroShowcaseProduct,
 } from '../utils/heroShowcase';
+import './HeroVideo.css';
 
 interface HeroVideoProps {
   onExplore: () => void;
@@ -15,8 +17,8 @@ interface HeroVideoProps {
 const FALLBACK_SHOWCASE: HeroShowcaseProduct = {
   productId: 'kesar',
   name: 'Kesar (Saffron)',
-  categoryKey: 'saffron',
-  categoryLabel: 'Saffron',
+  categoryKey: 'kesar',
+  categoryLabel: 'Kesar',
   origin: 'Pampore Kashmiri Fields',
   caption: 'Pure A++ Kashmiri Mongra crimson threads graded by hand',
   price: 357,
@@ -27,8 +29,8 @@ const FALLBACK_SHOWCASE: HeroShowcaseProduct = {
 };
 
 const FALLBACK_GROUP: HeroCategoryGroup = {
-  categoryKey: 'saffron',
-  categoryLabel: 'Saffron',
+  categoryKey: 'kesar',
+  categoryLabel: 'Kesar',
   topProduct: FALLBACK_SHOWCASE,
   variants: [FALLBACK_SHOWCASE],
 };
@@ -107,63 +109,131 @@ function BloomCrestGlyph({ className = 'w-4 h-4' }: { className?: string }) {
   );
 }
 
-function HeroLotusFlourish() {
+/** Light-mode-only floating sage & forest green botanical leaves */
+function FloatingBotanicalLeaf({
+  className = '',
+  idSuffix = '1',
+}: {
+  className?: string;
+  idSuffix?: string;
+}) {
+  const gradId = `rh-leaf-grad-${idSuffix}`;
+  return (
+    <svg viewBox="0 0 56 36" fill="none" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id={gradId} x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="var(--hero-sage-light)" stopOpacity="0.48" />
+          <stop offset="55%" stopColor="var(--hero-sage)" stopOpacity="0.58" />
+          <stop offset="100%" stopColor="var(--hero-forest)" stopOpacity="0.65" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M5 26C15 10 34 4 50 7C43 23 25 32 5 26Z"
+        fill={`url(#${gradId})`}
+      />
+      <path
+        d="M8 25C21 19 34 13 47 8"
+        stroke="var(--hero-forest)"
+        strokeOpacity="0.34"
+        strokeWidth="1.15"
+        strokeLinecap="round"
+      />
+      <path
+        d="M21 19L18 14M31 15L28 10.5M26 17L30 20.5M36 13L39 16"
+        stroke="var(--hero-forest)"
+        strokeOpacity="0.22"
+        strokeWidth="0.9"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function BotanicalSprigAccent({ className = '' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 84 64" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M10 54C24 41 42 26 70 12"
+        stroke="var(--hero-sage)"
+        strokeOpacity="0.38"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M28 40C25 30 30 22 39 19C41 28 36 37 28 40Z"
+        fill="var(--hero-sage-light)"
+        fillOpacity="0.35"
+      />
+      <path
+        d="M36 35C44 37 51 42 54 49C45 50 38 44 36 35Z"
+        fill="var(--hero-sage)"
+        fillOpacity="0.28"
+      />
+      <path
+        d="M52 21C50 13 55 7 63 5C65 13 60 19 52 21Z"
+        fill="var(--hero-forest)"
+        fillOpacity="0.24"
+      />
+    </svg>
+  );
+}
+
+function HeroBotanicalDivider({ withGreenery }: { withGreenery: boolean }) {
   return (
     <svg
-      viewBox="0 0 420 34"
+      viewBox="0 0 380 28"
       fill="none"
-      className="w-full max-w-[360px] sm:max-w-[420px] h-auto mx-auto mt-1.5 select-none"
+      className="w-full max-w-[300px] sm:max-w-[360px] h-auto mx-auto mt-2.5 select-none"
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="rh-slogan-flourish-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="var(--rh-hero-heading-from)" stopOpacity="0" />
-          <stop offset="22%" stopColor="var(--rh-hero-heading-mid)" stopOpacity="0.95" />
-          <stop offset="50%" stopColor="var(--rh-hero-heading-from)" stopOpacity="1" />
-          <stop offset="78%" stopColor="var(--rh-hero-heading-mid)" stopOpacity="0.95" />
-          <stop offset="100%" stopColor="var(--rh-hero-heading-to)" stopOpacity="0" />
+        <linearGradient id="rh-hero-divider-gold" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor={withGreenery ? 'var(--hero-sage)' : 'var(--hero-gold)'} stopOpacity="0" />
+          <stop offset="22%" stopColor={withGreenery ? 'var(--hero-sage)' : 'var(--hero-gold)'} stopOpacity={withGreenery ? '0.45' : '0.65'} />
+          <stop offset="38%" stopColor="var(--hero-gold)" stopOpacity="0.85" />
+          <stop offset="50%" stopColor="var(--hero-gold-deep)" stopOpacity="0.95" />
+          <stop offset="62%" stopColor="var(--hero-gold)" stopOpacity="0.85" />
+          <stop offset="78%" stopColor={withGreenery ? 'var(--hero-sage)' : 'var(--hero-gold)'} stopOpacity={withGreenery ? '0.45' : '0.65'} />
+          <stop offset="100%" stopColor={withGreenery ? 'var(--hero-sage)' : 'var(--hero-gold)'} stopOpacity="0" />
         </linearGradient>
       </defs>
-      {/* Left & Right Tapered Sweeping Wings */}
+      <line x1="12" y1="16" x2="152" y2="16" stroke="url(#rh-hero-divider-gold)" strokeWidth="1" />
+      <line x1="228" y1="16" x2="368" y2="16" stroke="url(#rh-hero-divider-gold)" strokeWidth="1" />
+
+      {withGreenery && (
+        <>
+          <path d="M161 15C165 11.5 169 11.5 172 15C168.5 17.5 164.5 17.5 161 15Z" fill="var(--hero-sage)" fillOpacity="0.72" />
+          <path d="M219 15C215 11.5 211 11.5 208 15C211.5 17.5 215.5 17.5 219 15Z" fill="var(--hero-sage)" fillOpacity="0.72" />
+        </>
+      )}
+
+      <path d="M190 3C192.6 7.4 193 11.4 190 16.5C187 11.4 187.4 7.4 190 3Z" fill="var(--hero-gold)" />
+      <path d="M180.5 7.5C184.5 9 187 12.2 187.8 16.8C183.4 15.6 180.6 12.2 180.5 7.5Z" fill="var(--hero-gold)" fillOpacity="0.88" />
+      <path d="M199.5 7.5C195.5 9 193 12.2 192.2 16.8C196.6 15.6 199.4 12.2 199.5 7.5Z" fill="var(--hero-gold)" fillOpacity="0.88" />
       <path
-        d="M8 21C78 21 144 19 182 25C152 22 92 22 8 21Z"
-        fill="url(#rh-slogan-flourish-grad)"
+        d="M173.5 13.5C178.2 13 182.2 15.2 185 18.8C180 19.2 175.8 17.2 173.5 13.5Z"
+        fill={withGreenery ? 'var(--hero-sage)' : 'var(--hero-gold)'}
+        fillOpacity="0.7"
       />
       <path
-        d="M412 21C342 21 276 19 238 25C268 22 328 22 412 21Z"
-        fill="url(#rh-slogan-flourish-grad)"
+        d="M206.5 13.5C201.8 13 197.8 15.2 195 18.8C200 19.2 204.2 17.2 206.5 13.5Z"
+        fill={withGreenery ? 'var(--hero-sage)' : 'var(--hero-gold)'}
+        fillOpacity="0.7"
       />
-      {/* Central 5-Petal Sculpted Lotus Crest */}
-      <path
-        d="M210 2C213.5 7.5 214.5 13 210 19.5C205.5 13 206.5 7.5 210 2Z"
-        fill="url(#rh-slogan-flourish-grad)"
+      <circle
+        cx="190"
+        cy="22.5"
+        r="1.6"
+        fill={withGreenery ? 'var(--hero-forest)' : 'var(--hero-gold-deep)'}
+        fillOpacity={withGreenery ? '0.75' : '0.95'}
       />
-      <path
-        d="M198 7.5C203.5 9.5 206.8 14 207.8 20C202.2 18.2 198.2 13.8 198 7.5Z"
-        fill="url(#rh-slogan-flourish-grad)"
-      />
-      <path
-        d="M222 7.5C216.5 9.5 213.2 14 212.2 20C217.8 18.2 221.8 13.8 222 7.5Z"
-        fill="url(#rh-slogan-flourish-grad)"
-      />
-      <path
-        d="M189 15C195.2 14.5 200.8 17.5 204.5 22C198.2 22.5 192.2 19.8 189 15Z"
-        fill="url(#rh-slogan-flourish-grad)"
-      />
-      <path
-        d="M231 15C224.8 14.5 219.2 17.5 215.5 22C221.8 22.5 227.8 19.8 231 15Z"
-        fill="url(#rh-slogan-flourish-grad)"
-      />
-      {/* Bottom Diamond & Accent Dots */}
-      <path d="M210 23.5L213.5 27.5L210 31.5L206.5 27.5Z" fill="url(#rh-slogan-flourish-grad)" />
-      <circle cx="201" cy="25.5" r="1.4" fill="url(#rh-slogan-flourish-grad)" />
-      <circle cx="219" cy="25.5" r="1.4" fill="url(#rh-slogan-flourish-grad)" />
     </svg>
   );
 }
 
 export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps) {
   const { products, categories } = useAuth();
+  const { isDark } = useTheme();
 
   const categoryGroups = useMemo(() => {
     const groups = selectCategoryShowcaseGroups(products, categories, 7);
@@ -178,7 +248,7 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
   );
   const [imgSrcMap, setImgSrcMap] = useState<Record<string, string>>({});
 
-  // Keep category & active product selection synced whenever live products resolve from API
+  // Sync active category & product whenever API products resolve
   useEffect(() => {
     const matchedGroup =
       categoryGroups.find(g => g.categoryKey === selectedCategoryKey) ?? categoryGroups[0];
@@ -212,185 +282,298 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
     <section
       id="hero"
       aria-label="Seth And Sons DryFruits Featured Showcase"
-      className="relative w-full overflow-hidden bg-[var(--rh-bg-primary)] text-[var(--rh-text-primary)] pt-24 pb-16 sm:pt-32 sm:pb-24 rh-theme-surface"
+      className={`${
+        isDark ? 'rh-hero-dark' : 'rh-hero-light'
+      } relative w-full overflow-x-clip overflow-y-hidden pt-24 pb-14 sm:pt-28 sm:pb-20 lg:pt-32 lg:pb-24`}
     >
-      {/* Subtle architectural dot matrix & warm radial ambiance */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 rh-hero-texture opacity-40"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 right-0 w-[520px] h-[520px] rounded-full opacity-25"
-        style={{
-          background:
-            'radial-gradient(circle, var(--rh-accent-secondary) 0%, transparent 70%)',
-        }}
-      />
+      {/* Background atmospheric glow: Sage/Forest greenery strictly in Light Mode, warm gold/obsidian in Dark Mode */}
+      {!isDark ? (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-28 -left-24 w-[520px] h-[520px] rounded-full opacity-80"
+            style={{
+              background:
+                'radial-gradient(circle, var(--hero-sage-soft) 0%, var(--hero-surface-soft) 38%, transparent 72%)',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none hidden sm:block absolute top-16 right-[6%] w-[420px] h-[420px] rounded-full opacity-55"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(110, 143, 116, 0.20) 0%, rgba(32, 59, 37, 0.06) 45%, transparent 72%)',
+            }}
+          />
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 640 520"
+            fill="none"
+            className="pointer-events-none absolute bottom-0 right-0 w-[340px] sm:w-[480px] lg:w-[620px] h-auto opacity-85"
+          >
+            <defs>
+              <linearGradient id="rh-hero-sage-wave" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="var(--hero-sage-soft)" stopOpacity="0.7" />
+                <stop offset="55%" stopColor="var(--hero-surface-soft)" stopOpacity="0.6" />
+                <stop offset="100%" stopColor="var(--hero-sage)" stopOpacity="0.18" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M640 72C488 90 388 188 362 318C338 438 228 498 85 520H640V72Z"
+              fill="url(#rh-hero-sage-wave)"
+            />
+            <path
+              d="M640 165C520 185 450 265 430 370C412 465 340 505 235 520H640V165Z"
+              fill="var(--hero-forest)"
+              fillOpacity="0.065"
+            />
+            <path
+              d="M640 245C548 265 495 330 478 415C466 475 415 505 340 520H640V245Z"
+              fill="var(--hero-gold)"
+              fillOpacity="0.08"
+            />
+          </svg>
+
+          {/* Delicate floating sage & forest green botanical leaves (Light Mode Only) */}
+          <FloatingBotanicalLeaf
+            idSuffix="tl"
+            className="hidden md:block pointer-events-none absolute top-28 left-4 lg:left-7 w-11 rh-hero-leaf-float opacity-85"
+          />
+          <BotanicalSprigAccent className="hidden lg:block pointer-events-none absolute bottom-10 left-4 w-20 rh-hero-leaf-sway opacity-75" />
+          <FloatingBotanicalLeaf
+            idSuffix="mid"
+            className="hidden lg:block pointer-events-none absolute bottom-24 left-[44%] w-9 rh-hero-leaf-float-delay -rotate-18 opacity-75"
+          />
+          <FloatingBotanicalLeaf
+            idSuffix="tr"
+            className="hidden md:block pointer-events-none absolute top-32 right-4 lg:right-8 w-12 rh-hero-leaf-sway rotate-12 opacity-80"
+          />
+          <FloatingBotanicalLeaf
+            idSuffix="br"
+            className="hidden xl:block pointer-events-none absolute bottom-16 right-8 w-10 rh-hero-leaf-float -rotate-12 opacity-70"
+          />
+        </>
+      ) : (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 right-0 w-[520px] h-[520px] rounded-full opacity-25"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(198, 161, 91, 0.25) 0%, transparent 70%)',
+          }}
+        />
+      )}
 
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          {/* Left Column: Editorial Headline, Copy, Highest-Cost Category Pills & CTAs */}
-          <div className="lg:col-span-6 space-y-6 flex flex-col items-center text-center lg:items-start lg:text-left">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+          {/* Left Side — Brand Introduction, Categories, CTAs & Trust Indicators */}
+          <div className="lg:col-span-6 flex flex-col items-center text-center lg:items-start lg:text-left space-y-5 sm:space-y-6">
+            {/* Brand Identity Pill */}
             <div
-              className="rh-hero-enter inline-flex items-center gap-2 rounded-full border border-[var(--rh-border)] bg-[var(--rh-card-bg)] px-3 py-1 rh-theme-surface"
+              className="rh-hero-pill-badge rh-hero-stagger inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 shadow-2xs"
               style={{ animationDelay: '40ms' }}
             >
-              <BloomCrestGlyph className="w-4 h-4 text-[var(--rh-accent-ink)] shrink-0" />
-              <span className="caption-3 uppercase tracking-widest text-[var(--rh-accent-ink)]">
-                Seth And Sons DryFruits
+              <BloomCrestGlyph className="w-4 h-4 text-[var(--hero-pill-icon)] shrink-0" />
+              <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--hero-charcoal)]">
+                Seth And Sons Dryfruits
               </span>
             </div>
 
-            <div className="rh-hero-enter w-fit max-w-full mx-auto lg:mx-0 text-center" style={{ animationDelay: '100ms' }}>
+            {/* Hindi Slogan & Minimal Botanical Divider */}
+            <div
+              className="rh-hero-stagger w-fit max-w-full mx-auto lg:mx-0 text-center"
+              style={{ animationDelay: '100ms' }}
+            >
               <h1
                 lang="hi"
-                className="rh-hero-slogan-display rh-hero-heading-gradient tracking-normal leading-[1.32] sm:leading-[1.22] text-[1.85rem] sm:text-[2.65rem] lg:text-[2.95rem]"
+                className="rh-hero-hindi-title tracking-normal leading-[1.35] sm:leading-[1.28] text-[1.8rem] sm:text-[2.6rem] lg:text-[2.9rem]"
               >
                 <span className="block">कुदरत का अनमोल उपहार,</span>
-                <span className="block mt-0.5 text-[0.9em]">आपके अपनों के नाम।</span>
+                <span className="block mt-1 text-[0.92em]">आपके अपनों के नाम।</span>
               </h1>
-              <HeroLotusFlourish />
+              <HeroBotanicalDivider withGreenery={!isDark} />
             </div>
 
+            {/* English Brand Description */}
             <p
-              className="rh-hero-enter body-2 max-w-[680px] text-[var(--rh-text-secondary)]"
+              className="rh-hero-stagger text-sm sm:text-[15px] leading-relaxed max-w-[540px] text-[var(--hero-muted)]"
               style={{ animationDelay: '160ms' }}
             >
-              Discover carefully selected premium dry fruits, authentic saffron, and exceptional ingredients, brought to you with a commitment to quality and tradition.
+              Discover carefully selected premium dry fruits, authentic saffron, and exceptional
+              ingredients, brought to you with a commitment to quality and tradition.
             </p>
 
-            {/* Interactive Highest-Cost Category Pills */}
+            {/* Interactive 7 Product Categories */}
             <div
-              className="rh-hero-enter flex flex-wrap justify-center lg:justify-start gap-2"
+              className="rh-hero-stagger w-full max-w-full"
               style={{ animationDelay: '210ms' }}
-              role="group"
-              aria-label="Top value product categories"
             >
-              {categoryGroups.map(group => {
-                const isSelected = activeGroup.categoryKey === group.categoryKey;
-                return (
-                  <button
-                    key={group.categoryKey}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCategoryKey(group.categoryKey);
-                      setSelectedProductId(group.topProduct.productId);
-                    }}
-                    aria-pressed={isSelected}
-                    className={`caption-3 px-3 py-1 rounded-full border rh-motion-transform rh-theme-surface cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rh-accent-primary)] ${isSelected
-                      ? 'bg-[var(--rh-btn-bg)] text-[var(--rh-btn-text)] border-[var(--rh-btn-bg)]'
-                      : 'bg-[var(--rh-card-bg)] text-[var(--rh-text-primary)] border-[var(--rh-border)] hover:border-[var(--rh-accent-primary)]'
+              <div
+                className="rh-hero-pills-scroll flex items-center justify-start gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:justify-center lg:justify-start sm:overflow-visible sm:pb-0"
+                role="group"
+                aria-label="Top value product categories"
+              >
+                {categoryGroups.map(group => {
+                  const isSelected = activeGroup.categoryKey === group.categoryKey;
+                  return (
+                    <button
+                      key={group.categoryKey}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategoryKey(group.categoryKey);
+                        setSelectedProductId(group.topProduct.productId);
+                      }}
+                      aria-pressed={isSelected}
+                      className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium border transition-all duration-200 cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-accent-fill)] ${
+                        isSelected
+                          ? 'bg-[var(--hero-accent-fill)] text-[var(--hero-accent-fill-text)] border-[var(--hero-accent-fill)] shadow-xs'
+                          : 'bg-[var(--hero-surface)] text-[var(--hero-charcoal)] border-[var(--hero-border)] hover:border-[var(--hero-gold)] hover:-translate-y-0.5'
                       }`}
-                  >
-                    {group.categoryLabel}
-                  </button>
-                );
-              })}
+                    >
+                      {group.categoryLabel}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {/* Primary & Secondary CTAs */}
+            {/* Primary & Secondary Action Buttons */}
             <div
-              className="rh-hero-enter flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-2"
+              className="rh-hero-stagger flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1 w-full"
               style={{ animationDelay: '260ms' }}
             >
               <button
                 type="button"
                 onClick={onExplore}
-                className="button-md inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 bg-[var(--rh-btn-bg)] text-[var(--rh-btn-text)] hover:opacity-92 active:scale-[0.98] rh-motion-transform rh-theme-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rh-accent-primary)]"
-                style={{ boxShadow: 'var(--rh-shadow-card)' }}
+                className="group inline-flex items-center justify-center gap-2 rounded-full px-6 sm:px-7 py-3 text-xs sm:text-sm font-semibold bg-[var(--hero-accent-fill)] text-[var(--hero-accent-fill-text)] hover:bg-[var(--hero-accent-fill-hover)] shadow-sm transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-accent-fill)]"
               >
                 <span>Explore Collection</span>
-                <ArrowRightGlyph className="w-4 h-4" />
+                <ArrowRightGlyph className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
               </button>
 
               <button
                 type="button"
                 onClick={handleStoryScroll}
-                className="button-md inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 bg-[var(--rh-card-bg)] text-[var(--rh-text-primary)] border border-[var(--rh-border)] hover:border-[var(--rh-accent-primary)] active:scale-[0.98] rh-motion-transform rh-theme-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rh-accent-primary)]"
+                className="inline-flex items-center justify-center gap-2 rounded-full px-6 sm:px-7 py-3 text-xs sm:text-sm font-semibold bg-[var(--hero-surface)]/85 text-[var(--hero-charcoal)] border border-[var(--hero-gold)] hover:bg-[var(--hero-surface-soft)] transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-gold)]"
               >
                 <span>Discover Our Story</span>
               </button>
             </div>
 
-            {/* Trust Indicators Row + Bespoke Link */}
+            {/* Brand Trust Indicators */}
             <div
-              className="rh-hero-enter pt-4 w-full max-w-xs sm:max-w-none grid grid-cols-1 sm:grid-cols-3 gap-4 text-left"
-              style={{ animationDelay: '320ms' }}
+              className="rh-hero-stagger pt-3 w-full grid grid-cols-1 sm:grid-cols-3 gap-4 border-t text-left"
+              style={{ animationDelay: '320ms', borderColor: 'var(--hero-trust-divider)' }}
             >
-              <div className="flex items-start gap-3">
-                <span className="p-2 rounded-lg bg-[var(--rh-bg-secondary)] border border-[var(--rh-border)] text-[var(--rh-accent-ink)] shrink-0">
+              <div className="flex items-center gap-3 pt-1">
+                <span className="rh-hero-medallion w-9 h-9 rounded-full border flex items-center justify-center shrink-0">
                   <LeafOriginGlyph className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
-                  <div className="title-4 text-[var(--rh-text-primary)] font-semibold">Single Origin</div>
-                  <div className="caption-4 text-[var(--rh-text-secondary)]">
+                  <div className="text-xs font-semibold text-[var(--hero-charcoal)]">
+                    Single Origin
+                  </div>
+                  <div className="text-[11px] text-[var(--hero-muted)]">
                     Selected harvest lots
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-start gap-3">
-                <span className="p-2 rounded-lg bg-[var(--rh-bg-secondary)] border border-[var(--rh-border)] text-[var(--rh-accent-ink)] shrink-0">
+              <div
+                className="flex items-center gap-3 pt-1 sm:border-l sm:pl-3"
+                style={{ borderColor: 'var(--hero-trust-divider)' }}
+              >
+                <span className="rh-hero-medallion w-9 h-9 rounded-full border flex items-center justify-center shrink-0">
                   <ShieldSealGlyph className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
-                  <div className="title-4 text-[var(--rh-text-primary)] font-semibold">Sealed Fresh</div>
-                  <div className="caption-4 text-[var(--rh-text-secondary)]">
+                  <div className="text-xs font-semibold text-[var(--hero-charcoal)]">
+                    Sealed Fresh
+                  </div>
+                  <div className="text-[11px] text-[var(--hero-muted)]">
                     Graded prior to pack
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-start gap-3">
-                <span className="p-2 rounded-lg bg-[var(--rh-bg-secondary)] border border-[var(--rh-border)] text-[var(--rh-accent-ink)] shrink-0">
+              <div
+                className="flex items-center gap-3 pt-1 sm:border-l sm:pl-3"
+                style={{ borderColor: 'var(--hero-trust-divider)' }}
+              >
+                <span className="rh-hero-medallion w-9 h-9 rounded-full border flex items-center justify-center shrink-0">
                   <BloomCrestGlyph className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
-                  <div className="title-4 text-[var(--rh-text-primary)] font-semibold">Family Legacy</div>
-                  <div className="caption-4 text-[var(--rh-text-secondary)]">
+                  <div className="text-xs font-semibold text-[var(--hero-charcoal)]">
+                    Family Legacy
+                  </div>
+                  <div className="text-[11px] text-[var(--hero-muted)]">
                     Jammu Dry Fruit Mandi
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="rh-hero-enter" style={{ animationDelay: '360ms' }}>
+            {/* Bespoke Wedding Hampers / Bulk Supply Link */}
+            <div className="rh-hero-stagger pt-0.5" style={{ animationDelay: '360ms' }}>
               <button
                 type="button"
                 onClick={onRequestOrder}
-                className="caption-1 font-semibold inline-flex items-center gap-2 text-[var(--rh-accent-ink)] hover:text-[var(--rh-text-primary)] rh-theme-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rh-accent-primary)] rounded-lg py-1"
+                className="group inline-flex items-center gap-2 text-xs sm:text-[13px] font-medium text-[var(--hero-link)] hover:text-[var(--hero-link-hover)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-gold)] rounded-lg py-1"
               >
-                <span>Arrange bespoke wedding hampers or bulk supply</span>
-                <ArrowRightGlyph className="w-4 h-4" />
+                <span className="italic font-serif">
+                  Arrange bespoke wedding hampers or bulk supply
+                </span>
+                <ArrowRightGlyph className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
               </button>
             </div>
           </div>
 
-          {/* Right Column: Real Product Visual Showcase (Highest-Cost Categories) */}
+          {/* Right Side — Unified Premium Product Showcase Card */}
           <div className="lg:col-span-6">
             <div
-              className="rh-hero-enter relative max-w-md lg:max-w-[440px] xl:max-w-[460px] mx-auto lg:ml-auto"
+              className="rh-hero-stagger relative max-w-md sm:max-w-lg lg:max-w-[490px] mx-auto lg:ml-auto"
               style={{ animationDelay: '180ms' }}
             >
-              {/* Floating Top Category Reserve Indicator */}
-              <div
-                className="hidden sm:flex rh-float-slow items-center gap-2 rounded-xl border border-[var(--rh-border)] bg-[var(--rh-card-bg)] px-3 py-1.5 mb-2.5 w-fit rh-theme-surface"
-                style={{ boxShadow: 'var(--rh-shadow-card)' }}
-              >
-                <span className="w-2 h-2 rounded-full bg-[var(--rh-accent-ink)]" />
-                <span className="caption-3 text-[var(--rh-text-primary)]">
-                  {activeItem.categoryLabel} Reserve · {formatINR(activeItem.price)} / {activeItem.unitLabel}
-                </span>
-              </div>
+              {/* Soft green botanical halo & sprig strictly in Light Mode */}
+              {!isDark && (
+                <>
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -inset-4 rounded-[32px] opacity-60 blur-2xl"
+                    style={{
+                      background:
+                        'linear-gradient(135deg, rgba(220, 231, 221, 0.75) 0%, rgba(240, 233, 220, 0.35) 55%, rgba(32, 59, 37, 0.14) 100%)',
+                    }}
+                  />
+                  <BotanicalSprigAccent className="hidden sm:block pointer-events-none absolute -top-7 -right-6 w-20 rh-hero-leaf-float opacity-75" />
+                </>
+              )}
 
-              {/* Outer Card Frame: rounded-2xl (16px) with p-2 (8px) -> inner media rounded-lg (8px) */}
-              <div
-                className="rounded-2xl p-2 bg-[var(--rh-card-bg)] border border-[var(--rh-border)] rh-theme-surface"
-                style={{ boxShadow: 'var(--rh-shadow-soft)' }}
-              >
-                <div className="relative aspect-[4/3] sm:aspect-[16/11] w-full overflow-hidden rounded-lg bg-[var(--rh-bg-secondary)]">
+              <div className="rh-hero-card-elevate relative rounded-3xl border p-3.5 sm:p-4">
+                {/* Top Card Price & Category Header */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 px-1">
+                  <div className="inline-flex items-center gap-2 text-xs sm:text-[13px]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[var(--hero-dot)] shrink-0" />
+                    <span className="font-semibold text-[var(--hero-charcoal)]">
+                      {activeItem.categoryLabel}
+                    </span>
+                    <span className="text-[var(--hero-border)]" aria-hidden="true">
+                      |
+                    </span>
+                    <span className="font-bold text-[var(--hero-accent-text)] tabular-nums">
+                      {formatINR(activeItem.price)} / {activeItem.unitLabel}
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-medium text-[var(--hero-muted)]">
+                    {activeItem.name}
+                  </span>
+                </div>
+
+                {/* High-Quality Main Product Image */}
+                <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl bg-[var(--hero-surface-soft)]/65 border border-[var(--hero-border)]/70">
                   <img
+                    key={activeItem.productId}
                     src={activeImageSrc}
                     alt={`${activeItem.name} (${activeItem.categoryLabel})`}
                     referrerPolicy="no-referrer"
@@ -401,35 +584,32 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
                           : { ...prev, [activeItem.productId]: activeItem.fallbackImage }
                       )
                     }
-                    className="w-full h-full object-cover rh-motion-transform"
+                    className="rh-hero-img-reveal w-full h-full object-cover"
                   />
 
-                  {/* Top left active category badge */}
+                  {/* Top-Left Category Badge Pill */}
                   <div className="absolute top-3 left-3 z-10">
                     <span
-                      className="caption-3 inline-flex items-center rounded-full px-3 py-1 backdrop-blur-md"
-                      style={{
-                        backgroundColor: 'rgba(16, 16, 15, 0.80)',
-                        color: '#F5F0E7',
-                        border: '1px solid rgba(198, 161, 91, 0.45)',
-                      }}
+                      className="inline-flex items-center rounded-full px-3 py-1 text-[11px] font-semibold tracking-wide bg-[var(--hero-badge-bg)] text-[var(--hero-badge-text)] shadow-sm"
+                      style={isDark ? { border: '1px solid rgba(198, 161, 91, 0.45)' } : undefined}
                     >
                       {activeItem.categoryLabel}
                     </span>
                   </div>
                 </div>
 
-                {/* Inner Real Variant Switcher for the Selected Dry-Fruit Category */}
-                <div className="mt-2 rounded-xl p-1.5 bg-[var(--rh-bg-secondary)] border border-[var(--rh-border)] rh-theme-surface">
-                  <div className="flex items-center justify-between gap-2 px-1 pb-1.5 text-[11px]">
-                    <span className="font-semibold uppercase tracking-wider text-[var(--rh-accent-ink)]">
+                {/* Real Category Varieties & Pricing Grid */}
+                <div className="mt-3.5 pt-3 border-t border-[var(--hero-border)]/70">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 pb-2.5 text-[11px]">
+                    <span className="font-semibold text-[var(--hero-charcoal)]">
                       {activeGroup.categoryLabel} Varieties ({activeGroup.variants.length})
                     </span>
-                    <span className="truncate text-[var(--rh-text-secondary)]">
-                      {activeItem.name}
+                    <span className="text-[var(--hero-muted)] font-medium">
+                      Select a variety to preview
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 max-h-[184px] overflow-y-auto pr-0.5">
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[260px] overflow-y-auto pr-0.5">
                     {activeGroup.variants.map(variant => {
                       const isActive = activeItem.productId === variant.productId;
                       return (
@@ -441,32 +621,35 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
                           }}
                           aria-pressed={isActive}
                           title={`${variant.name} — ${formatINR(variant.price)} / ${variant.unitLabel}`}
-                          className={`group rounded-lg p-1 text-left rh-motion-transform rh-theme-surface cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rh-accent-primary)] ${isActive
-                            ? 'bg-[var(--rh-card-bg)] border border-[var(--rh-accent-ink)] shadow-sm'
-                            : 'border border-transparent hover:bg-[var(--rh-card-bg)]'
-                            }`}
+                          className={`group flex flex-col justify-between rounded-2xl p-2 text-left transition-all duration-200 cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-accent-fill)] ${
+                            isActive
+                              ? 'bg-[var(--hero-active-card-bg)] border border-[var(--hero-accent-fill)] ring-1 ring-[var(--hero-gold)]/45 shadow-xs'
+                              : 'bg-[var(--hero-surface)] border border-[var(--hero-border)] hover:border-[var(--hero-gold)] hover:bg-[var(--hero-active-card-bg)]/60'
+                          }`}
                         >
-                          <div className="aspect-[4/3] w-full overflow-hidden rounded bg-[var(--rh-bg-primary)] mb-1">
-                            <img
-                              src={imgSrcMap[variant.productId] || variant.image}
-                              alt={variant.name}
-                              referrerPolicy="no-referrer"
-                              loading="eager"
-                              onError={() =>
-                                setImgSrcMap(prev =>
-                                  prev[variant.productId] === variant.fallbackImage
-                                    ? prev
-                                    : { ...prev, [variant.productId]: variant.fallbackImage }
-                                )
-                              }
-                              className="w-full h-full object-cover"
-                            />
+                          <div>
+                            <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-[var(--hero-surface-soft)]/50 mb-1.5">
+                              <img
+                                src={imgSrcMap[variant.productId] || variant.image}
+                                alt={variant.name}
+                                referrerPolicy="no-referrer"
+                                loading="eager"
+                                onError={() =>
+                                  setImgSrcMap(prev =>
+                                    prev[variant.productId] === variant.fallbackImage
+                                      ? prev
+                                      : { ...prev, [variant.productId]: variant.fallbackImage }
+                                  )
+                                }
+                                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                              />
+                            </div>
+                            <span className="block text-[11px] font-semibold leading-snug text-[var(--hero-charcoal)] break-words">
+                              {variant.name}
+                            </span>
                           </div>
-                          <span className="caption-3 block truncate text-[var(--rh-text-primary)]">
-                            {variant.name}
-                          </span>
-                          <span className="caption-5 block truncate text-[var(--rh-text-secondary)]">
-                            {formatINR(variant.price)}
+                          <span className="block mt-1 text-[10px] sm:text-[11px] font-bold text-[var(--hero-accent-text)] tabular-nums">
+                            {formatINR(variant.price)} / {variant.unitLabel}
                           </span>
                         </button>
                       );

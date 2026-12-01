@@ -1,0 +1,223 @@
+/* Scoped strictly to #hero so no styles leak globally */
+
+#hero {
+  background-color: var(--hero-bg);
+  color: var(--hero-charcoal);
+}
+
+#hero.rh-hero-light {
+  --hero-bg: #FAF7EF;
+  --hero-forest: #203B25;
+  --hero-sage: #6E8F74;
+  --hero-sage-light: #9AB69E;
+  --hero-sage-soft: #DCE7DD;
+  --hero-accent-fill: #203B25;
+  --hero-accent-fill-hover: #172C1B;
+  --hero-accent-fill-text: #FFFFFF;
+  --hero-accent-text: #203B25;
+  --hero-gold: #C49A45;
+  --hero-gold-deep: #9D7422;
+  --hero-surface: #FFFFFF;
+  --hero-surface-soft: #F0E9DC;
+  --hero-charcoal: #25231F;
+  --hero-muted: #5C574D;
+  --hero-border: #E6DEC9;
+  --hero-dot: #203B25;
+  --hero-pill-bg: linear-gradient(90deg, #FFFFFF 0%, rgba(220, 231, 221, 0.35) 100%);
+  --hero-pill-border: rgba(110, 143, 116, 0.35);
+  --hero-pill-icon: #203B25;
+  --hero-medallion-bg: linear-gradient(135deg, rgba(220, 231, 221, 0.78) 0%, #FFFFFF 100%);
+  --hero-medallion-border: rgba(110, 143, 116, 0.42);
+  --hero-medallion-icon: #203B25;
+  --hero-trust-divider: rgba(110, 143, 116, 0.25);
+  --hero-link: #9D7422;
+  --hero-link-hover: #203B25;
+  --hero-badge-bg: #203B25;
+  --hero-badge-text: #FFFFFF;
+  --hero-active-card-bg: #FAF7EF;
+  --hero-headline-from: #A97C24;
+  --hero-headline-mid: #C49A45;
+  --hero-headline-to: #8C6317;
+  --hero-card-shadow:
+    0 24px 48px -20px rgba(32, 59, 37, 0.16),
+    0 8px 20px -8px rgba(110, 143, 116, 0.12);
+  --hero-card-shadow-hover:
+    0 28px 56px -18px rgba(32, 59, 37, 0.2),
+    0 10px 24px -8px rgba(110, 143, 116, 0.18);
+
+  background-image:
+    radial-gradient(circle at 10% 18%, rgba(220, 231, 221, 0.55) 0%, transparent 42%),
+    radial-gradient(circle at 88% 22%, rgba(154, 182, 158, 0.22) 0%, transparent 38%),
+    radial-gradient(circle at 75% 88%, rgba(32, 59, 37, 0.06) 0%, transparent 45%);
+}
+
+#hero.rh-hero-dark {
+  --hero-bg: #10100F;
+  --hero-accent-fill: #C6A15B;
+  --hero-accent-fill-hover: #D4B16E;
+  --hero-accent-fill-text: #15130F;
+  --hero-accent-text: #DFC471;
+  --hero-gold: #C6A15B;
+  --hero-gold-deep: #EAC256;
+  --hero-surface: #1C1B18;
+  --hero-surface-soft: #24221D;
+  --hero-charcoal: #F5F0E7;
+  --hero-muted: #C9C1B2;
+  --hero-border: #332E25;
+  --hero-dot: #DFC471;
+  --hero-pill-bg: #1C1B18;
+  --hero-pill-border: #363128;
+  --hero-pill-icon: #DFC471;
+  --hero-medallion-bg: #191816;
+  --hero-medallion-border: rgba(198, 161, 91, 0.35);
+  --hero-medallion-icon: #DFC471;
+  --hero-trust-divider: #302D27;
+  --hero-link: #DFC471;
+  --hero-link-hover: #FCE59A;
+  --hero-badge-bg: rgba(16, 16, 15, 0.85);
+  --hero-badge-text: #F5F0E7;
+  --hero-active-card-bg: #24221D;
+  --hero-headline-from: #EAC256;
+  --hero-headline-mid: #FCE59A;
+  --hero-headline-to: #D4A12E;
+  --hero-card-shadow:
+    0 24px 56px -16px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(198, 161, 91, 0.14);
+  --hero-card-shadow-hover:
+    0 28px 60px -14px rgba(0, 0, 0, 0.8),
+    0 0 0 1px rgba(198, 161, 91, 0.28);
+
+  background-image:
+    radial-gradient(circle at 86% 18%, rgba(198, 161, 91, 0.09) 0%, transparent 45%),
+    radial-gradient(circle at 12% 20%, rgba(198, 161, 91, 0.05) 0%, transparent 40%);
+}
+
+#hero .rh-hero-pill-badge {
+  background: var(--hero-pill-bg);
+  border-color: var(--hero-pill-border);
+}
+
+#hero .rh-hero-medallion {
+  background: var(--hero-medallion-bg);
+  border-color: var(--hero-medallion-border);
+  color: var(--hero-medallion-icon);
+}
+
+#hero .rh-hero-hindi-title {
+  font-family: 'Noto Sans Devanagari', 'Playfair Display', Georgia, serif;
+  font-weight: 700;
+  background-image: linear-gradient(
+    115deg,
+    var(--hero-headline-from) 0%,
+    var(--hero-headline-mid) 48%,
+    var(--hero-headline-to) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+#hero .rh-hero-card-elevate {
+  background-color: var(--hero-surface);
+  border-color: var(--hero-border);
+  box-shadow: var(--hero-card-shadow);
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms ease;
+}
+
+#hero .rh-hero-card-elevate:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--hero-card-shadow-hover);
+}
+
+#hero .rh-hero-pills-scroll {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+#hero .rh-hero-pills-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes rhHeroFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes rhHeroImageReveal {
+  from {
+    opacity: 0.45;
+    transform: scale(1.025);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes rhHeroBotanicalFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -7px, 0) rotate(2.5deg);
+  }
+}
+
+@keyframes rhHeroBotanicalSway {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(4px, -9px, 0) rotate(3deg);
+  }
+}
+
+#hero .rh-hero-stagger {
+  animation: rhHeroFadeSlideUp 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+#hero .rh-hero-img-reveal {
+  animation: rhHeroImageReveal 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+#hero .rh-hero-leaf-float {
+  animation: rhHeroBotanicalFloat 6.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+#hero .rh-hero-leaf-float-delay {
+  animation: rhHeroBotanicalFloat 7.5s ease-in-out 1.4s infinite;
+  will-change: transform;
+}
+
+#hero .rh-hero-leaf-sway {
+  animation: rhHeroBotanicalSway 8.2s ease-in-out 0.6s infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #hero .rh-hero-stagger,
+  #hero .rh-hero-img-reveal,
+  #hero .rh-hero-leaf-float,
+  #hero .rh-hero-leaf-float-delay,
+  #hero .rh-hero-leaf-sway {
+    animation: none !important;
+  }
+
+  #hero .rh-hero-card-elevate,
+  #hero button {
+    transition: none !important;
+    transform: none !important;
+  }
+}
