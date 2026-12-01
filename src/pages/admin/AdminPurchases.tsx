@@ -14,9 +14,20 @@ import {
   FileText,
   Boxes,
   ClipboardList,
+  Truck,
 } from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
 import { AdminPdfViewerModal, toAdminMediaUrl } from '../../components/admin/AdminPdfViewerModal';
+import {
+  PurchaseTrackingModal,
+  PurchaseTrackingTableCell,
+  PurchaseTrackingTimelineCard,
+  type TrackingModalTarget,
+} from '../../components/admin/PurchaseTrackingModal';
+import {
+  PURCHASE_COURIER_PARTNERS,
+  resolveCourierMeta,
+} from '../../../shared/courierTracking';
 import {
   AdminCard,
   AdminModal,
@@ -58,6 +69,7 @@ export default function AdminPurchases() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'ordered' | 'received'>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'partial' | 'pending'>('all');
+  const [trackingFilter, setTrackingFilter] = useState<'all' | 'missing' | 'in_transit' | 'delivered'>('all');
   const [page, setPage] = useState(1);
   const perPage = 10;
 
@@ -67,6 +79,7 @@ export default function AdminPurchases() {
   const [viewPo, setViewPo] = useState<any | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [billPreview, setBillPreview] = useState<{ title: string; subtitle: string; url: string } | null>(null);
+  const [trackingTarget, setTrackingTarget] = useState<TrackingModalTarget | null>(null);
 
   // PO Form State
   const [supplierId, setSupplierId] = useState('');
@@ -79,6 +92,9 @@ export default function AdminPurchases() {
   const [invoiceFile, setInvoiceFile] = useState('');
   const [invoiceLabel, setInvoiceLabel] = useState('');
   const [notes, setNotes] = useState('');
+  const [poCourierPartner, setPoCourierPartner] = useState('');
+  const [poCustomCourier, setPoCustomCourier] = useState('');
+  const [poTrackingNumber, setPoTrackingNumber] = useState('');
   const [lineItems, setLineItems] = useState<PurchaseLineDraft[]>([]);
 
   const load = async () => {
@@ -111,7 +127,7 @@ export default function AdminPurchases() {
 
   useEffect(() => {
     setPage(1);
-  }, [searchQuery, statusFilter, paymentFilter]);
+  }, [searchQuery, statusFilter, paymentFilter, trackingFilter]);
 
   const productMap = useMemo(() => new Map(products.map(p => [p.id, p])), [products]);
 
@@ -179,11 +195,24 @@ export default function AdminPurchases() {
     return purchases.filter(po => {
       if (statusFilter !== 'all' && po.status !== statusFilter) return false;
       if (paymentFilter !== 'all' && po.paymentStatus !== paymentFilter) return false;
+      const trStatus = po.tracking?.trackingNumber ? String(po.tracking?.currentStatus || '') : '';
+      if (trackingFilter === 'missing' && trStatus) return false;
+      if (
+        trackingFilter === 'in_transit' &&
+        !['awaiting_dispatch', 'dispatched', 'in_transit', 'out_for_delivery', 'delayed'].includes(trStatus)
+      ) {
+        return false;
+      }
+      if (trackingFilter === 'delivered' && trStatus !== 'delivered') return false;
       if (!q) return true;
       const itemNames = (po.items || []).map((it: any) => it.productName || '').join(' ');
-      return `${po.purchaseNumber || ''} ${po.supplierName || ''} ${itemNames}`.toLowerCase().includes(q);
+      const trCourier = po.tracking?.courierPartner || '';
+      const trId = po.tracking?.trackingNumber || '';
+      return `${po.purchaseNumber || ''} ${po.supplierName || ''} ${itemNames} ${trCourier} ${trId}`
+        .toLowerCase()
+        .includes(q);
     });
-  }, [purchases, searchQuery, statusFilter, paymentFilter]);
+  }, [purchases, searchQuery, statusFilter, paymentFilter, trackingFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredPurchases.length / perPage));
   const safePage = Math.min(page, totalPages);
@@ -250,6 +279,9 @@ export default function AdminPurchases() {
     setInvoiceFile('');
     setInvoiceLabel('');
     setNotes('');
+    setPoCourierPartner('');
+    setPoCustomCourier('');
+    setPoTrackingNumber('');
     setLineItems([makeDefaultLineForProduct(presetProduct)]);
     setModalOpen(true);
     if (presetProduct) {
@@ -268,6 +300,21 @@ export default function AdminPurchases() {
     setInvoiceFile(po.invoiceFile || '');
     setInvoiceLabel(po.invoiceFile ? `Uploaded Invoice (${po.purchaseNumber})` : '');
     setNotes(po.notes || '');
+    if (po.tracking?.courierPartner) {
+      const matched = resolveCourierMeta(po.tracking.courierPartner);
+      if (matched && matched.code !== 'other') {
+        setPoCourierPartner(matched.name);
+        setPoCustomCourier('');
+      } else {
+        setPoCourierPartner('Other');
+        setPoCustomCourier(po.tracking.courierPartner);
+      }
+      setPoTrackingNumber(po.tracking.trackingNumber || '');
+    } else {
+      setPoCourierPartner('');
+      setPoCustomCourier('');
+      setPoTrackingNumber('');
+    }
     setLineItems(
       Array.isArray(po.items) && po.items.length > 0
         ? po.items.map((it: any) => ({
@@ -295,6 +342,9 @@ export default function AdminPurchases() {
     setInvoiceFile('');
     setInvoiceLabel('');
     setNotes(`Restock replenishment (based on #${po.purchaseNumber})`);
+    setPoCourierPartner('');
+    setPoCustomCourier('');
+    setPoTrackingNumber('');
     setLineItems(
       Array.isArray(po.items) && po.items.length > 0
         ? po.items.map((it: any) => ({
@@ -371,6 +421,16 @@ export default function AdminPurchases() {
       setToast({ type: 'err', text: 'Please select a valid product for every line item.' });
       return;
     }
+    const resolvedPoCourier =
+      poCourierPartner === 'Other' ? poCustomCourier.trim() : poCourierPartner.trim();
+    const cleanPoTracking = poTrackingNumber.trim();
+    if ((resolvedPoCourier && !cleanPoTracking) || (cleanPoTracking && !resolvedPoCourier)) {
+      setToast({
+        type: 'err',
+        text: 'Select the respected courier AND enter the Tracking ID (or leave both blank to add after creating the purchase).',
+      });
+      return;
+    }
     setSaving(true);
     setToast(null);
     const payload = {
@@ -383,6 +443,14 @@ export default function AdminPurchases() {
       inventoryType,
       invoiceFile: invoiceFile || null,
       notes: notes.trim(),
+      ...(resolvedPoCourier && cleanPoTracking
+        ? {
+            tracking: {
+              courierPartner: resolvedPoCourier,
+              trackingNumber: cleanPoTracking,
+            },
+          }
+        : {}),
       items: lineItems.map(({ categoryId: _categoryId, ...li }) => ({
         ...li,
         quantity: Number(li.quantity),
@@ -663,6 +731,20 @@ export default function AdminPurchases() {
                 <option value="pending">Pending</option>
               </select>
             </div>
+            <div>
+              <label htmlFor="po-tracking-filter" className="sr-only">Filter by tracking status</label>
+              <select
+                id="po-tracking-filter"
+                value={trackingFilter}
+                onChange={e => setTrackingFilter(e.target.value as any)}
+                className="px-3 py-2.5 rounded-xl bg-[#F8F6F0] border border-[#D8D1C3] text-xs text-[#252923] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#183D32]"
+              >
+                <option value="all">All Tracking</option>
+                <option value="missing">Tracking Pending</option>
+                <option value="in_transit">Dispatched / In Transit</option>
+                <option value="delivered">Delivered</option>
+              </select>
+            </div>
           </div>
         </AdminCard>
 
@@ -704,6 +786,7 @@ export default function AdminPurchases() {
                       <th scope="col" className="py-3 pr-3">Total (incl GST)</th>
                       <th scope="col" className="py-3 pr-3">Payment</th>
                       <th scope="col" className="py-3 pr-3">Status</th>
+                      <th scope="col" className="py-3 pr-3">Courier &amp; Tracking</th>
                       <th scope="col" className="py-3 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -734,6 +817,22 @@ export default function AdminPurchases() {
                           </td>
                           <td className="py-3 pr-3 whitespace-nowrap">
                             <StatusBadge status={po.status} />
+                          </td>
+                          <td className="py-3 pr-3 whitespace-nowrap">
+                            <PurchaseTrackingTableCell
+                              tracking={po.tracking}
+                              refNumber={po.purchaseNumber}
+                              onOpenTrackingModal={() =>
+                                setTrackingTarget({
+                                  id: po.id,
+                                  refNumber: po.purchaseNumber,
+                                  subtitle: `${po.supplierName} • ${po.purchaseDate}`,
+                                  endpointBase: 'purchases',
+                                  defaultStatus: po.status === 'received' ? 'delivered' : 'dispatched',
+                                  tracking: po.tracking ?? null,
+                                })
+                              }
+                            />
                           </td>
                           <td className="py-3 text-right whitespace-nowrap">
                             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
@@ -1228,6 +1327,65 @@ export default function AdminPurchases() {
               />
             </div>
 
+            <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E2DDD2] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="font-semibold text-[#183D32] flex items-center gap-1.5">
+                  <Truck className="w-3.5 h-3.5 text-[#8F6C2B]" aria-hidden="true" />
+                  <span>Courier &amp; Tracking ID (Optional now — can be added after saving PO)</span>
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label htmlFor="po-courier-partner" className="block font-medium text-[#252923] mb-1">
+                    Respected Courier
+                  </label>
+                  <select
+                    id="po-courier-partner"
+                    value={poCourierPartner}
+                    onChange={e => setPoCourierPartner(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#D8D1C3] text-[#252923]"
+                  >
+                    <option value="">Add Tracking Later (After Creating PO)</option>
+                    {PURCHASE_COURIER_PARTNERS.map(c => (
+                      <option key={c.code} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {poCourierPartner === 'Other' && (
+                  <div>
+                    <label htmlFor="po-custom-courier" className="block font-medium text-[#252923] mb-1">
+                      Custom Courier Name *
+                    </label>
+                    <input
+                      id="po-custom-courier"
+                      type="text"
+                      value={poCustomCourier}
+                      onChange={e => setPoCustomCourier(e.target.value)}
+                      placeholder="Enter courier name"
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#D8D1C3] text-[#252923]"
+                    />
+                  </div>
+                )}
+
+                <div className={poCourierPartner === 'Other' ? '' : 'sm:col-span-2'}>
+                  <label htmlFor="po-tracking-number" className="block font-medium text-[#252923] mb-1">
+                    Tracking / AWB / LR ID {poCourierPartner ? '*' : '(Optional)'}
+                  </label>
+                  <input
+                    id="po-tracking-number"
+                    type="text"
+                    value={poTrackingNumber}
+                    onChange={e => setPoTrackingNumber(e.target.value)}
+                    placeholder="Enter tracking ID after courier dispatch..."
+                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#D8D1C3] text-[#252923] font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div>
               <label htmlFor="po-inventory-pool" className="block font-medium text-[#252923] mb-1">
                 Destination Inventory Pool
@@ -1344,6 +1502,20 @@ export default function AdminPurchases() {
                 </div>
               )}
 
+              <PurchaseTrackingTimelineCard
+                tracking={viewPo.tracking}
+                onOpenTrackingModal={() =>
+                  setTrackingTarget({
+                    id: viewPo.id,
+                    refNumber: viewPo.purchaseNumber,
+                    subtitle: `${viewPo.supplierName} • ${viewPo.purchaseDate}`,
+                    endpointBase: 'purchases',
+                    defaultStatus: viewPo.status === 'received' ? 'delivered' : 'dispatched',
+                    tracking: viewPo.tracking ?? null,
+                  })
+                }
+              />
+
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E9E4D9]">
                 <div className="flex flex-wrap gap-2">
                   {viewPo.invoiceFile ? (
@@ -1416,6 +1588,20 @@ export default function AdminPurchases() {
           subtitle={billPreview?.subtitle}
           src={billPreview?.url || null}
           onClose={() => setBillPreview(null)}
+        />
+
+        {/* Purchase Courier & Tracking Modal */}
+        <PurchaseTrackingModal
+          target={trackingTarget}
+          onClose={() => setTrackingTarget(null)}
+          onSaved={async (msg, updatedTracking) => {
+            setToast({ type: 'ok', text: msg });
+            setLiveMsg(msg);
+            if (viewPo && trackingTarget && viewPo.id === trackingTarget.id) {
+              setViewPo({ ...viewPo, tracking: updatedTracking });
+            }
+            await load();
+          }}
         />
       </div>
     </AdminLayout>

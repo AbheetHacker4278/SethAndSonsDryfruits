@@ -42,6 +42,14 @@ import { generateOrderNumber } from '../utils/crypto.ts';
 import { creditLoyaltyPoints } from '../services/loyaltyService.ts';
 import { hydrateOrder } from './orders.ts';
 import { invalidatePublicCache } from './public.ts';
+import {
+  appendPurchaseTrackingMilestone,
+  buildNextPurchaseTrackingState,
+  handleAppendEntityTrackingUpdate,
+  handleUpsertEntityTracking,
+  optionalPurchaseTrackingSchema,
+  type TrackingEntityAdapter,
+} from '../utils/purchaseTracking.ts';
 
 function getRequestItemsList(reqDoc: any): Array<{
   productId: string;
@@ -2150,6 +2158,7 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
       expectedArrivalDate: z.string().trim().optional().nullable(),
       supplierInvoiceNumber: z.string().trim().optional().default(''),
       notes: z.string().trim().optional().default(''),
+      tracking: optionalPurchaseTrackingSchema.optional().nullable(),
       status: z.enum(['DRAFT', 'PENDING', 'ORDERED']).optional().default('ORDERED'),
     });
 
@@ -2215,6 +2224,23 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
     const effectivePurchaseCost = useCustomAmount
       ? Number((itemSubtotal / Math.max(0.0001, canonicalQty)).toFixed(2))
       : Number(d.purchaseCost.toFixed(2));
+    const initialTracking =
+      d.tracking && d.tracking.courierPartner && d.tracking.trackingNumber
+        ? buildNextPurchaseTrackingState(
+            null,
+            {
+              courierPartner: d.tracking.courierPartner,
+              trackingNumber: d.tracking.trackingNumber,
+              trackingUrl: d.tracking.trackingUrl || '',
+              currentStatus: d.tracking.currentStatus || 'dispatched',
+              currentLocation: d.tracking.currentLocation || '',
+              estimatedDeliveryDate: d.tracking.estimatedDeliveryDate || '',
+              remarks: d.tracking.remarks || '',
+            },
+            req.user!.name || req.user!.email,
+            now
+          )
+        : null;
 
     const created = await db.models.ProcurementRecord.create({
       id,
@@ -2243,6 +2269,7 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
       status: d.status,
       supplierInvoiceNumber: d.supplierInvoiceNumber,
       notes: d.notes,
+      tracking: initialTracking,
       receiptHistory: [],
       createdById: req.user!.id,
       createdByName: req.user!.name,
@@ -2298,6 +2325,33 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
       message: `Procurement ${procurementNumber} created for Non-Surat inventory.`,
       procurement: created.toObject(),
     });
+  });
+
+  const makeProcurementTrackingAdapter = (): TrackingEntityAdapter => ({
+    entityType: 'procurement',
+    auditAction: 'procurement_tracking_updated',
+    findById: async (idOrNum: string) => {
+      const rec = await db.models.ProcurementRecord.findOne({
+        $or: [{ id: idOrNum }, { procurementNumber: idOrNum }],
+      }).lean();
+      return rec
+        ? { id: rec.id, refNumber: rec.procurementNumber, tracking: (rec as any).tracking ?? null }
+        : null;
+    },
+    saveTracking: async (id: string, tracking, nowIso: string) => {
+      await db.models.ProcurementRecord.updateOne(
+        { id },
+        { $set: { tracking, updatedAt: nowIso } }
+      );
+    },
+  });
+
+  router.put('/admin/procurement/:id/tracking', requireAdmin, requirePermission('purchases'), async (req, res) => {
+    await handleUpsertEntityTracking(db, req, res, makeProcurementTrackingAdapter());
+  });
+
+  router.post('/admin/procurement/:id/tracking/updates', requireAdmin, requirePermission('purchases'), async (req, res) => {
+    await handleAppendEntityTrackingUpdate(db, req, res, makeProcurementTrackingAdapter());
   });
 
   router.put('/admin/procurement/:id', requireAdmin, requirePermission('purchases'), async (req, res) => {
@@ -2416,6 +2470,20 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
     const newTotalReceived = Number((Number(proc.receivedQuantity || 0) + requestedReceive).toFixed(3));
     const isComplete = newTotalReceived >= Number(proc.purchaseQuantity) - 1e-6;
     const nextStatus = isComplete ? 'RECEIVED' : 'PARTIALLY_RECEIVED';
+    const existingProcTracking = (proc as any).tracking;
+    const syncedProcTracking =
+      existingProcTracking?.trackingNumber && isComplete && existingProcTracking.currentStatus !== 'delivered'
+        ? appendPurchaseTrackingMilestone(
+            existingProcTracking,
+            {
+              status: 'delivered',
+              location: 'Non-Surat Warehouse',
+              remarks: `Procurement #${proc.procurementNumber} goods completely received into Non-Surat stock.`,
+            },
+            req.user!.name || req.user!.email,
+            now
+          )
+        : existingProcTracking ?? null;
 
     // Atomically guard procurement receipt so concurrent identical submissions cannot double-receive
     const updatedProc = await db.models.ProcurementRecord.findOneAndUpdate(
@@ -2430,6 +2498,7 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
           receivedQuantity: newTotalReceived,
           status: nextStatus,
           actualArrivalDate: now.slice(0, 10),
+          tracking: syncedProcTracking,
           ...(req.body?.supplierInvoiceNumber ? { supplierInvoiceNumber: String(req.body.supplierInvoiceNumber).trim() } : {}),
           updatedAt: now,
         },

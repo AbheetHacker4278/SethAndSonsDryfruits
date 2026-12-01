@@ -17,6 +17,11 @@ import {
   StatusBadge,
   ToastBanner,
 } from '../../components/admin/AdminUI';
+import {
+  PurchaseTrackingModal,
+  PurchaseTrackingTableCell,
+  type TrackingModalTarget,
+} from '../../components/admin/PurchaseTrackingModal';
 import { apiRequest, ApiError } from '../../services/api';
 import { formatINR } from '../../utils/priceCalculator';
 
@@ -128,6 +133,7 @@ export default function AdminProcurement() {
   const [receiveQty, setReceiveQty] = useState('');
   const [receiveInvoice, setReceiveInvoice] = useState('');
   const [receiveNotes, setReceiveNotes] = useState('');
+  const [trackingTarget, setTrackingTarget] = useState<TrackingModalTarget | null>(null);
 
   const lookupBestUnitRate = (
     supId: string,
@@ -348,11 +354,10 @@ export default function AdminProcurement() {
               key={opt.id}
               type="button"
               onClick={() => setStatusFilter(opt.id)}
-              className={`px-3 py-1.5 rounded-full text-xs font-medium border cursor-pointer ${
-                statusFilter === opt.id
-                  ? 'bg-[#183D32] text-white border-[#183D32]'
-                  : 'bg-white text-[#5C6058] border-[#E9E4D9]'
-              }`}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium border cursor-pointer ${statusFilter === opt.id
+                ? 'bg-[#183D32] text-white border-[#183D32]'
+                : 'bg-white text-[#5C6058] border-[#E9E4D9]'
+                }`}
             >
               {opt.label}
             </button>
@@ -381,6 +386,7 @@ export default function AdminProcurement() {
                     <th className="py-2.5 pr-3">Total Cost</th>
                     <th className="py-2.5 pr-3">ETA / Arrival</th>
                     <th className="py-2.5 pr-3">Status</th>
+                    <th className="py-2.5 pr-3">Courier &amp; Tracking</th>
                     <th className="py-2.5">Actions</th>
                   </tr>
                 </thead>
@@ -429,6 +435,22 @@ export default function AdminProcurement() {
                         </td>
                         <td className="py-3 pr-3">
                           <StatusBadge status={p.status} />
+                        </td>
+                        <td className="py-3 pr-3">
+                          <PurchaseTrackingTableCell
+                            tracking={p.tracking}
+                            refNumber={p.procurementNumber}
+                            onOpenTrackingModal={() =>
+                              setTrackingTarget({
+                                id: p.id,
+                                refNumber: p.procurementNumber,
+                                subtitle: `${p.productName} • ${p.supplierName || 'Vendor'}`,
+                                endpointBase: 'procurement',
+                                defaultStatus: p.status === 'RECEIVED' ? 'delivered' : 'dispatched',
+                                tracking: p.tracking ?? null,
+                              })
+                            }
+                          />
                         </td>
                         <td className="py-3">
                           <div className="flex items-center gap-1.5">
@@ -539,11 +561,10 @@ export default function AdminProcurement() {
                         : 'Catalog Base Purchase Price'}
                     </span>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        selectedRateMeta.vEntry
-                          ? 'bg-[#E7F3EE] text-[#183D32]'
-                          : 'bg-[#F5EFE2] text-[#8F6C2B]'
-                      }`}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${selectedRateMeta.vEntry
+                        ? 'bg-[#E7F3EE] text-[#183D32]'
+                        : 'bg-[#F5EFE2] text-[#8F6C2B]'
+                        }`}
                     >
                       {selectedRateMeta.vEntry
                         ? selectedRateMeta.vEntry.lastRef
@@ -680,11 +701,10 @@ export default function AdminProcurement() {
                         setCustomTotalAmount(String(computedAutoTotal));
                       }
                     }}
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border cursor-pointer ${
-                      isCustomAmount
-                        ? 'bg-[#183D32] text-white border-[#183D32]'
-                        : 'bg-[#F8F6F0] text-[#8F6C2B] border-[#E6DFCE]'
-                    }`}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border cursor-pointer ${isCustomAmount
+                      ? 'bg-[#183D32] text-white border-[#183D32]'
+                      : 'bg-[#F8F6F0] text-[#8F6C2B] border-[#E6DFCE]'
+                      }`}
                   >
                     {isCustomAmount ? '✓ Custom Amount Active' : 'Switch to Custom Amount'}
                   </button>
@@ -874,6 +894,15 @@ export default function AdminProcurement() {
             </div>
           </form>
         </AdminModal>
+
+        <PurchaseTrackingModal
+          target={trackingTarget}
+          onClose={() => setTrackingTarget(null)}
+          onSaved={async msg => {
+            setToast({ type: 'ok', text: msg });
+            await load();
+          }}
+        />
       </div>
     </AdminLayout>
   );

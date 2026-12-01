@@ -7,6 +7,14 @@ import { BRAND_CONFIG, parseWeightGrams, calculateOrderShippingCharge, getVarian
 import { normalizeInventoryType } from '../../shared/dualInventory.ts';
 import { isSafeNavPath, normalizeNavbarItems } from '../../shared/navbarDefaults.ts';
 import {
+  appendPurchaseTrackingMilestone,
+  buildNextPurchaseTrackingState,
+  handleAppendEntityTrackingUpdate,
+  handleUpsertEntityTracking,
+  optionalPurchaseTrackingSchema,
+  type TrackingEntityAdapter,
+} from '../utils/purchaseTracking.ts';
+import {
   ALL_ADMIN_PERMISSIONS,
   DEFAULT_BUSINESS_SETTINGS,
   DEFAULT_EMAIL_PREFERENCES,
@@ -5074,6 +5082,7 @@ export function createAdminErpRouter(
       receiveImmediately: z.boolean().default(true),
       invoiceFile: z.string().optional().nullable(),
       notes: z.string().optional().default(''),
+      tracking: optionalPurchaseTrackingSchema.optional().nullable(),
       items: z
         .array(
           z.object({
@@ -5120,6 +5129,23 @@ export function createAdminErpRouter(
     const purchaseNumber = `AS-PO-${new Date().getFullYear()}-${crypto.randomInt(1000, 9999)}`;
     const now = new Date().toISOString();
     const status = d.receiveImmediately ? 'received' : 'ordered';
+    const initialTracking =
+      d.tracking && d.tracking.courierPartner && d.tracking.trackingNumber
+        ? buildNextPurchaseTrackingState(
+            null,
+            {
+              courierPartner: d.tracking.courierPartner,
+              trackingNumber: d.tracking.trackingNumber,
+              trackingUrl: d.tracking.trackingUrl || '',
+              currentStatus: d.tracking.currentStatus || (d.receiveImmediately ? 'delivered' : 'dispatched'),
+              currentLocation: d.tracking.currentLocation || '',
+              estimatedDeliveryDate: d.tracking.estimatedDeliveryDate || '',
+              remarks: d.tracking.remarks || '',
+            },
+            req.user!.name || req.user!.email,
+            now
+          )
+        : null;
 
     await db.models.Purchase.create({
       id,
@@ -5136,6 +5162,7 @@ export function createAdminErpRouter(
       status,
       invoiceFile: d.invoiceFile || null,
       notes: d.notes,
+      tracking: initialTracking,
       purchaseDate: d.purchaseDate,
       receivedAt: d.receiveImmediately ? now : null,
       createdBy: req.user!.email,
@@ -5188,7 +5215,37 @@ export function createAdminErpRouter(
       ipAddress: req.ip || '',
     });
 
-    res.status(201).json({ message: `Purchase order ${purchaseNumber} saved (${status}).`, id, purchaseNumber });
+    res.status(201).json({
+      message: `Purchase order ${purchaseNumber} saved (${status}).`,
+      id,
+      purchaseNumber,
+      tracking: initialTracking,
+    });
+  });
+
+  const makePurchaseTrackingAdapter = (): TrackingEntityAdapter => ({
+    entityType: 'purchase',
+    auditAction: 'purchase_tracking_updated',
+    findById: async (idOrNum: string) => {
+      const po = await db.models.Purchase.findOne({
+        $or: [{ id: idOrNum }, { purchaseNumber: idOrNum }],
+      }).lean();
+      return po ? { id: po.id, refNumber: po.purchaseNumber, tracking: (po as any).tracking ?? null } : null;
+    },
+    saveTracking: async (id: string, tracking, nowIso: string) => {
+      await db.models.Purchase.updateOne(
+        { id },
+        { $set: { tracking, updatedAt: nowIso } }
+      );
+    },
+  });
+
+  router.put('/purchases/:id/tracking', requirePermission('purchases'), async (req, res) => {
+    await handleUpsertEntityTracking(db, req, res, makePurchaseTrackingAdapter());
+  });
+
+  router.post('/purchases/:id/tracking/updates', requirePermission('purchases'), async (req, res) => {
+    await handleAppendEntityTrackingUpdate(db, req, res, makePurchaseTrackingAdapter());
   });
 
   router.post('/purchases/:id/receive', requirePermission('purchases'), async (req, res) => {
@@ -5202,9 +5259,24 @@ export function createAdminErpRouter(
       return;
     }
     const now = new Date().toISOString();
+    const existingTracking = (po as any).tracking;
+    const syncedTracking =
+      existingTracking?.trackingNumber && existingTracking.currentStatus !== 'delivered'
+        ? appendPurchaseTrackingMilestone(
+            existingTracking,
+            {
+              status: 'delivered',
+              location: po.inventoryType === 'NON_SURAT' ? 'Non-Surat Warehouse' : 'Surat Warehouse',
+              remarks: `Goods received into inventory on PO #${po.purchaseNumber}.`,
+            },
+            req.user!.name || req.user!.email,
+            now
+          )
+        : existingTracking ?? null;
+
     await db.models.Purchase.updateOne(
       { id: po.id },
-      { $set: { status: 'received', receivedAt: now, updatedAt: now } }
+      { $set: { status: 'received', receivedAt: now, tracking: syncedTracking, updatedAt: now } }
     );
     await applyPurchaseToInventory(po.id, req.user!.id, req.user!.name);
     res.json({ message: `Purchase #${po.purchaseNumber} received and stock updated.` });
@@ -5270,6 +5342,7 @@ export function createAdminErpRouter(
       receiveImmediately: z.boolean().optional(),
       invoiceFile: z.string().optional().nullable(),
       notes: z.string().optional().default(''),
+      tracking: optionalPurchaseTrackingSchema.optional().nullable(),
       items: z
         .array(
           z.object({
@@ -5324,6 +5397,23 @@ export function createAdminErpRouter(
           : 'ordered'
         : existing.status;
     const now = new Date().toISOString();
+    const nextTracking =
+      d.tracking && d.tracking.courierPartner && d.tracking.trackingNumber
+        ? buildNextPurchaseTrackingState(
+            (existing as any).tracking ?? null,
+            {
+              courierPartner: d.tracking.courierPartner,
+              trackingNumber: d.tracking.trackingNumber,
+              trackingUrl: d.tracking.trackingUrl || '',
+              currentStatus: d.tracking.currentStatus || (nextStatus === 'received' ? 'delivered' : 'dispatched'),
+              currentLocation: d.tracking.currentLocation || '',
+              estimatedDeliveryDate: d.tracking.estimatedDeliveryDate || '',
+              remarks: d.tracking.remarks || '',
+            },
+            req.user!.name || req.user!.email,
+            now
+          )
+        : (existing as any).tracking ?? null;
 
     await db.models.Purchase.updateOne(
       { id: existing.id },
@@ -5339,6 +5429,7 @@ export function createAdminErpRouter(
           status: nextStatus,
           invoiceFile: d.invoiceFile !== undefined ? d.invoiceFile : existing.invoiceFile,
           notes: d.notes,
+          tracking: nextTracking,
           purchaseDate: d.purchaseDate,
           receivedAt: nextStatus === 'received' ? existing.receivedAt || now : null,
           updatedAt: now,
