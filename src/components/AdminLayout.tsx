@@ -34,6 +34,7 @@ import {
   Layers,
   Activity,
   ExternalLink,
+  TrendingUp,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../services/api';
@@ -61,6 +62,7 @@ const NAV_ITEMS: AdminNavItem[] = [
   { to: '/admin/suppliers', label: 'Suppliers', icon: Truck, perm: 'suppliers' },
   { to: '/admin/purchases', label: 'Purchases', icon: ClipboardList, perm: 'purchases' },
   { to: '/admin/sales', label: 'Sales & Revenue', icon: IndianRupee, perm: 'sales' },
+  { to: '/admin/product-performance', label: 'Product Performance', icon: TrendingUp, perm: 'sales' },
   { to: '/admin/expenses', label: 'Expenses', icon: Receipt, perm: 'expenses' },
   { to: '/admin/coupons', label: 'Coupons & Discounts', icon: Ticket, perm: 'coupons' },
   { to: '/admin/marketing', label: 'Marketing', icon: Megaphone, perm: 'marketing' },

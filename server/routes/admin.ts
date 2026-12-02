@@ -29,6 +29,7 @@ import {
 import { recoverStaleWebhookEvents } from './payments.ts';
 import { reconcileFinancials } from '../services/financialReconciliation.ts';
 import { isValidEmail, isValidHttpUrl, normalizeEmail, sanitizeEmailHtml } from '../utils/crypto.ts';
+import { adminOrdersQuerySchema, queryAdminOrders } from '../utils/adminOrdersQuery.ts';
 import { hydrateOrder } from './orders.ts';
 import { parseProductRow } from './public.ts';
 
@@ -238,58 +239,224 @@ export function createAdminRouter(
     });
   });
 
-  // Orders Management (supports optional page, limit & fulfillmentSource pagination)
+  // Orders Management (unified server-side filtering, aggregation, sorting & pagination)
   router.get('/orders', async (req, res) => {
-    const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim() : '';
-    const sourceFilter = typeof req.query.fulfillmentSource === 'string' ? req.query.fulfillmentSource.trim().toUpperCase() : '';
-    const page = Math.max(1, Number(req.query.page || 1));
-    const limit = req.query.limit ? Math.max(1, Math.min(100, Number(req.query.limit))) : 0;
+    const parsed = adminOrdersQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid order query filters.' });
+      return;
+    }
 
-    const filter: Record<string, unknown> = {};
-    if (statusFilter && statusFilter !== 'all') {
-      if (statusFilter === 'placed') {
-        filter.status = { $in: ['placed', 'pending'] };
-      } else if (statusFilter === 'dispatched') {
-        filter.status = { $in: ['dispatched', 'shipped'] };
-      } else {
-        filter.status = statusFilter;
+    const result = await queryAdminOrders(db, parsed.data);
+    res.json({
+      orders: result.orders,
+      pagination: result.pagination,
+      analytics: result.analytics,
+    });
+  });
+
+  // Bulk Order Status Update (respects valid state transitions and keeps paymentStatus untouched)
+  router.post('/orders/bulk-status', async (req, res) => {
+    const bulkSchema = z.object({
+      orderNumbers: z.array(z.string().trim().min(1)).min(1, 'Select at least one order.').max(100),
+      targetStatus: z.enum(['confirmed', 'processing', 'packed', 'out_for_delivery', 'delivered']),
+      notes: z.string().trim().max(300).optional().default(''),
+    });
+
+    const parsed = bulkSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid bulk status request.' });
+      return;
+    }
+
+    const BULK_ALLOWED_FROM: Record<string, string[]> = {
+      confirmed: ['placed', 'pending'],
+      processing: ['confirmed'],
+      packed: ['confirmed', 'processing'],
+      out_for_delivery: ['dispatched', 'shipped'],
+      delivered: ['dispatched', 'shipped', 'out_for_delivery'],
+    };
+
+    const { orderNumbers, targetStatus, notes } = parsed.data;
+    const allowedPrior = BULK_ALLOWED_FROM[targetStatus] || [];
+    const now = new Date().toISOString();
+
+    const rows = await db.models.Order.find({
+      $or: [{ orderNumber: { $in: orderNumbers } }, { id: { $in: orderNumbers } }],
+    }).lean();
+
+    let updatedCount = 0;
+    let skippedCount = 0;
+    const results: Array<{ orderNumber: string; updated: boolean; reason?: string }> = [];
+
+    for (const row of rows) {
+      const currentStatus = String(row.status || '').toLowerCase();
+      if (!allowedPrior.includes(currentStatus)) {
+        skippedCount += 1;
+        results.push({
+          orderNumber: row.orderNumber,
+          updated: false,
+          reason: `Cannot transition from "${row.status}" to "${targetStatus}".`,
+        });
+        continue;
       }
-    }
-    if (sourceFilter === 'SURAT' || sourceFilter === 'NON_SURAT') {
-      filter.fulfillmentSource = sourceFilter;
+
+      const updateSet: Record<string, unknown> = {
+        status: targetStatus,
+        updatedAt: now,
+      };
+      if (targetStatus === 'confirmed') {
+        updateSet.confirmedAt = row.confirmedAt || now;
+      } else if (targetStatus === 'delivered') {
+        updateSet.deliveredAt = row.deliveredAt || now;
+      }
+
+      await db.models.Order.updateOne({ id: row.id }, { $set: updateSet });
+      const noteText =
+        notes || `Bulk status update to ${targetStatus.replace(/_/g, ' ')} by ${req.user!.name}`;
+
+      await db.models.OrderStatusHistory.create({
+        id: `osh_${crypto.randomUUID()}`,
+        orderId: row.id,
+        previousStatus: row.status,
+        newStatus: targetStatus,
+        updatedBy: req.user!.name,
+        notes: noteText,
+        timestamp: now,
+      });
+
+      await createCustomerNotification(db, {
+        customerId: row.customerId,
+        type: targetStatus === 'confirmed' ? 'order_confirmed' : 'order_status',
+        title: `Order #${row.orderNumber} ${targetStatus.replace(/_/g, ' ')}`,
+        message: noteText,
+        relatedOrderId: row.orderNumber,
+      });
+
+      updatedCount += 1;
+      results.push({ orderNumber: row.orderNumber, updated: true });
     }
 
-    const total = await db.models.Order.countDocuments(filter);
-    let q = db.models.Order.find(filter, { _id: 0 }).sort({ createdAt: -1 });
-    if (limit > 0) {
-      q = q.skip((page - 1) * limit).limit(limit);
-    }
-    const rows = await q.lean();
-
-    const ordersWithLogs = await Promise.all(
-      rows.map(async r => {
-        const [hydrated, emailLogs] = await Promise.all([
-          hydrateOrder(db, r),
-          db.models.EmailLog.find(
-            { relatedOrderId: r.id },
-            { id: 1, emailType: 1, recipient: 1, status: 1, providerMessageId: 1, previewUrl: 1, errorMessage: 1, sentAt: 1, createdAt: 1, _id: 0 }
-          )
-            .sort({ createdAt: -1 })
-            .lean(),
-        ]);
-        return { ...hydrated, emailLogs };
-      })
-    );
+    await logAudit(db, {
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: 'orders_bulk_status_updated',
+      entityType: 'order',
+      entityId: orderNumbers.slice(0, 10).join(','),
+      details: { targetStatus, requested: orderNumbers.length, updatedCount, skippedCount },
+      ipAddress: req.ip || '',
+    });
 
     res.json({
-      orders: ordersWithLogs,
-      pagination: {
-        page,
-        limit: limit || total,
-        total,
-        totalPages: limit > 0 ? Math.max(1, Math.ceil(total / limit)) : 1,
-      },
+      message: `Updated ${updatedCount} order(s) to "${targetStatus.replace(/_/g, ' ')}"${
+        skippedCount > 0 ? ` (${skippedCount} ineligible skipped)` : ''
+      }.`,
+      updatedCount,
+      skippedCount,
+      results,
     });
+  });
+
+  // Safe CSV Export of selected or filtered orders
+  router.post('/orders/export', async (req, res) => {
+    const orderNumbers: string[] = Array.isArray(req.body?.orderNumbers)
+      ? req.body.orderNumbers.map((s: unknown) => String(s || '').trim()).filter(Boolean)
+      : [];
+    const filterParsed = adminOrdersQuerySchema.safeParse({
+      ...(req.body?.filters && typeof req.body.filters === 'object' ? req.body.filters : {}),
+      limit: undefined,
+      page: 1,
+    });
+    const effectiveQuery = filterParsed.success
+      ? filterParsed.data
+      : adminOrdersQuerySchema.parse({});
+
+    const queried = await queryAdminOrders(db, { ...effectiveQuery, limit: undefined });
+    const rowsToExport = orderNumbers.length
+      ? queried.allMatchingOrdersForExport.filter(
+          o => orderNumbers.includes(String(o.orderNumber)) || orderNumbers.includes(String(o.id))
+        )
+      : queried.allMatchingOrdersForExport;
+
+    const sanitizeCell = (raw: unknown): string => {
+      let s = String(raw ?? '').replace(/\r?\n/g, ' ').trim();
+      if (/^[=+\-@\t\r]/.test(s)) {
+        s = `'${s}`;
+      }
+      if (s.includes(',') || s.includes('"')) {
+        return `"${s.replace(/"/g, '""')}"`;
+      }
+      return s;
+    };
+
+    const headers = [
+      'Order Number',
+      'Date',
+      'Inventory Source',
+      'Channel',
+      'Customer Name',
+      'Phone',
+      'Email',
+      'City',
+      'State',
+      'Pincode',
+      'Items',
+      'Subtotal (INR)',
+      'Shipping (INR)',
+      'Discount (INR)',
+      'Total (INR)',
+      'Payment Method',
+      'Payment Status',
+      'Order Status',
+      'Courier Partner',
+      'AWB / Tracking',
+    ];
+
+    const lines = [headers.map(sanitizeCell).join(',')];
+    for (const o of rowsToExport) {
+      const addr = o.deliveryAddressObj || {};
+      const cust = o.customerObj || {};
+      const itemsText = (o.items || [])
+        .map((it: any) => `${it.productName} x${it.quantity}${it.weightLabel ? ` (${it.weightLabel})` : ''}`)
+        .join('; ');
+      const rowValues = [
+        o.orderNumber,
+        String(o.createdAt || '').slice(0, 10),
+        o.fulfillmentSource || 'SURAT',
+        o.orderSource || 'online',
+        addr.fullName || cust.name || '',
+        addr.mobileNumber || cust.phone || '',
+        addr.email || cust.email || '',
+        addr.city || o.shippingCity || '',
+        addr.state || '',
+        addr.pincode || '',
+        itemsText,
+        Number(o.subtotal || 0),
+        Number(o.shippingCharge || 0),
+        Number(o.discountAmount || 0),
+        Number(o.totalAmount || 0),
+        o.paymentMethod || '',
+        o.paymentStatus || '',
+        o.status || '',
+        o.shipment?.courierPartner || '',
+        o.shipment?.trackingNumber || '',
+      ];
+      lines.push(rowValues.map(sanitizeCell).join(','));
+    }
+
+    await logAudit(db, {
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: 'orders_exported_csv',
+      entityType: 'order',
+      entityId: `${rowsToExport.length}_orders`,
+      details: { count: rowsToExport.length, selectedOnly: orderNumbers.length > 0 },
+      ipAddress: req.ip || '',
+    });
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="seth-and-sons-orders.csv"');
+    res.send(`\uFEFF${lines.join('\r\n')}`);
   });
 
   router.get('/orders/:orderNumber', async (req, res) => {

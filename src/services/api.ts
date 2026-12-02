@@ -145,7 +145,44 @@ export interface PersistedOrder {
   paymentReference?: string | null;
   paymentScreenshotUrl?: string | null;
   internalNotes?: string | null;
+  shippingCity?: string;
+  shippingState?: string;
+  customerType?: 'existing' | 'first_time';
+  customerTotalOrders?: number;
+  lastPaymentReminderSentAt?: string | null;
   emailLogs?: EmailLogItem[];
+}
+
+export interface AdminOrdersAnalytics {
+  totalOrders: number;
+  deliveredOrders: number;
+  pendingOrders: number;
+  totalRevenue: number;
+  paidCount: number;
+  pendingPaymentCount: number;
+  failedOrCancelledCount: number;
+  breakdown: {
+    surat: { count: number; revenue: number };
+    nonSurat: { count: number; revenue: number };
+  };
+  tabCounts: {
+    all: number;
+    surat: number;
+    nonSurat: number;
+  };
+  pendingNonSuratRequestsCount: number;
+  trends: {
+    totalOrdersPct: number | null;
+    deliveredPct: number | null;
+    pendingPct: number | null;
+    revenuePct: number | null;
+  };
+  sparklines: {
+    total: number[];
+    delivered: number[];
+    pending: number[];
+    revenue: number[];
+  };
 }
 
 export interface NonSuratOrderRequestItem {
@@ -482,7 +519,7 @@ export function toApiUrl(path: string): string {
   return `${base}${cleanPath}`;
 }
 
-function getCsrfToken(): string {
+export function getCsrfToken(): string {
   if (typeof document !== 'undefined') {
     const match = document.cookie.match(/(?:^|;\s*)as_csrf=([^;]+)/);
     if (match) return decodeURIComponent(match[1]);

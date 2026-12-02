@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Truck,
@@ -32,17 +32,39 @@ import {
   Monitor,
   Smartphone,
   AlertTriangle,
+  MoreVertical,
 } from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
 import { AdminPdfViewerModal } from '../../components/admin/AdminPdfViewerModal';
 import {
   AdminCard,
   AdminModal,
+  ConfirmDialog,
+  EmptyState,
   LoadingSkeleton,
+  PaginationBar,
   StatusBadge,
   ToastBanner,
 } from '../../components/admin/AdminUI';
-import { apiRequest, apiUpload, ApiError, PersistedOrder, fetchPublishedProducts, type CatalogProduct } from '../../services/api';
+import AdminOrdersAnalyticsStrip, {
+  type OrderSourceTab,
+} from '../../components/admin/AdminOrdersAnalyticsStrip';
+import AdminOrdersFiltersBar, {
+  type AdminOrdersFilterState,
+  DEFAULT_ORDERS_FILTERS,
+} from '../../components/admin/AdminOrdersFiltersBar';
+import AdminOrderDetailsPanel from '../../components/admin/AdminOrderDetailsPanel';
+import {
+  apiRequest,
+  apiUpload,
+  ApiError,
+  PersistedOrder,
+  fetchPublishedProducts,
+  toApiUrl,
+  getCsrfToken,
+  type AdminOrdersAnalytics,
+  type CatalogProduct,
+} from '../../services/api';
 import {
   formatINR,
   getProductBaseCost,
@@ -65,8 +87,38 @@ const COURIER_PARTNERS = [
 export default function AdminOrders() {
   const [orders, setOrders] = useState<PersistedOrder[]>([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [fulfillmentSourceFilter, setFulfillmentSourceFilter] = useState<'all' | 'SURAT' | 'NON_SURAT'>('all');
+  const [fetchError, setFetchError] = useState('');
+  const [analytics, setAnalytics] = useState<AdminOrdersAnalytics | null>(null);
+  const [page, setPage] = useState(1);
+  const perPage = 12;
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: perPage,
+    total: 0,
+    totalPages: 1,
+  });
+  const [draftFilters, setDraftFilters] = useState<AdminOrdersFilterState>({
+    ...DEFAULT_ORDERS_FILTERS,
+  });
+  const [appliedFilters, setAppliedFilters] = useState<AdminOrdersFilterState>({
+    ...DEFAULT_ORDERS_FILTERS,
+  });
+  const statusFilter = appliedFilters.status;
+  const setStatusFilter = (nextStatus: string) => {
+    setDraftFilters(prev => ({ ...prev, status: nextStatus }));
+    setAppliedFilters(prev => ({ ...prev, status: nextStatus }));
+    setPage(1);
+  };
+  const fulfillmentSourceFilter = appliedFilters.fulfillmentSource;
+  const [selectedOrderNumbers, setSelectedOrderNumbers] = useState<string[]>([]);
+  const [bulkStatusTarget, setBulkStatusTarget] = useState<
+    'confirmed' | 'processing' | 'packed' | 'out_for_delivery' | 'delivered'
+  >('confirmed');
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [bulkSubmitting, setBulkSubmitting] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
+  const [refreshingTracking, setRefreshingTracking] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
   const [pdfPreview, setPdfPreview] = useState<{ title: string; subtitle: string; url: string } | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string; link?: { label: string; href: string } } | null>(null);
@@ -870,30 +922,225 @@ export default function AdminOrders() {
     }
   };
 
-  const loadOrders = async (filter = statusFilter, sourceFilter = fulfillmentSourceFilter) => {
+  const loadOrders = async (
+    overrideStatus?: string,
+    overrideFilters?: AdminOrdersFilterState,
+    targetPage = page
+  ) => {
+    const f = overrideFilters || appliedFilters;
+    const effectiveStatus = overrideStatus !== undefined ? overrideStatus : f.status;
     setLoading(true);
+    setFetchError('');
     try {
-      const qs = new URLSearchParams({ status: filter });
-      if (sourceFilter !== 'all') qs.set('fulfillmentSource', sourceFilter);
-      const res = await apiRequest<{ orders: PersistedOrder[] }>(
-        `/api/admin/orders?${qs.toString()}`
-      );
-      setOrders(res.orders);
+      const qs = new URLSearchParams({
+        status: effectiveStatus,
+        page: String(targetPage),
+        limit: String(perPage),
+        sortBy: f.sortBy || 'newest',
+      });
+      if (f.fulfillmentSource !== 'all') qs.set('fulfillmentSource', f.fulfillmentSource);
+      if (f.paymentStatus !== 'all') qs.set('paymentStatus', f.paymentStatus);
+      if (f.datePreset !== 'all') qs.set('datePreset', f.datePreset);
+      if (f.dateFrom) qs.set('dateFrom', f.dateFrom);
+      if (f.dateTo) qs.set('dateTo', f.dateTo);
+      if (f.courier !== 'all') qs.set('courier', f.courier);
+      if (f.locationType !== 'all') qs.set('locationType', f.locationType);
+      if (f.locationQuery.trim()) qs.set('locationQuery', f.locationQuery.trim());
+      if (f.customerType !== 'all') qs.set('customerType', f.customerType);
+      if (f.q.trim()) qs.set('q', f.q.trim());
+
+      const res = await apiRequest<{
+        orders: PersistedOrder[];
+        pagination?: { page: number; limit: number; total: number; totalPages: number };
+        analytics?: AdminOrdersAnalytics;
+      }>(`/api/admin/orders?${qs.toString()}`);
+
+      setOrders(res.orders || []);
+      if (res.pagination) setPagination(res.pagination);
+      if (res.analytics) setAnalytics(res.analytics);
+
       if (selectedOrder) {
-        const refreshed = res.orders.find(o => o.id === selectedOrder.id);
+        const refreshed = (res.orders || []).find(o => o.id === selectedOrder.id);
         if (refreshed) {
           setSelectedOrder(refreshed);
           setInternalNotesDraft((refreshed as any).internalNotes || '');
         }
       }
+    } catch (err) {
+      setFetchError(err instanceof ApiError ? err.message : 'Unable to load orders.');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadOrders(statusFilter, fulfillmentSourceFilter);
-  }, [statusFilter, fulfillmentSourceFilter]);
+    void loadOrders(appliedFilters.status, appliedFilters, page);
+  }, [appliedFilters, page]);
+
+  // Debounce live search & location typing without interrupting dropdown Apply workflow
+  const searchDebounceMountRef = useRef(true);
+  useEffect(() => {
+    if (searchDebounceMountRef.current) {
+      searchDebounceMountRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setAppliedFilters(prev => {
+        if (prev.q === draftFilters.q && prev.locationQuery === draftFilters.locationQuery) {
+          return prev;
+        }
+        return {
+          ...prev,
+          q: draftFilters.q,
+          locationQuery: draftFilters.locationQuery,
+        };
+      });
+      setPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [draftFilters.q, draftFilters.locationQuery]);
+
+  const applyFilterState = (next: AdminOrdersFilterState) => {
+    setDraftFilters(next);
+    setAppliedFilters(next);
+    setPage(1);
+    setSelectedOrderNumbers([]);
+  };
+
+  const handleRefreshSingleOrderTracking = async (orderNumber: string) => {
+    setRefreshingTracking(true);
+    try {
+      const res = await apiRequest<{ order: PersistedOrder }>(
+        `/api/admin/orders/${encodeURIComponent(orderNumber)}`
+      );
+      if (res.order) {
+        setOrders(prev => prev.map(o => (o.orderNumber === orderNumber ? res.order : o)));
+        if (selectedOrder?.orderNumber === orderNumber) {
+          setSelectedOrder(res.order);
+        }
+      }
+      setToast({
+        type: 'ok',
+        text: res.order?.shipment
+          ? `Latest stored tracking synced for #${orderNumber} (${res.order.shipment.courierPartner}: ${res.order.shipment.trackingNumber}).`
+          : `Refreshed #${orderNumber}. No courier AWB assigned yet.`,
+      });
+    } catch (err) {
+      setToast({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Unable to refresh tracking details.',
+      });
+    } finally {
+      setRefreshingTracking(false);
+    }
+  };
+
+  const handleExportOrdersCsv = async (onlySelected = false) => {
+    setExportingCsv(true);
+    try {
+      const csrf = getCsrfToken();
+      const res = await fetch(toApiUrl('/api/admin/orders/export'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Portal-Scope': 'admin',
+          ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+        },
+        body: JSON.stringify({
+          orderNumbers: onlySelected ? selectedOrderNumbers : [],
+          filters: appliedFilters,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error('Export failed.');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = onlySelected ? 'seth-and-sons-selected-orders.csv' : 'seth-and-sons-orders.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setToast({
+        type: 'ok',
+        text: onlySelected
+          ? `Exported ${selectedOrderNumbers.length} selected order(s) to CSV.`
+          : `Exported ${pagination.total || orders.length} filtered order(s) to CSV.`,
+      });
+    } catch (err) {
+      setToast({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to export orders CSV.',
+      });
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
+  const handleBulkStatusConfirm = async () => {
+    if (selectedOrderNumbers.length === 0) return;
+    setBulkSubmitting(true);
+    try {
+      const res = await apiRequest<{ message: string; updatedCount: number; skippedCount: number }>(
+        '/api/admin/orders/bulk-status',
+        {
+          method: 'POST',
+          body: {
+            orderNumbers: selectedOrderNumbers,
+            targetStatus: bulkStatusTarget,
+          },
+        }
+      );
+      setBulkConfirmOpen(false);
+      setToast({ type: 'ok', text: res.message });
+      setSelectedOrderNumbers([]);
+      await loadOrders();
+    } catch (err) {
+      setBulkConfirmOpen(false);
+      setToast({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Bulk status update failed.',
+      });
+    } finally {
+      setBulkSubmitting(false);
+    }
+  };
+
+  const handlePrintSelectedShipping = () => {
+    const selectedRows = orders.filter(o => selectedOrderNumbers.includes(o.orderNumber));
+    if (selectedRows.length === 0) return;
+    const win = window.open('', '_blank', 'noopener,noreferrer,width=900,height=700');
+    if (!win) {
+      window.print();
+      return;
+    }
+    const escHtml = (v: unknown) =>
+      String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    const rowsHtml = selectedRows
+      .map(
+        o => `
+        <div style="border:1px solid #d8d1c3;border-radius:10px;padding:12px;margin-bottom:12px;page-break-inside:avoid;">
+          <div style="display:flex;justify-content:space-between;font-weight:700;color:#183D32;margin-bottom:6px;">
+            <span>#${escHtml(o.orderNumber)} (${escHtml(o.fulfillmentSource || 'SURAT')})</span>
+            <span>${escHtml(o.shipment?.courierPartner || 'Courier Pending')} ${o.shipment?.trackingNumber ? `· ${escHtml(o.shipment.trackingNumber)}` : ''}</span>
+          </div>
+          <div><strong>Recipient:</strong> ${escHtml(o.deliveryAddressObj?.fullName || o.customerObj?.name)} (${escHtml(o.deliveryAddressObj?.mobileNumber || o.customerObj?.phone)})</div>
+          <div><strong>Address:</strong> ${escHtml(o.deliveryAddressObj?.deliveryAddress)}, ${escHtml(o.deliveryAddressObj?.city)}, ${escHtml(o.deliveryAddressObj?.state)} - ${escHtml(o.deliveryAddressObj?.pincode)}</div>
+          <div style="margin-top:4px;font-size:12px;color:#555;"><strong>Items:</strong> ${escHtml((o.items || []).map(i => `${i.productName} x${i.quantity}${i.weightLabel ? ` (${i.weightLabel})` : ''}`).join(', '))}</div>
+        </div>`
+      )
+      .join('');
+    win.document.write(
+      `<!doctype html><html><head><title>Shipping Manifest</title><style>body{font-family:system-ui,sans-serif;padding:24px;color:#252923;font-size:13px;}h1{color:#183D32;margin:0 0 12px;}</style></head><body><h1>Seth And Sons DryFruits — Shipping Details (${selectedRows.length})</h1>${rowsHtml}<script>window.print();</script></body></html>`
+    );
+    win.document.close();
+  };
 
   const selectOrder = (ord: any) => {
     setSelectedOrder(ord);
@@ -1358,62 +1605,88 @@ export default function AdminOrders() {
     }
   };
 
-  const statuses = [
-    { id: 'all', label: 'All' },
-    { id: 'placed', label: 'Pending' },
-    { id: 'confirmed', label: 'Confirmed' },
-    { id: 'processing', label: 'Processing' },
-    { id: 'packed', label: 'Packed' },
-    { id: 'dispatched', label: 'Shipped' },
-    { id: 'out_for_delivery', label: 'Out for Delivery' },
-    { id: 'delivered', label: 'Delivered' },
-    { id: 'cancelled', label: 'Cancelled' },
-    { id: 'returned', label: 'Returned' },
-  ];
+  const handleRemoveAppliedFilterKey = (key: keyof AdminOrdersFilterState) => {
+    const next: AdminOrdersFilterState = { ...appliedFilters };
+    if (key === 'dateFrom' || key === 'dateTo') {
+      next.dateFrom = '';
+      next.dateTo = '';
+      if (next.datePreset === 'custom') next.datePreset = 'all';
+    } else if (key === 'locationQuery') {
+      next.locationQuery = '';
+    } else if (key === 'q') {
+      next.q = '';
+    } else if (key === 'sortBy') {
+      next.sortBy = 'newest';
+    } else {
+      (next as any)[key] = 'all';
+    }
+    applyFilterState(next);
+  };
 
-  const isSelectedManual = Boolean(
-    selectedOrder?.orderSource &&
-    ['whatsapp', 'phone', 'direct', 'instagram', 'manual'].includes(String(selectedOrder.orderSource).toLowerCase())
-  );
+  const visibleOrderNumbers = orders.map(o => o.orderNumber);
+  const allVisibleSelected =
+    visibleOrderNumbers.length > 0 &&
+    visibleOrderNumbers.every(num => selectedOrderNumbers.includes(num));
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedOrderNumbers(prev => prev.filter(n => !visibleOrderNumbers.includes(n)));
+    } else {
+      setSelectedOrderNumbers(prev => Array.from(new Set([...prev, ...visibleOrderNumbers])));
+    }
+  };
+
+  const toggleSelectOrder = (orderNumber: string) => {
+    setSelectedOrderNumbers(prev =>
+      prev.includes(orderNumber)
+        ? prev.filter(n => n !== orderNumber)
+        : [...prev, orderNumber]
+    );
+  };
+
+  const handleBulkDownloadInvoices = () => {
+    selectedOrderNumbers.slice(0, 10).forEach((ordNum, idx) => {
+      window.setTimeout(() => {
+        const a = document.createElement('a');
+        a.href = toApiUrl(`/api/admin/orders/${encodeURIComponent(ordNum)}/invoice.pdf`);
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.download = `Invoice-${ordNum}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }, idx * 200);
+    });
+    if (selectedOrderNumbers.length > 10) {
+      setToast({
+        type: 'ok',
+        text: 'Initiated invoice downloads for the first 10 selected orders.',
+      });
+    }
+  };
+
+  const startIndex = pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1;
+  const endIndex = Math.min(pagination.total, pagination.page * pagination.limit);
 
   return (
     <AdminLayout
       title="Order Management & Courier Dispatch"
-      subtitle="Verify orders, update payment states, assign AWB tracking details, print PDF invoices, and manage returns."
+      subtitle="Consolidated luxury command center across Surat and Non-Surat fulfillment — verify payments, assign couriers, track shipments, and manage bulk operations."
     >
-      <div className="space-y-5">
+      <div className="space-y-5" onClick={() => openRowMenuId && setOpenRowMenuId(null)}>
         <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
 
-        {/* Header Toolbar: Status Pills + Create Manual Order CTA */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-2">
-            {statuses.map(s => (
-              <button
-                key={s.id}
-                onClick={() => setStatusFilter(s.id)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer border transition-colors ${statusFilter === s.id
-                  ? 'bg-[#183D32] text-white border-[#183D32]'
-                  : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:border-[#183D32]/40'
-                  }`}
-              >
-                {s.label}
-              </button>
-            ))}
+        {/* Top Header Quick Actions Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="text-xs text-[#6F746C]">
+            Showing <span className="font-semibold text-[#183D32]">{startIndex}–{endIndex}</span> of{' '}
+            <span className="font-semibold text-[#183D32]">{pagination.total}</span> orders
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Filter by Fulfillment Source"
-              value={fulfillmentSourceFilter}
-              onChange={e => setFulfillmentSourceFilter(e.target.value as 'all' | 'SURAT' | 'NON_SURAT')}
-              className="px-3 py-2 rounded-xl border border-[#E9E4D9] bg-white text-xs font-medium text-[#183D32]"
-            >
-              <option value="all">All Sources</option>
-              <option value="SURAT">Surat Inventory</option>
-              <option value="NON_SURAT">Non-Surat Inventory</option>
-            </select>
             {unpaidOrders.length > 0 && (
               <button
+                type="button"
                 onClick={() => {
                   setSelectedReminderOrderNumbers(unpaidOrders.map(o => o.orderNumber));
                   setEditingPaymentInstructions(false);
@@ -1421,36 +1694,48 @@ export default function AdminOrders() {
                   void loadPaymentInstructions();
                   setRemindersModalOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#8F6C2B] hover:bg-[#735520] text-white cursor-pointer shadow-sm transition-all"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-[#8F6C2B] hover:bg-[#735520] text-white cursor-pointer shadow-xs transition-all"
                 title="Send Consolidated Payment Request Emails with Items & Quantity Breakdown"
               >
                 <CreditCard className="w-3.5 h-3.5 text-[#E9E4D9]" />
                 <span>
-                  Send Payment Requests ({unpaidCustomerGroups.length}{' '}
-                  {unpaidCustomerGroups.length === 1 ? 'Customer' : 'Customers'} · {unpaidOrders.length})
+                  Payment Requests ({unpaidCustomerGroups.length}{' '}
+                  {unpaidCustomerGroups.length === 1 ? 'Customer' : 'Customers'})
                 </span>
               </button>
             )}
             <Link
               to="/admin/order-locations"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white border border-[#E9E4D9] text-[#183D32] hover:bg-[#F8F6F0] cursor-pointer shadow-xs transition-all"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-[#E9E4D9] text-[#183D32] hover:bg-[#F8F6F0] cursor-pointer shadow-xs transition-all"
               title="View Most Customer Ordered State & City Analytics"
             >
               <MapPin className="w-3.5 h-3.5 text-[#C8A96B]" />
-              <span className="hidden sm:inline">Orders by</span> State &amp; City
+              <span className="hidden sm:inline">State &amp; City</span>
             </Link>
             <button
+              type="button"
+              onClick={() => void handleExportOrdersCsv(false)}
+              disabled={exportingCsv || pagination.total === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-[#E9E4D9] text-[#183D32] hover:bg-[#F8F6F0] cursor-pointer shadow-xs disabled:opacity-50"
+              title="Export current filtered orders to CSV"
+            >
+              <Download className="w-3.5 h-3.5 text-[#C8A96B]" />
+              <span>{exportingCsv ? 'Exporting...' : 'Export CSV'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 resetCreateForm();
                 setCreateModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[#183D32] hover:bg-[#245746] text-white cursor-pointer shadow-sm transition-all"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#183D32] hover:bg-[#245746] text-white cursor-pointer shadow-xs transition-all"
             >
               <PlusCircle className="w-4 h-4 text-[#C8A96B]" />
-              <span>+ Add Manual Order (WhatsApp / Phone)</span>
+              <span>+ Add Manual Order</span>
             </button>
             <button
-              onClick={() => loadOrders(statusFilter)}
+              type="button"
+              onClick={() => void loadOrders(appliedFilters.status, appliedFilters, page)}
               title="Refresh Orders"
               className="p-2 rounded-xl border border-[#E9E4D9] bg-white text-[#5C6058] hover:text-[#183D32] cursor-pointer"
             >
@@ -1459,533 +1744,490 @@ export default function AdminOrders() {
           </div>
         </div>
 
-        {/* Table + Inspector Split */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <AdminCard className="lg:col-span-7">
-            {loading ? (
+        {/* 3 Order Management Views (All / Surat / Non-Surat) + 4 Real KPI Analytics Cards */}
+        <AdminOrdersAnalyticsStrip
+          analytics={analytics}
+          loading={loading}
+          activeTab={fulfillmentSourceFilter as OrderSourceTab}
+          onTabChange={nextTab =>
+            applyFilterState({
+              ...appliedFilters,
+              fulfillmentSource: nextTab,
+            })
+          }
+          datePreset={appliedFilters.datePreset}
+          onDatePresetChange={nextPreset =>
+            applyFilterState({
+              ...appliedFilters,
+              datePreset: nextPreset,
+              dateFrom: nextPreset === 'custom' ? appliedFilters.dateFrom : '',
+              dateTo: nextPreset === 'custom' ? appliedFilters.dateTo : '',
+            })
+          }
+        />
+
+        {/* Advanced Filtering Bar */}
+        <AdminOrdersFiltersBar
+          draft={draftFilters}
+          applied={appliedFilters}
+          courierOptions={COURIER_PARTNERS}
+          onDraftChange={patch => setDraftFilters(prev => ({ ...prev, ...patch }))}
+          onApply={() => applyFilterState({ ...draftFilters })}
+          onClearAll={() => applyFilterState({ ...DEFAULT_ORDERS_FILTERS })}
+          onRemoveAppliedKey={handleRemoveAppliedFilterKey}
+        />
+
+        {/* Bulk Order Management Contextual Bar */}
+        {selectedOrderNumbers.length > 0 && (
+          <div className="rounded-2xl border border-[#C8A96B]/60 bg-[#FAF3E3] px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5 text-xs">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#183D32] text-[#F8F6F0] font-bold">
+                {selectedOrderNumbers.length} selected
+              </span>
+              <span className="text-[#5C6058] font-medium">Bulk Actions:</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <select
+                aria-label="Bulk target order status"
+                value={bulkStatusTarget}
+                onChange={e =>
+                  setBulkStatusTarget(
+                    e.target.value as
+                      | 'confirmed'
+                      | 'processing'
+                      | 'packed'
+                      | 'out_for_delivery'
+                      | 'delivered'
+                  )
+                }
+                className="px-2.5 py-1.5 rounded-lg bg-white border border-[#D8C598] text-[#183D32] font-medium"
+              >
+                <option value="confirmed">Mark Confirmed</option>
+                <option value="processing">Mark Processing</option>
+                <option value="packed">Mark Packed</option>
+                <option value="out_for_delivery">Mark Out for Delivery</option>
+                <option value="delivered">Mark Delivered</option>
+              </select>
+              <button
+                type="button"
+                disabled={bulkSubmitting}
+                onClick={() => setBulkConfirmOpen(true)}
+                className="px-3 py-1.5 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer disabled:opacity-50"
+              >
+                Apply Status
+              </button>
+              <button
+                type="button"
+                onClick={handlePrintSelectedShipping}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#E9E4D9] text-[#183D32] hover:bg-[#F8F6F0] font-semibold cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5 text-[#C8A96B]" />
+                <span>Print Shipping</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkDownloadInvoices}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#E9E4D9] text-[#183D32] hover:bg-[#F8F6F0] font-semibold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#C8A96B]" />
+                <span>Invoices</span>
+              </button>
+              <button
+                type="button"
+                disabled={exportingCsv}
+                onClick={() => void handleExportOrdersCsv(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#E9E4D9] text-[#183D32] hover:bg-[#F8F6F0] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#C8A96B]" />
+                <span>Export CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedOrderNumbers([])}
+                className="px-2.5 py-1.5 rounded-lg text-[#7A7D75] hover:text-[#183D32] font-medium cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Table + Right-Side Details Panel Split */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <AdminCard className={selectedOrder ? 'lg:col-span-7 xl:col-span-8' : 'lg:col-span-12'}>
+            {fetchError ? (
+              <div className="py-12 px-6 text-center space-y-3">
+                <div className="w-11 h-11 rounded-2xl bg-[#FCECEB] border border-[#F2C3BE] flex items-center justify-center mx-auto text-[#9E3D33]">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <h4 className="font-admin-serif text-lg font-semibold text-[#183D32]">
+                  Unable to Load Orders
+                </h4>
+                <p className="text-xs text-[#888B83] max-w-sm mx-auto">{fetchError}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadOrders(appliedFilters.status, appliedFilters, page)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#183D32] text-white text-xs font-semibold cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            ) : loading ? (
               <LoadingSkeleton rows={6} />
             ) : orders.length === 0 ? (
-              <p className="text-center py-8 text-xs text-[#888B83]">No orders in this status.</p>
+              <EmptyState
+                icon={Package}
+                title="No orders found"
+                description="Try adjusting your filters or selecting a different date range."
+                action={
+                  <button
+                    type="button"
+                    onClick={() => applyFilterState({ ...DEFAULT_ORDERS_FILTERS })}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset All Filters</span>
+                  </button>
+                }
+              />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-[#E9E4D9] text-[#888B83] uppercase text-[11px]">
-                      <th className="py-2.5 pr-3">Order ID</th>
-                      <th className="py-2.5 pr-3">Customer</th>
-                      <th className="py-2.5 pr-3">Date</th>
-                      <th className="py-2.5 pr-3">Total</th>
-                      <th className="py-2.5 pr-3">Payment</th>
-                      <th className="py-2.5 pr-3">Status</th>
-                      <th className="py-2.5">Invoice</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E9E4D9]">
-                    {orders.map(ord => (
-                      <tr
-                        key={ord.id}
-                        onClick={() => selectOrder(ord)}
-                        className={`cursor-pointer transition-colors ${selectedOrder?.id === ord.id ? 'bg-[#FAF3E3]' : 'hover:bg-[#F8F6F0]'
-                          }`}
-                      >
-                        <td className="py-3 pr-3 font-bold text-[#183D32]">
-                          <div>#{ord.orderNumber}</div>
-                          <span
-                            className={`inline-flex items-center text-[10px] px-1.5 py-0.5 rounded-md font-semibold mt-0.5 mr-1 ${
-                              (ord.fulfillmentSource || 'SURAT') === 'NON_SURAT'
-                                ? 'bg-[#FAF3E3] text-[#8F6C2B] border border-[#E8D5A7]'
-                                : 'bg-[#E7F3EE] text-[#183D32] border border-[#B7DEC9]'
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[#E9E4D9] text-[#888B83] uppercase text-[10px] tracking-wider">
+                        <th className="py-2.5 pr-2 w-8">
+                          <input
+                            type="checkbox"
+                            aria-label="Select all orders on this page"
+                            checked={allVisibleSelected}
+                            onChange={toggleSelectAllVisible}
+                            className="rounded border-[#CFC9BA] text-[#183D32] focus:ring-[#183D32] cursor-pointer"
+                          />
+                        </th>
+                        <th className="py-2.5 pr-3">Order ID</th>
+                        <th className="py-2.5 pr-3">Customer</th>
+                        <th className="py-2.5 pr-3">Location</th>
+                        <th className="py-2.5 pr-3">Date</th>
+                        <th className="py-2.5 pr-3">Source</th>
+                        <th className="py-2.5 pr-3">Payment</th>
+                        <th className="py-2.5 pr-3">Amount</th>
+                        <th className="py-2.5 pr-3">Status</th>
+                        <th className="py-2.5 pr-3">Courier</th>
+                        <th className="py-2.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EFECE4]">
+                      {orders.map(ord => {
+                        const ordSrc = (ord.fulfillmentSource || 'SURAT') as 'SURAT' | 'NON_SURAT';
+                        const isNonSurat = ordSrc === 'NON_SURAT';
+                        const locCity = ord.deliveryAddressObj?.city || ord.shippingCity || '';
+                        const locState = ord.deliveryAddressObj?.state || ord.shippingState || '';
+                        const locText = [locCity, locState].filter(Boolean).join(', ') || '—';
+                        const isMenuOpen = openRowMenuId === ord.orderNumber;
+                        const isSelectedRow = selectedOrder?.id === ord.id;
+
+                        return (
+                          <tr
+                            key={ord.id}
+                            onClick={() => selectOrder(ord)}
+                            className={`cursor-pointer transition-colors ${
+                              isSelectedRow ? 'bg-[#FAF3E3]/80' : 'hover:bg-[#F8F6F0]/90'
                             }`}
                           >
-                            {ord.fulfillmentSource || 'SURAT'}
-                          </span>
-                          {ord.orderSource && ord.orderSource !== 'online' && (
-                            <span className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md font-semibold mt-0.5 ${ord.orderSource === 'whatsapp'
-                              ? 'bg-[#E7F6ED] text-[#128C7E]'
-                              : ord.orderSource === 'phone'
-                                ? 'bg-[#EBF5FB] text-[#2980B9]'
-                                : 'bg-[#FAF3E3] text-[#C8A96B]'
-                              }`}>
-                              {ord.orderSource === 'whatsapp' ? <MessageCircle className="w-2.5 h-2.5" /> : <Phone className="w-2.5 h-2.5" />}
-                              <span className="capitalize">{ord.orderSource}</span>
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 pr-3">
-                          <div className="font-medium text-[#252923]">{ord.customerObj.name}</div>
-                          <div className="text-[11px] text-[#888B83]">{ord.shipment ? ord.shipment.courierPartner : 'Unshipped'}</div>
-                        </td>
-                        <td className="py-3 pr-3 text-[#888B83]">
-                          {new Date(ord.createdAt).toLocaleDateString('en-IN')}
-                        </td>
-                        <td className="py-3 pr-3 font-bold text-[#183D32] tabular-nums">
-                          {formatINR(ord.totalAmount)}
-                        </td>
-                        <td className="py-3 pr-3">
-                          <StatusBadge status={ord.paymentStatus} />
-                        </td>
-                        <td className="py-3 pr-3">
-                          <StatusBadge status={ord.status === 'placed' ? 'pending' : ord.status} />
-                        </td>
-                        <td className="py-3 flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPdfPreview({
-                                title: `Invoice #${ord.orderNumber}`,
-                                subtitle: `${ord.customerObj?.name || ord.customerObj?.email || 'Order Invoice'}`,
-                                url: `/api/admin/orders/${encodeURIComponent(ord.orderNumber)}/invoice.pdf`,
-                              })
-                            }
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white cursor-pointer"
-                            title="View PDF Invoice in Portal"
-                          >
-                            <Eye className="w-3 h-3 text-[#C8A96B]" />
-                            <span>View</span>
-                          </button>
-                          <a
-                            href={`/api/admin/orders/${encodeURIComponent(ord.orderNumber)}/invoice.pdf`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F8F6F0] hover:bg-[#183D32] text-[#183D32] hover:text-white border border-[#E9E4D9]"
-                            title="Download PDF Invoice"
-                          >
-                            <Download className="w-3 h-3" />
-                          </a>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                            <td className="py-3 pr-2 align-top" onClick={e => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                aria-label={`Select order #${ord.orderNumber}`}
+                                checked={selectedOrderNumbers.includes(ord.orderNumber)}
+                                onChange={() => toggleSelectOrder(ord.orderNumber)}
+                                className="rounded border-[#CFC9BA] text-[#183D32] focus:ring-[#183D32] cursor-pointer mt-0.5"
+                              />
+                            </td>
+
+                            <td className="py-3 pr-3 align-top">
+                              <div className="font-bold text-[#183D32] whitespace-nowrap">
+                                #{ord.orderNumber}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1 mt-1">
+                                {ord.orderSource && ord.orderSource !== 'online' && (
+                                  <span
+                                    className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md font-semibold ${
+                                      ord.orderSource === 'whatsapp'
+                                        ? 'bg-[#E7F6ED] text-[#128C7E]'
+                                        : ord.orderSource === 'phone'
+                                          ? 'bg-[#EBF5FB] text-[#2980B9]'
+                                          : 'bg-[#FAF3E3] text-[#8F6C2B]'
+                                    }`}
+                                  >
+                                    {ord.orderSource === 'whatsapp' ? (
+                                      <MessageCircle className="w-2.5 h-2.5" />
+                                    ) : (
+                                      <Phone className="w-2.5 h-2.5" />
+                                    )}
+                                    <span className="capitalize">{ord.orderSource}</span>
+                                  </span>
+                                )}
+                                {(ord.items?.length || 0) > 0 && (
+                                  <span className="text-[10px] text-[#888B83]">
+                                    {ord.items.length} item{ord.items.length === 1 ? '' : 's'}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            <td className="py-3 pr-3 align-top min-w-[140px]">
+                              <div className="font-semibold text-[#252923] flex items-center gap-1.5">
+                                <span className="truncate max-w-[140px]">
+                                  {ord.customerObj?.name || 'Patron'}
+                                </span>
+                                {(ord.customerTotalOrders || 0) > 1 && (
+                                  <span
+                                    className="text-[9px] px-1.5 py-0.2 rounded-full bg-[#EFECE4] text-[#5C6058] font-semibold"
+                                    title={`${ord.customerTotalOrders} total orders`}
+                                  >
+                                    Repeat
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-[#888B83] truncate max-w-[160px]">
+                                {ord.customerObj?.phone || ord.customerObj?.email || '—'}
+                              </div>
+                            </td>
+
+                            <td className="py-3 pr-3 align-top min-w-[125px]">
+                              <div className="text-[#252923] font-medium truncate max-w-[150px]">
+                                {locText}
+                              </div>
+                              {ord.deliveryAddressObj?.pincode && (
+                                <div className="text-[10px] text-[#888B83]">
+                                  PIN {ord.deliveryAddressObj.pincode}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-3 pr-3 align-top text-[#6F746C] whitespace-nowrap">
+                              <div>{new Date(ord.createdAt).toLocaleDateString('en-IN')}</div>
+                              <div className="text-[10px] text-[#9A9D94]">
+                                {new Date(ord.createdAt).toLocaleTimeString('en-IN', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </div>
+                            </td>
+
+                            <td className="py-3 pr-3 align-top whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold border ${
+                                  isNonSurat
+                                    ? 'bg-[#EEF3F8] text-[#2B4C6F] border-[#CAD7E6]'
+                                    : 'bg-[#E7F3EE] text-[#183D32] border-[#B7DEC9]'
+                                }`}
+                              >
+                                <MapPin className="w-2.5 h-2.5" />
+                                <span>{isNonSurat ? 'Non-Surat' : 'Surat'}</span>
+                              </span>
+                            </td>
+
+                            <td className="py-3 pr-3 align-top whitespace-nowrap">
+                              <StatusBadge status={ord.paymentStatus} />
+                            </td>
+
+                            <td className="py-3 pr-3 align-top whitespace-nowrap">
+                              <div className="font-bold text-[#183D32] tabular-nums">
+                                {formatINR(ord.totalAmount)}
+                              </div>
+                              {Number(ord.shippingCharge || 0) > 0 && (
+                                <div className="text-[10px] text-[#888B83]">
+                                  incl. {formatINR(ord.shippingCharge)} ship
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-3 pr-3 align-top whitespace-nowrap">
+                              <StatusBadge
+                                status={ord.status === 'placed' ? 'pending' : ord.status}
+                              />
+                            </td>
+
+                            <td className="py-3 pr-3 align-top whitespace-nowrap">
+                              {ord.shipment?.courierPartner ? (
+                                <div>
+                                  <div className="font-medium text-[#252923]">
+                                    {ord.shipment.courierPartner}
+                                  </div>
+                                  {ord.shipment.trackingNumber && (
+                                    <div className="text-[10px] font-mono text-[#7A7D75] truncate max-w-[110px]">
+                                      {ord.shipment.trackingNumber}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-[#9A9D94]">—</span>
+                              )}
+                            </td>
+
+                            <td
+                              className="py-3 align-top text-right whitespace-nowrap relative"
+                              onClick={e => e.stopPropagation()}
+                            >
+                              <div className="inline-flex items-center justify-end gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => selectOrder(ord)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E7F3EE] hover:bg-[#183D32] text-[#183D32] hover:text-white border border-[#B7DEC9] text-[11px] font-semibold cursor-pointer transition-colors"
+                                  title="Inspect order and tracking timeline"
+                                >
+                                  <Truck className="w-3 h-3" />
+                                  <span>Track</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPdfPreview({
+                                      title: `Invoice #${ord.orderNumber}`,
+                                      subtitle: `${ord.customerObj?.name || ord.customerObj?.email || 'Order Invoice'}`,
+                                      url: `/api/admin/orders/${encodeURIComponent(ord.orderNumber)}/invoice.pdf`,
+                                    })
+                                  }
+                                  className="p-1.5 rounded-lg bg-[#F8F6F0] hover:bg-[#183D32] text-[#183D32] hover:text-white border border-[#E9E4D9] cursor-pointer transition-colors"
+                                  title="View PDF Invoice"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenRowMenuId(isMenuOpen ? null : ord.orderNumber)
+                                  }
+                                  className="p-1.5 rounded-lg bg-white hover:bg-[#F8F6F0] text-[#5C6058] border border-[#E9E4D9] cursor-pointer"
+                                  title="More actions"
+                                >
+                                  <MoreVertical className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+
+                              {isMenuOpen && (
+                                <div className="absolute right-0 top-10 z-30 w-44 rounded-xl bg-white border border-[#E9E4D9] shadow-lg py-1 text-left text-xs">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenRowMenuId(null);
+                                      selectOrder(ord);
+                                    }}
+                                    className="w-full px-3 py-1.5 hover:bg-[#F8F6F0] flex items-center gap-2 text-[#183D32] cursor-pointer"
+                                  >
+                                    <Eye className="w-3.5 h-3.5 text-[#C8A96B]" />
+                                    <span>View Order Details</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenRowMenuId(null);
+                                      selectOrder(ord);
+                                      void handleRefreshSingleOrderTracking(ord.orderNumber);
+                                    }}
+                                    className="w-full px-3 py-1.5 hover:bg-[#F8F6F0] flex items-center gap-2 text-[#183D32] cursor-pointer"
+                                  >
+                                    <RefreshCw className="w-3.5 h-3.5 text-[#C8A96B]" />
+                                    <span>Refresh Tracking</span>
+                                  </button>
+                                  {ord.status !== 'cancelled' && String(ord.status) !== 'returned' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenRowMenuId(null);
+                                        openDispatchModal(ord, Boolean(ord.shipment));
+                                      }}
+                                      className="w-full px-3 py-1.5 hover:bg-[#F8F6F0] flex items-center gap-2 text-[#183D32] cursor-pointer"
+                                    >
+                                      <Truck className="w-3.5 h-3.5 text-[#C8A96B]" />
+                                      <span>
+                                        {ord.shipment ? 'Edit Courier / AWB' : 'Dispatch Order'}
+                                      </span>
+                                    </button>
+                                  )}
+                                  <a
+                                    href={toApiUrl(
+                                      `/api/admin/orders/${encodeURIComponent(ord.orderNumber)}/invoice.pdf`
+                                    )}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={() => setOpenRowMenuId(null)}
+                                    className="w-full px-3 py-1.5 hover:bg-[#F8F6F0] flex items-center gap-2 text-[#183D32]"
+                                  >
+                                    <Download className="w-3.5 h-3.5 text-[#C8A96B]" />
+                                    <span>Download Invoice PDF</span>
+                                  </a>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <PaginationBar
+                  page={pagination.page}
+                  totalPages={pagination.totalPages}
+                  totalItems={pagination.total}
+                  onPageChange={p => setPage(p)}
+                />
+              </>
             )}
           </AdminCard>
 
-          {/* Detail Inspector */}
-          <div className="lg:col-span-5">
-            {selectedOrder ? (
-              <AdminCard className="space-y-4 sticky top-20">
-                <div className="flex items-start justify-between border-b border-[#E9E4D9] pb-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-admin-serif text-xl font-semibold text-[#183D32]">
-                        #{selectedOrder.orderNumber}
-                      </h3>
-                      <StatusBadge
-                        status={`Source: ${selectedOrder.fulfillmentSource || 'SURAT'}`}
-                        tone={(selectedOrder.fulfillmentSource || 'SURAT') === 'NON_SURAT' ? 'gold' : 'emerald'}
-                      />
-                      {isSelectedManual ? (
-                        <span className="inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full font-bold bg-[#183D32] text-[#C8A96B] border border-[#C8A96B]/50 shadow-sm">
-                          {selectedOrder.orderSource === 'whatsapp' ? (
-                            <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" />
-                          ) : selectedOrder.orderSource === 'phone' ? (
-                            <Phone className="w-3.5 h-3.5 text-[#3498DB]" />
-                          ) : (
-                            <User className="w-3.5 h-3.5 text-[#C8A96B]" />
-                          )}
-                          <span>Manual Order • {selectedOrder.orderSource.toUpperCase()}</span>
-                        </span>
-                      ) : (
-                        selectedOrder.orderSource && selectedOrder.orderSource !== 'online' && (
-                          <span className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-semibold ${selectedOrder.orderSource === 'whatsapp'
-                            ? 'bg-[#E7F6ED] text-[#128C7E]'
-                            : selectedOrder.orderSource === 'phone'
-                              ? 'bg-[#EBF5FB] text-[#2980B9]'
-                              : 'bg-[#FAF3E3] text-[#C8A96B]'
-                            }`}>
-                            {selectedOrder.orderSource === 'whatsapp' ? <MessageCircle className="w-3 h-3" /> : <Phone className="w-3 h-3" />}
-                            <span className="capitalize">{selectedOrder.orderSource}</span>
-                          </span>
-                        )
-                      )}
-                    </div>
-                    <div className="text-xs text-[#888B83]">
-                      {selectedOrder.customerObj?.name || 'Patron'} • {selectedOrder.customerObj?.phone || selectedOrder.customerObj?.email || ''}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPdfPreview({
-                          title: `Invoice #${selectedOrder.orderNumber}`,
-                          subtitle: selectedOrder.customerObj?.email || '',
-                          url: `/api/admin/orders/${encodeURIComponent(selectedOrder.orderNumber)}/invoice.pdf`,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white text-xs font-semibold cursor-pointer"
-                      title="View PDF Invoice"
-                    >
-                      <Eye className="w-3.5 h-3.5 text-[#C8A96B]" />
-                      <span>View PDF</span>
-                    </button>
-                    <a
-                      href={`/api/admin/orders/${encodeURIComponent(selectedOrder.orderNumber)}/invoice.pdf`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="p-2 rounded-lg bg-[#F8F6F0] border border-[#E9E4D9] text-[#183D32]"
-                      title="Download PDF Invoice"
-                    >
-                      <Download className="w-4 h-4" />
-                    </a>
-                    <button
-                      onClick={() => window.print()}
-                      className="p-2 rounded-lg bg-[#F8F6F0] border border-[#E9E4D9] text-[#183D32] cursor-pointer"
-                      title="Print Order"
-                    >
-                      <Printer className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Action Pills */}
-                {isSelectedManual ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {selectedOrder.status !== 'delivered' && selectedOrder.status !== 'completed' && selectedOrder.status !== 'cancelled' && selectedOrder.status !== 'returned' && (
-                      <button
-                        type="button"
-                        onClick={() => openEditManualModal(selectedOrder)}
-                        className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-[#183D32] text-white hover:bg-[#245746] transition-colors cursor-pointer inline-flex items-center gap-1.5 shadow-sm"
-                      >
-                        <Edit3 className="w-3.5 h-3.5 text-[#C8A96B]" />
-                        <span>Edit Manual Order</span>
-                      </button>
-                    )}
-                    {!['cancelled', 'returned'].includes(selectedOrder.status) && (
-                      <button
-                        type="button"
-                        onClick={() => handleStatusUpdate(selectedOrder.orderNumber, 'cancelled', 'Cancelled by admin')}
-                        className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-[#FCECEB] text-[#C65B50] hover:bg-red-100 transition-colors cursor-pointer inline-flex items-center gap-1"
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                        <span>Cancel</span>
-                      </button>
-                    )}
-                    {selectedOrder.refundStatus !== 'refunded' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRefundModalOrder(selectedOrder);
-                          setRefundAmount(String(selectedOrder.totalAmount));
-                          setRefundRef('');
-                          setRefundVerified(false);
-                        }}
-                        className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-[#F8F6F0] border border-[#E9E4D9] text-[#252923] hover:bg-[#E9E4D9] transition-colors cursor-pointer inline-flex items-center gap-1"
-                      >
-                        <IndianRupee className="w-3.5 h-3.5 text-[#C8A96B]" />
-                        <span>Refund</span>
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {selectedOrder.status === 'placed' && (
-                      <button
-                        onClick={() => handleConfirmOrder(selectedOrder.orderNumber)}
-                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#183D32] text-white cursor-pointer"
-                      >
-                        Confirm Order
-                      </button>
-                    )}
-                    {selectedOrder.status === 'confirmed' && (
-                      <button
-                        onClick={() => handleStatusUpdate(selectedOrder.orderNumber, 'processing', 'Preparing batch')}
-                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#F8F6F0] border border-[#E9E4D9] text-[#183D32] cursor-pointer"
-                      >
-                        Processing
-                      </button>
-                    )}
-                    {['confirmed', 'processing'].includes(selectedOrder.status) && (
-                      <button
-                        onClick={() => handleStatusUpdate(selectedOrder.orderNumber, 'packed', 'Vacuum packed')}
-                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#F8F6F0] border border-[#E9E4D9] text-[#183D32] cursor-pointer"
-                      >
-                        Mark Packed
-                      </button>
-                    )}
-                    {['placed', 'confirmed', 'processing', 'packed'].includes(selectedOrder.status) && (
-                      <button
-                        onClick={() => openDispatchModal(selectedOrder, false)}
-                        className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-[#C8A96B] text-[#183D32] cursor-pointer inline-flex items-center gap-1"
-                      >
-                        <Truck className="w-3.5 h-3.5" />
-                        <span>Mark as Dispatched</span>
-                      </button>
-                    )}
-                    {selectedOrder.shipment && (
-                      <button
-                        onClick={() => openDispatchModal(selectedOrder, true)}
-                        className="px-3 py-1.5 rounded-xl text-xs font-medium bg-[#F8F6F0] border border-[#E9E4D9] text-[#183D32] cursor-pointer inline-flex items-center gap-1"
-                      >
-                        <Edit3 className="w-3 h-3" />
-                        <span>Edit Courier</span>
-                      </button>
-                    )}
-                    {selectedOrder.status === 'dispatched' && (
-                      <button
-                        onClick={() => handleStatusUpdate(selectedOrder.orderNumber, 'out_for_delivery', 'Out for delivery')}
-                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#245746] text-white cursor-pointer"
-                      >
-                        Out for Delivery
-                      </button>
-                    )}
-                    {['dispatched', 'out_for_delivery'].includes(selectedOrder.status) && (
-                      <button
-                        onClick={() => handleStatusUpdate(selectedOrder.orderNumber, 'delivered', 'Delivered')}
-                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#183D32] text-white cursor-pointer"
-                      >
-                        Mark Delivered
-                      </button>
-                    )}
-                    {selectedOrder.status === 'delivered' && (
-                      <button
-                        onClick={() => setReturnModalOrder(selectedOrder)}
-                        className="px-3 py-1.5 rounded-xl text-xs font-medium bg-[#FCECEB] text-[#C65B50] cursor-pointer inline-flex items-center gap-1"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        <span>Process Return</span>
-                      </button>
-                    )}
-                    {!['delivered', 'cancelled', 'returned'].includes(selectedOrder.status) && (
-                      <button
-                        onClick={() => handleStatusUpdate(selectedOrder.orderNumber, 'cancelled', 'Cancelled by admin')}
-                        className="px-3 py-1.5 rounded-xl text-xs font-medium bg-[#FCECEB] text-[#C65B50] cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    )}
-                    {selectedOrder.refundStatus !== 'refunded' && (
-                      <button
-                        onClick={() => {
-                          setRefundModalOrder(selectedOrder);
-                          setRefundAmount(String(selectedOrder.totalAmount));
-                          setRefundRef('');
-                          setRefundVerified(false);
-                        }}
-                        className="px-3 py-1.5 rounded-xl text-xs font-medium bg-[#F8F6F0] border border-[#E9E4D9] text-[#252923] cursor-pointer inline-flex items-center gap-1"
-                      >
-                        <IndianRupee className="w-3 h-3" />
-                        <span>Refund</span>
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {/* Payment Status Control & Proof */}
-                <div className="space-y-2.5 p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-[#252923]">Payment Status ({selectedOrder.paymentMethod})</span>
-                    <select
-                      value={selectedOrder.paymentStatus}
-                      onChange={e => handlePaymentStatusUpdate(selectedOrder.orderNumber, e.target.value)}
-                      className="px-2.5 py-1 rounded-lg bg-white border border-[#E9E4D9] font-semibold text-[#183D32]"
-                    >
-                      <option value="pending">Pending</option>
-                      <option value="cod">COD</option>
-                      <option value="paid">Paid</option>
-                      <option value="refund_pending">Refund Pending</option>
-                      <option value="refunded">Refunded</option>
-                    </select>
-                  </div>
-
-                  {selectedOrder.paymentReference && (
-                    <div className="text-[11px] text-[#5C6058] flex items-center justify-between">
-                      <span className="font-semibold text-[#183D32]">UTR / Ref:</span>
-                      <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-[#E9E4D9]">{selectedOrder.paymentReference}</span>
-                    </div>
-                  )}
-
-                  {/* Payment Proof Section - With upload/replace at any time, even after invoice generation */}
-                  <div className="pt-2 border-t border-[#E9E4D9]/80 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-[#183D32] flex items-center gap-1">
-                        <CreditCard className="w-3.5 h-3.5 text-[#C8A96B]" />
-                        <span>Payment Screenshot / Receipt</span>
-                      </span>
-                      {selectedOrder.paymentScreenshotUrl && (
-                        <a
-                          href={selectedOrder.paymentScreenshotUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-[#183D32] hover:text-[#C8A96B] font-semibold underline"
-                        >
-                          <Eye className="w-3 h-3" />
-                          <span>View Proof</span>
-                        </a>
-                      )}
-                    </div>
-
-                    {selectedOrder.paymentScreenshotUrl ? (
-                      <div className="flex items-center justify-between gap-2 p-2 bg-white rounded-lg border border-[#C8A96B]/50">
-                        <div className="flex items-center gap-2">
-                          <img
-                            src={selectedOrder.paymentScreenshotUrl}
-                            alt="Payment Proof"
-                            className="w-10 h-10 object-cover rounded-md border border-[#E9E4D9]"
-                          />
-                          <div>
-                            <div className="font-semibold text-[#183D32] text-[11px]">Payment Proof Attached</div>
-                            <div className="text-[10px] text-[#888B83]">Uploaded receipt on file</div>
-                          </div>
-                        </div>
-                        <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#F8F6F0] hover:bg-[#E9E4D9] text-[#183D32] text-[11px] font-medium cursor-pointer border border-[#E9E4D9] transition">
-                          <UploadCloud className="w-3 h-3 text-[#C8A96B]" />
-                          <span>{uploadingInspectorProof ? 'Uploading...' : 'Replace'}</span>
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp,application/pdf"
-                            disabled={uploadingInspectorProof}
-                            onChange={handleInspectorProofUpload}
-                            className="hidden"
-                          />
-                        </label>
-                      </div>
-                    ) : (
-                      <div className="flex items-center justify-between gap-2 p-2 bg-white rounded-lg border border-dashed border-[#E9E4D9]">
-                        <div className="text-[11px] text-[#888B83]">No payment screenshot attached yet.</div>
-                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white text-[11px] font-semibold cursor-pointer transition shadow-sm">
-                          <UploadCloud className="w-3.5 h-3.5 text-[#C8A96B]" />
-                          <span>{uploadingInspectorProof ? 'Uploading...' : 'Upload Screenshot'}</span>
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp,application/pdf"
-                            disabled={uploadingInspectorProof}
-                            onChange={handleInspectorProofUpload}
-                            className="hidden"
-                          />
-                        </label>
-                      </div>
-                    )}
-                  </div>
-
-                  {selectedOrder.paymentStatus !== 'paid' && selectedOrder.paymentStatus !== 'refunded' && !['cancelled', 'returned'].includes(selectedOrder.status) && (
-                    <div className="pt-2 border-t border-[#E9E4D9]/80 space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-semibold text-[#8F6C2B] flex items-center gap-1">
-                          <CreditCard className="w-3.5 h-3.5 text-[#8F6C2B]" />
-                          <span>Payment Request Reminder</span>
-                        </span>
-                        {selectedOrder.lastPaymentReminderSentAt && (
-                          <span className="text-[10px] text-[#888B83]">
-                            Last sent: {new Date(selectedOrder.lastPaymentReminderSentAt).toLocaleDateString('en-IN')}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleSendSingleOrderReminder(selectedOrder.orderNumber)}
-                          disabled={sendingReminders}
-                          className="flex-1 py-1.5 px-3 rounded-lg bg-[#8F6C2B] hover:bg-[#735520] text-white text-[11px] font-semibold cursor-pointer transition flex items-center justify-center gap-1.5 shadow-2xs disabled:opacity-50"
-                        >
-                          <Send className="w-3 h-3 text-[#E9E4D9]" />
-                          <span>{sendingReminders ? 'Sending...' : 'Send Payment Request Email'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handlePreviewOrderReminder(selectedOrder.orderNumber)}
-                          disabled={reminderPreviewLoading}
-                          className="py-1.5 px-2.5 rounded-lg bg-white border border-[#C8A96B] hover:bg-[#FAF8F5] text-[#183D32] text-[11px] font-medium cursor-pointer transition flex items-center gap-1 disabled:opacity-50"
-                          title="Preview Branded Email with Item Breakdown"
-                        >
-                          <Eye className="w-3 h-3 text-[#C8A96B]" />
-                          <span>Preview</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Address & Items */}
-                <div className="text-xs space-y-1">
-                  <div className="font-semibold text-[#183D32]">Delivery Address</div>
-                  <div className="text-[#5C6058]">
-                    {selectedOrder.deliveryAddressObj.fullName} ({selectedOrder.deliveryAddressObj.mobileNumber})
-                  </div>
-                  <div className="text-[#888B83]">
-                    {selectedOrder.deliveryAddressObj.deliveryAddress}, {selectedOrder.deliveryAddressObj.city},{' '}
-                    {selectedOrder.deliveryAddressObj.state} - {selectedOrder.deliveryAddressObj.pincode}
-                  </div>
-                </div>
-
-                <div className="text-xs space-y-1.5 border-t border-[#E9E4D9] pt-3">
-                  {selectedOrder.items.map((it: any) => (
-                    <div key={it.id} className="flex justify-between">
-                      <span>
-                        {it.productName} (
-                        {it.weightLabel
-                          ? `${it.quantity} × ${it.weightLabel}`
-                          : `${it.quantity} ${it.unit === 'gram' ? 'g' : it.unit === 'ml' ? 'ml' : it.unit === 'piece' ? 'pc' : 'kg'}`}
-                        )
-                      </span>
-                      <span className="font-semibold text-[#183D32]">{formatINR(it.subtotal)}</span>
-                    </div>
-                  ))}
-                  <div className="flex justify-between text-[#888B83] pt-1">
-                    <span>Shipping / Tax / Discount</span>
-                    <span>+{formatINR(selectedOrder.shippingCharge)} / +{formatINR(selectedOrder.taxAmount)} / -{formatINR(selectedOrder.discountAmount)}</span>
-                  </div>
-                  <div className="flex justify-between font-bold text-sm text-[#183D32] pt-1 border-t border-[#E9E4D9]">
-                    <span>Final Total</span>
-                    <span>{formatINR(selectedOrder.totalAmount)}</span>
-                  </div>
-                </div>
-
-                {/* Internal Order Notes */}
-                <div className="space-y-1.5 pt-2 border-t border-[#E9E4D9] text-xs">
-                  <div className="font-semibold text-[#183D32] flex items-center gap-1">
-                    <FileText className="w-3.5 h-3.5" />
-                    <span>Internal Order Notes</span>
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={internalNotesDraft}
-                      onChange={e => setInternalNotesDraft(e.target.value)}
-                      placeholder="Private staff notes..."
-                      className="flex-1 px-3 py-1.5 rounded-lg bg-[#F8F6F0] border border-[#E9E4D9]"
-                    />
-                    <button
-                      onClick={handleSaveNotes}
-                      className="px-3 py-1.5 rounded-lg bg-[#183D32] text-white font-semibold cursor-pointer"
-                    >
-                      Save
-                    </button>
-                  </div>
-                </div>
-
-                {/* Triggered Email Logs */}
-                <div className="space-y-1.5 pt-2 border-t border-[#E9E4D9] text-xs">
-                  <div className="font-semibold text-[#183D32] flex items-center gap-1">
-                    <Mail className="w-3.5 h-3.5 text-[#C8A96B]" />
-                    <span>Automated Emails ({selectedOrder.emailLogs?.length || 0})</span>
-                  </div>
-                  <div className="max-h-36 overflow-y-auto space-y-1.5">
-                    {(selectedOrder.emailLogs || []).map((log: any) => (
-                      <div key={log.id} className="p-2 rounded-lg bg-[#F8F6F0] border border-[#E9E4D9] flex items-center justify-between gap-2">
-                        <span className="capitalize font-medium">{log.emailType.replace(/_/g, ' ')}</span>
-                        <div className="flex items-center gap-2">
-                          <StatusBadge status={log.status} />
-                          {log.previewUrl && (
-                            <a href={log.previewUrl} target="_blank" rel="noopener noreferrer" className="text-[#245746]">
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </AdminCard>
-            ) : (
-              <AdminCard className="text-center py-12 text-xs text-[#888B83]">
-                <Package className="w-8 h-8 mx-auto text-[#C8A96B] mb-2" />
-                Select an order row to manage status, payments, courier AWB, internal notes, and invoices.
-              </AdminCard>
-            )}
-          </div>
+          {/* Right-Side Order Details Panel */}
+          {selectedOrder && (
+            <div className="lg:col-span-5 xl:col-span-4">
+              <AdminOrderDetailsPanel
+                order={selectedOrder}
+                internalNotesDraft={internalNotesDraft}
+                onInternalNotesChange={setInternalNotesDraft}
+                onSaveNotes={handleSaveNotes}
+                onClose={() => setSelectedOrder(null)}
+                onConfirmOrder={handleConfirmOrder}
+                onStatusUpdate={handleStatusUpdate}
+                onPaymentStatusUpdate={handlePaymentStatusUpdate}
+                onOpenDispatchModal={openDispatchModal}
+                onOpenEditManualModal={openEditManualModal}
+                onOpenReturnModal={setReturnModalOrder}
+                onOpenRefundModal={ord => {
+                  setRefundModalOrder(ord);
+                  setRefundAmount(String(ord.totalAmount));
+                  setRefundRef('');
+                  setRefundVerified(false);
+                }}
+                onOpenPdfPreview={(title, subtitle, url) =>
+                  setPdfPreview({ title, subtitle, url })
+                }
+                onUploadProof={handleInspectorProofUpload}
+                uploadingProof={uploadingInspectorProof}
+                onSendReminder={handleSendSingleOrderReminder}
+                sendingReminders={sendingReminders}
+                onPreviewReminder={handlePreviewOrderReminder}
+                reminderPreviewLoading={reminderPreviewLoading}
+                onRefreshTracking={handleRefreshSingleOrderTracking}
+                refreshingTracking={refreshingTracking}
+              />
+            </div>
+          )}
         </div>
+
+        {/* Bulk Status Confirmation Modal */}
+        <ConfirmDialog
+          open={bulkConfirmOpen}
+          danger={false}
+          title="Confirm Bulk Order Status Update"
+          message={`Update ${selectedOrderNumbers.length} selected order(s) to "${bulkStatusTarget.replace(/_/g, ' ')}"? Payment statuses and inventory allocations remain untouched; ineligible orders will be skipped safely.`}
+          confirmLabel={bulkSubmitting ? 'Updating...' : 'Apply Status Update'}
+          onConfirm={() => void handleBulkStatusConfirm()}
+          onCancel={() => setBulkConfirmOpen(false)}
+        />
 
         {/* Dispatch Modal */}
         <AdminModal

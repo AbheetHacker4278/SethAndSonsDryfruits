@@ -65,6 +65,18 @@ import { AppConfig } from '../config.ts';
 import { ctaButtonHtml, wrapInBrandEmailLayout } from '../emails/brandLayout.ts';
 import { hydrateOrder } from './orders.ts';
 import { invalidatePublicCache, parseProductRow } from './public.ts';
+import {
+  buildSalesExportPayload,
+  compareTwoDatesPnl,
+  getDailyPnlReport,
+  getHistoricalPnlReport,
+} from '../utils/salesPnlAnalytics.ts';
+import {
+  buildProductPerformanceExport,
+  compareProductsPerformance,
+  getIndividualProductPerformance,
+  getProductPerformanceReport,
+} from '../utils/productPerformanceAnalytics.ts';
 
 function makeUploader(allowPdf = false) {
   return multer({
@@ -5510,6 +5522,180 @@ export function createAdminErpRouter(
     const from = typeof req.query.from === 'string' && req.query.from ? req.query.from : undefined;
     const to = typeof req.query.to === 'string' && req.query.to ? req.query.to : undefined;
     res.json({ summary: await computeFinanceMetrics(from, to) });
+  });
+
+  const salesFilterQuerySchema = z.object({
+    scope: z.enum(['all_time', 'period']).optional(),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+    fulfillmentSource: z.string().optional(),
+    paymentStatus: z.string().optional(),
+    orderStatus: z.string().optional(),
+    productId: z.string().optional(),
+    category: z.string().optional(),
+    customerQuery: z.string().max(120).optional(),
+    city: z.string().max(100).optional(),
+    state: z.string().max(100).optional(),
+    region: z.string().max(100).optional(),
+    search: z.string().max(120).optional(),
+  });
+
+  const cleanOptionalQuery = (q: Record<string, unknown>) => {
+    const out: Record<string, string | undefined> = {};
+    for (const [k, v] of Object.entries(q)) {
+      if (typeof v === 'string' && v.trim() !== '') out[k] = v.trim();
+    }
+    return out;
+  };
+
+  router.get('/sales/daily-pnl', requirePermission('sales'), async (req, res) => {
+    const parsed = salesFilterQuerySchema.safeParse(cleanOptionalQuery(req.query as Record<string, unknown>));
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid sales filter parameters.' });
+      return;
+    }
+    res.json(await getDailyPnlReport(db, parsed.data));
+  });
+
+  router.get('/sales/historical-pnl', requirePermission('sales'), async (req, res) => {
+    const parsed = salesFilterQuerySchema.safeParse(cleanOptionalQuery(req.query as Record<string, unknown>));
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid historical P&L filter parameters.' });
+      return;
+    }
+    res.json(await getHistoricalPnlReport(db, parsed.data));
+  });
+
+  router.get('/sales/compare-days', requirePermission('sales'), async (req, res) => {
+    const dateA = typeof req.query.dateA === 'string' ? req.query.dateA.trim() : '';
+    const dateB = typeof req.query.dateB === 'string' ? req.query.dateB.trim() : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateA) || !/^\d{4}-\d{2}-\d{2}$/.test(dateB)) {
+      res.status(400).json({ error: 'Both dateA and dateB (YYYY-MM-DD) are required.' });
+      return;
+    }
+    const parsed = salesFilterQuerySchema.safeParse(cleanOptionalQuery(req.query as Record<string, unknown>));
+    res.json(await compareTwoDatesPnl(db, dateA, dateB, parsed.success ? parsed.data : {}));
+  });
+
+  router.get('/sales/export', requirePermission('sales'), async (req, res) => {
+    const typeRaw = String(req.query.exportType || 'daily_pnl');
+    const format = String(req.query.format || 'csv').toLowerCase();
+    const allowedTypes = ['daily_pnl', 'historical_pnl', 'daily_products', 'daily_customers', 'daily_regions'] as const;
+    const exportType = (allowedTypes as readonly string[]).includes(typeRaw)
+      ? (typeRaw as (typeof allowedTypes)[number])
+      : 'daily_pnl';
+
+    const parsed = salesFilterQuerySchema.safeParse(cleanOptionalQuery(req.query as Record<string, unknown>));
+    const payload = await buildSalesExportPayload(db, exportType, parsed.success ? parsed.data : {});
+
+    if (format === 'pdf') {
+      const buf = await generatePdfBuffer(payload.report);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${payload.filenameBase}.pdf"`);
+      res.send(buf);
+      return;
+    }
+
+    if (format === 'xlsx' || format === 'excel') {
+      const buf = await generateExcelBuffer(payload.report);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${payload.filenameBase}.xlsx"`);
+      res.send(buf);
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${payload.filenameBase}.csv"`);
+    res.send(payload.csvString);
+  });
+
+  const productPerfQuerySchema = z.object({
+    period: z.enum(['weekly', 'monthly', 'yearly', 'custom']).optional(),
+    periodPreset: z.enum(['current', 'previous', 'custom']).optional(),
+    weekDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+    year: z.string().regex(/^\d{4}$/).optional(),
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    productId: z.string().optional(),
+    category: z.string().optional(),
+    variant: z.string().optional(),
+    city: z.string().max(100).optional(),
+    state: z.string().max(100).optional(),
+    region: z.string().max(100).optional(),
+    fulfillmentSource: z.string().optional(),
+    q: z.string().max(120).optional(),
+    sortBy: z.enum(['revenue', 'units', 'grossProfit', 'weight']).optional(),
+    page: z.coerce.number().int().min(1).max(1000).optional(),
+    limit: z.coerce.number().int().min(0).max(500).optional(),
+  });
+
+  router.get('/product-performance', requirePermission('sales'), async (req, res) => {
+    const parsed = productPerfQuerySchema.safeParse(cleanOptionalQuery(req.query as Record<string, unknown>));
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid product performance query parameters.' });
+      return;
+    }
+    res.json(await getProductPerformanceReport(db, parsed.data));
+  });
+
+  router.get('/product-performance/detail/:productId', requirePermission('sales'), async (req, res) => {
+    const parsed = productPerfQuerySchema.safeParse(cleanOptionalQuery(req.query as Record<string, unknown>));
+    const detail = await getIndividualProductPerformance(
+      db,
+      String(req.params.productId || ''),
+      parsed.success ? parsed.data : {}
+    );
+    if (!detail) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    res.json(detail);
+  });
+
+  router.get('/product-performance/compare', requirePermission('sales'), async (req, res) => {
+    const rawIds = typeof req.query.productIds === 'string' ? req.query.productIds : '';
+    const productIds = rawIds.split(',').map(s => s.trim()).filter(Boolean).slice(0, 4);
+    if (productIds.length < 2) {
+      res.status(400).json({ error: 'Select at least 2 products to compare.' });
+      return;
+    }
+    const parsed = productPerfQuerySchema.safeParse(cleanOptionalQuery(req.query as Record<string, unknown>));
+    res.json(await compareProductsPerformance(db, productIds, parsed.success ? parsed.data : {}));
+  });
+
+  router.get('/product-performance/export', requirePermission('sales'), async (req, res) => {
+    const scopeRaw = String(req.query.scope || 'monthly');
+    const format = String(req.query.format || 'csv').toLowerCase();
+    const allowedScopes = ['weekly', 'monthly', 'yearly', 'variants', 'regions', 'product_detail'] as const;
+    const scope = (allowedScopes as readonly string[]).includes(scopeRaw)
+      ? (scopeRaw as (typeof allowedScopes)[number])
+      : 'monthly';
+
+    const parsed = productPerfQuerySchema.safeParse(cleanOptionalQuery(req.query as Record<string, unknown>));
+    const payload = await buildProductPerformanceExport(db, scope, parsed.success ? parsed.data : {});
+
+    if (format === 'pdf') {
+      const buf = await generatePdfBuffer(payload.report);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${payload.filenameBase}.pdf"`);
+      res.send(buf);
+      return;
+    }
+
+    if (format === 'xlsx' || format === 'excel') {
+      const buf = await generateExcelBuffer(payload.report);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${payload.filenameBase}.xlsx"`);
+      res.send(buf);
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${payload.filenameBase}.csv"`);
+    res.send(payload.csvString);
   });
 
   router.get('/expenses', requirePermission('expenses'), async (req, res) => {

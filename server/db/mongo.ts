@@ -708,6 +708,8 @@ function createModels(conn: Connection) {
   OrderSchema.index({ customerId: 1, createdAt: -1 });
   OrderSchema.index({ status: 1, createdAt: -1 });
   OrderSchema.index({ paymentStatus: 1, createdAt: -1 });
+  OrderSchema.index({ fulfillmentSource: 1, createdAt: -1 });
+  OrderSchema.index({ updatedAt: -1 });
 
   const OrderItemSchema = new Schema(
     {
@@ -730,13 +732,14 @@ function createModels(conn: Connection) {
     },
     baseOpts
   );
+  OrderItemSchema.index({ productId: 1, variantId: 1 });
 
   const OrderShipmentSchema = new Schema(
     {
       id: { type: String, required: true, unique: true, index: true },
       orderId: { type: String, required: true, unique: true, index: true },
       courierPartner: { type: String, required: true },
-      trackingNumber: { type: String, required: true },
+      trackingNumber: { type: String, required: true, index: true },
       trackingUrl: { type: String, default: null },
       dispatchDate: { type: String, required: true },
       estimatedDeliveryDate: { type: String, default: null },

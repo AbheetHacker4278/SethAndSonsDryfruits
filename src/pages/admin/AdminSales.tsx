@@ -1,14 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  IndianRupee,
-  TrendingUp,
-  TrendingDown,
-  Receipt,
-  Percent,
-  Download,
   BarChart3,
+  Download,
   Eye,
+  Filter,
+  IndianRupee,
+  Percent,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
 import {
   Area,
@@ -27,277 +31,873 @@ import {
 import AdminLayout from '../../components/AdminLayout';
 import { AdminPdfViewerModal } from '../../components/admin/AdminPdfViewerModal';
 import { AdminCard, EmptyState, LoadingSkeleton, ToastBanner } from '../../components/admin/AdminUI';
-import { apiRequest, ApiError } from '../../services/api';
+import DailyPnlSection, { type DailyPnlMetrics } from '../../components/admin/sales/DailyPnlSection';
+import DailyBreakdownsSection, {
+  type DailyCustomerOrderRow,
+  type DailyProductSaleRow,
+  type DailyRegionalSaleRow,
+} from '../../components/admin/sales/DailyBreakdownsSection';
+import HistoricalPnlCalendarSection, {
+  type CompareDatesPayload,
+  type HistoricalPnlPayload,
+} from '../../components/admin/sales/HistoricalPnlCalendarSection';
+import { apiRequest, ApiError, toApiUrl } from '../../services/api';
 import { formatINR } from '../../utils/priceCalculator';
 
-interface FinanceSummary {
-  grossSales: number;
-  totalDiscounts: number;
-  totalRefunds: number;
-  netSales: number;
-  gstCollected: number;
-  cogs: number;
-  purchaseCosts: number;
-  operatingExpenses: number;
-  estimatedGrossProfit: number;
-  estimatedNetProfit: number;
-  expensesByCategory: Array<{ category: string; total: number }>;
+type OverviewScopePreset = 'all_time' | 'this_month' | 'last_30' | 'last_7' | 'today' | 'custom';
+
+interface SalesFiltersState {
+  scope: 'all_time' | 'period';
+  rangePreset: OverviewScopePreset;
+  date: string;
+  from: string;
+  to: string;
+  fulfillmentSource: string;
+  paymentStatus: string;
+  orderStatus: string;
+  productId: string;
+  category: string;
+  customerQuery: string;
+  city: string;
+  state: string;
+  region: string;
 }
 
-const EXP_COLORS = ['#183D32', '#245746', '#C8A96B', '#6B8F71', '#888B83', '#C65B50'];
+interface DailyPnlApiResponse {
+  timezone: string;
+  selectedDate: string;
+  previousDate: string;
+  nextDate: string;
+  overviewRange: {
+    scope?: 'all_time' | 'period';
+    from: string;
+    to: string;
+    previousFrom: string;
+    previousTo: string;
+    revenueComparisonPct: number | null;
+  };
+  overallSummary: DailyPnlMetrics;
+  overviewSummary: DailyPnlMetrics;
+  previousPeriodSummary: DailyPnlMetrics;
+  dailyPnl: DailyPnlMetrics;
+  previousDayPnl: DailyPnlMetrics;
+  dayExpenseItems: Array<{
+    id: string;
+    title: string;
+    category: string;
+    vendor: string;
+    paymentMode: string;
+    amount: number;
+    expenseDate: string;
+  }>;
+  productSales: DailyProductSaleRow[];
+  customerOrders: DailyCustomerOrderRow[];
+  regionalSales: DailyRegionalSaleRow[];
+  filterOptions: {
+    products: Array<{ id: string; name: string }>;
+    categories: string[];
+    cities: string[];
+    states: string[];
+    regions: string[];
+  };
+}
+
+function getTodayIstDate(): string {
+  const istMs = Date.now() + 330 * 60 * 1000;
+  return new Date(istMs).toISOString().slice(0, 10);
+}
+
+function getMonthStartIstDate(today: string): string {
+  return `${today.slice(0, 7)}-01`;
+}
+
+function shiftIstDate(dateKey: string, deltaDays: number): string {
+  const ms = Date.parse(`${dateKey}T00:00:00.000Z`);
+  return Number.isNaN(ms) ? dateKey : new Date(ms + deltaDays * 86_400_000).toISOString().slice(0, 10);
+}
+
+const EXP_COLORS = ['#183D32', '#245746', '#C8A96B', '#6B8F71', '#888B83', '#9E3D33'];
 
 export default function AdminSales() {
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [period, setPeriod] = useState<'daily' | 'weekly' | 'monthly' | 'yearly'>('monthly');
-  const [summary, setSummary] = useState<FinanceSummary | null>(null);
-  const [analytics, setAnalytics] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
+  const todayIst = useMemo(() => getTodayIstDate(), []);
 
-  const load = async () => {
+  const makeDefaultFilters = useCallback(
+    (): SalesFiltersState => ({
+      scope: 'all_time',
+      rangePreset: 'all_time',
+      date: todayIst,
+      from: '',
+      to: '',
+      fulfillmentSource: 'all',
+      paymentStatus: 'all',
+      orderStatus: 'all',
+      productId: 'all',
+      category: 'all',
+      customerQuery: '',
+      city: 'all',
+      state: 'all',
+      region: 'all',
+    }),
+    [todayIst]
+  );
+
+  const applyRangePreset = (preset: OverviewScopePreset) => {
+    let from = '';
+    let to = '';
+    let scope: 'all_time' | 'period' = 'period';
+    if (preset === 'all_time') {
+      scope = 'all_time';
+    } else if (preset === 'this_month') {
+      from = getMonthStartIstDate(todayIst);
+      to = todayIst;
+    } else if (preset === 'last_30') {
+      from = shiftIstDate(todayIst, -29);
+      to = todayIst;
+    } else if (preset === 'last_7') {
+      from = shiftIstDate(todayIst, -6);
+      to = todayIst;
+    } else if (preset === 'today') {
+      from = todayIst;
+      to = todayIst;
+    } else {
+      from = draftFilters.from || getMonthStartIstDate(todayIst);
+      to = draftFilters.to || todayIst;
+    }
+
+    const patch: Partial<SalesFiltersState> = { scope, rangePreset: preset, from, to };
+    setDraftFilters(prev => ({ ...prev, ...patch }));
+    if (preset !== 'custom') {
+      setAppliedFilters(prev => ({ ...prev, ...patch }));
+    }
+  };
+
+  const [draftFilters, setDraftFilters] = useState<SalesFiltersState>(makeDefaultFilters);
+  const [appliedFilters, setAppliedFilters] = useState<SalesFiltersState>(makeDefaultFilters);
+  const [period, setPeriod] = useState<'daily' | 'weekly' | 'monthly' | 'yearly'>('monthly');
+  const [calendarMonth, setCalendarMonth] = useState(() => todayIst.slice(0, 7));
+  const [historicalSearch, setHistoricalSearch] = useState('');
+
+  const [dailyData, setDailyData] = useState<DailyPnlApiResponse | null>(null);
+  const [historicalData, setHistoricalData] = useState<HistoricalPnlPayload | null>(null);
+  const [analytics, setAnalytics] = useState<any>(null);
+
+  const [loading, setLoading] = useState(true);
+  const [historicalLoading, setHistoricalLoading] = useState(true);
+  const [fullDailyModalOpen, setFullDailyModalOpen] = useState(false);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<{
+    title: string;
+    subtitle: string;
+    src: string;
+  } | null>(null);
+
+  const buildSalesQueryString = useCallback(
+    (f: SalesFiltersState, extra?: Record<string, string>) => {
+      const qs = new URLSearchParams();
+      qs.set('scope', f.scope);
+      if (f.date) qs.set('date', f.date);
+      if (f.scope === 'period' && f.from) qs.set('from', f.from);
+      if (f.scope === 'period' && f.to) qs.set('to', f.to);
+      if (f.fulfillmentSource !== 'all') qs.set('fulfillmentSource', f.fulfillmentSource);
+      if (f.paymentStatus !== 'all') qs.set('paymentStatus', f.paymentStatus);
+      if (f.orderStatus !== 'all') qs.set('orderStatus', f.orderStatus);
+      if (f.productId !== 'all') qs.set('productId', f.productId);
+      if (f.category !== 'all') qs.set('category', f.category);
+      if (f.customerQuery.trim()) qs.set('customerQuery', f.customerQuery.trim());
+      if (f.city !== 'all') qs.set('city', f.city);
+      if (f.state !== 'all') qs.set('state', f.state);
+      if (f.region !== 'all') qs.set('region', f.region);
+      if (extra) {
+        for (const [k, v] of Object.entries(extra)) {
+          if (v) qs.set(k, v);
+        }
+      }
+      return qs.toString();
+    },
+    []
+  );
+
+  const loadSalesAndCharts = useCallback(async () => {
     setLoading(true);
     try {
-      const qs = new URLSearchParams();
-      if (from) qs.set('from', from);
-      if (to) qs.set('to', to);
-      const [finRes, anaRes] = await Promise.all([
-        apiRequest<{ summary: FinanceSummary }>(`/api/admin/finance/summary?${qs.toString()}`),
-        apiRequest<any>(`/api/admin/dashboard/analytics?period=${period}`),
+      const qs = buildSalesQueryString(appliedFilters);
+      const [dailyRes, anaRes] = await Promise.all([
+        apiRequest<DailyPnlApiResponse>(`/api/admin/sales/daily-pnl?${qs}`),
+        apiRequest<any>(`/api/admin/dashboard/analytics?period=${period}`).catch(() => null),
       ]);
-      setSummary(finRes.summary);
+      setDailyData(dailyRes);
       setAnalytics(anaRes);
     } catch (err) {
       setToast({
         type: 'err',
-        text: err instanceof ApiError ? err.message : 'Unable to load sales & financial telemetry.',
+        text: err instanceof ApiError ? err.message : 'Unable to load Sales & Daily P&L telemetry.',
       });
     } finally {
       setLoading(false);
     }
-  };
+  }, [appliedFilters, buildSalesQueryString, period]);
+
+  const loadHistorical = useCallback(async () => {
+    setHistoricalLoading(true);
+    try {
+      const qs = buildSalesQueryString(appliedFilters, {
+        month: calendarMonth,
+        search: historicalSearch.trim(),
+      });
+      const histRes = await apiRequest<HistoricalPnlPayload>(
+        `/api/admin/sales/historical-pnl?${qs}`
+      );
+      setHistoricalData(histRes);
+    } catch (err) {
+      setToast({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Unable to load historical P&L calendar.',
+      });
+    } finally {
+      setHistoricalLoading(false);
+    }
+  }, [appliedFilters, buildSalesQueryString, calendarMonth, historicalSearch]);
 
   useEffect(() => {
-    void load();
-  }, [from, to, period]);
+    void loadSalesAndCharts();
+  }, [loadSalesAndCharts]);
 
-  const exportUrl = (format: 'pdf' | 'xlsx' | 'csv') => {
-    const qs = new URLSearchParams({ type: 'profit_loss', format });
-    if (from) qs.set('from', from);
-    if (to) qs.set('to', to);
-    return `/api/admin/reports/export?${qs.toString()}`;
+  useEffect(() => {
+    void loadHistorical();
+  }, [loadHistorical]);
+
+  // Debounced live search for Customer/Order input cleanly synced
+  const customerMountRef = useRef(true);
+  useEffect(() => {
+    if (customerMountRef.current) {
+      customerMountRef.current = false;
+      return;
+    }
+    const t = window.setTimeout(() => {
+      setAppliedFilters(prev =>
+        prev.customerQuery === draftFilters.customerQuery
+          ? prev
+          : { ...prev, customerQuery: draftFilters.customerQuery }
+      );
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [draftFilters.customerQuery]);
+
+  const handleSelectDate = (nextDate: string) => {
+    setDraftFilters(prev => ({ ...prev, date: nextDate }));
+    setAppliedFilters(prev => ({ ...prev, date: nextDate }));
+    if (nextDate.slice(0, 7) !== calendarMonth) {
+      setCalendarMonth(nextDate.slice(0, 7));
+    }
   };
+
+  const handleCompareDates = async (dateA: string, dateB: string) => {
+    const qs = buildSalesQueryString(appliedFilters, { dateA, dateB });
+    return apiRequest<CompareDatesPayload>(`/api/admin/sales/compare-days?${qs}`);
+  };
+
+  const salesExportUrl = (
+    exportType: 'daily_pnl' | 'historical_pnl' | 'daily_products' | 'daily_customers' | 'daily_regions',
+    format: 'pdf' | 'csv' | 'xlsx'
+  ) => {
+    const qs = buildSalesQueryString(appliedFilters, {
+      exportType,
+      format,
+      month: calendarMonth,
+    });
+    return toApiUrl(`/api/admin/sales/export?${qs}`);
+  };
+
+  const legacyPnlExportUrl = (format: 'pdf' | 'xlsx' | 'csv') => {
+    const qs = new URLSearchParams({ type: 'profit_loss', format });
+    if (appliedFilters.scope === 'period' && appliedFilters.from) qs.set('from', appliedFilters.from);
+    if (appliedFilters.scope === 'period' && appliedFilters.to) qs.set('to', appliedFilters.to);
+    return toApiUrl(`/api/admin/reports/export?${qs.toString()}`);
+  };
+
+  const summary = dailyData?.overviewSummary || null;
+  const overallSummary = dailyData?.overallSummary || null;
+  const isAllTime = appliedFilters.scope === 'all_time';
+  const revCompPct = dailyData?.overviewRange.revenueComparisonPct ?? null;
 
   return (
     <AdminLayout
-      title="Sales, Revenue & Profit"
-      subtitle="Transparent P&L accounting separating gross sales, GST, COGS, purchase inflow, and operating expenses."
+      title="Sales, Revenue & Daily P&L"
+      subtitle="Audited accrual P&L dashboard with actual COGS, non-duplicated operating expenses, daily breakdowns, and historical calendar intelligence."
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setPdfPreviewOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#E9E4D9] text-xs font-medium text-[#183D32] hover:bg-[#F8F6F0] cursor-pointer"
+            onClick={() =>
+              setPdfPreview({
+                title: `Daily P&L Statement (${appliedFilters.date})`,
+                subtitle: 'Single-day accounting summary (Asia/Kolkata)',
+                src: salesExportUrl('daily_pnl', 'pdf'),
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E9E4D9] text-xs font-medium text-[#183D32] hover:bg-[#F8F6F0] cursor-pointer"
           >
-            <Eye className="w-3.5 h-3.5 text-[#183D32]" />
-            <span>View P&amp;L PDF</span>
+            <Eye className="w-3.5 h-3.5 text-[#C8A96B]" />
+            <span>View Daily P&amp;L PDF</span>
           </button>
           <a
-            href={exportUrl('pdf')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#E9E4D9] text-xs font-medium text-[#183D32] hover:bg-[#F8F6F0]"
+            href={legacyPnlExportUrl('pdf')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E9E4D9] text-xs font-medium text-[#183D32] hover:bg-[#F8F6F0]"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>P&amp;L PDF</span>
+            <Download className="w-3.5 h-3.5 text-[#C8A96B]" />
+            <span>Period P&amp;L PDF</span>
           </a>
           <a
-            href={exportUrl('xlsx')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#183D32] text-white text-xs font-medium hover:bg-[#245746]"
+            href={legacyPnlExportUrl('xlsx')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#183D32] text-white text-xs font-medium hover:bg-[#245746]"
           >
             <Download className="w-3.5 h-3.5 text-[#C8A96B]" />
             <span>Export Excel</span>
           </a>
+          <button
+            type="button"
+            onClick={() => {
+              void loadSalesAndCharts();
+              void loadHistorical();
+            }}
+            className="p-2 rounded-xl border border-[#E9E4D9] bg-white text-[#5C6058] hover:text-[#183D32] cursor-pointer"
+            title="Refresh Telemetry"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
         </div>
       }
     >
       <div className="space-y-6">
         <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
 
-        {/* Filters */}
+        {/* Advanced Filtering System (Section 10) */}
         <AdminCard padding="p-4">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="flex flex-wrap items-end gap-3">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#183D32] mr-1">
+                  <Filter className="w-3.5 h-3.5 text-[#C8A96B]" />
+                  <span>Financial Overview Scope:</span>
+                </div>
+                <div className="inline-flex flex-wrap items-center gap-1 bg-[#F8F6F0] border border-[#E9E4D9] rounded-xl p-1 text-xs">
+                  {(
+                    [
+                      { id: 'all_time', label: 'Overall (All Time)' },
+                      { id: 'this_month', label: 'This Month' },
+                      { id: 'last_30', label: 'Last 30 Days' },
+                      { id: 'last_7', label: 'Last 7 Days' },
+                      { id: 'today', label: 'Today' },
+                      { id: 'custom', label: 'Custom Range' },
+                    ] as const
+                  ).map(opt => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => applyRangePreset(opt.id)}
+                      className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer transition-colors duration-200 ${
+                        draftFilters.rangePreset === opt.id
+                          ? 'bg-[#183D32] text-white'
+                          : 'text-[#5C6058] hover:text-[#183D32]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="inline-flex items-center gap-1 bg-[#F8F6F0] border border-[#E9E4D9] rounded-xl p-1 text-xs">
+                {(['daily', 'weekly', 'monthly', 'yearly'] as const).map(p => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPeriod(p)}
+                    className={`px-3 py-1 rounded-lg capitalize font-medium cursor-pointer transition-colors duration-200 ${
+                      period === p
+                        ? 'bg-[#183D32] text-white'
+                        : 'text-[#5C6058] hover:text-[#183D32]'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
               <div>
-                <label className="block text-[11px] font-medium text-[#888B83] mb-1">From Date</label>
+                <label className="block text-[11px] font-medium text-[#6F746C] mb-1">Overview From</label>
                 <input
                   type="date"
-                  value={from}
-                  onChange={e => setFrom(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0] text-xs text-[#252923] focus:outline-none focus:border-[#183D32]"
+                  value={draftFilters.from}
+                  onChange={e =>
+                    setDraftFilters(p => ({
+                      ...p,
+                      scope: 'period',
+                      rangePreset: 'custom',
+                      from: e.target.value,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-[#E9E4D9] bg-[#F8F6F0] text-[#252923] focus:outline-none focus:border-[#183D32]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[#888B83] mb-1">To Date</label>
+                <label className="block text-[11px] font-medium text-[#6F746C] mb-1">Overview To</label>
                 <input
                   type="date"
-                  value={to}
-                  onChange={e => setTo(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0] text-xs text-[#252923] focus:outline-none focus:border-[#183D32]"
+                  value={draftFilters.to}
+                  onChange={e =>
+                    setDraftFilters(p => ({
+                      ...p,
+                      scope: 'period',
+                      rangePreset: 'custom',
+                      to: e.target.value,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-[#E9E4D9] bg-[#F8F6F0] text-[#252923] focus:outline-none focus:border-[#183D32]"
                 />
               </div>
-              {(from || to) && (
+              <div>
+                <label className="block text-[11px] font-medium text-[#6F746C] mb-1">Order Source</label>
+                <select
+                  value={draftFilters.fulfillmentSource}
+                  onChange={e =>
+                    setDraftFilters(p => ({ ...p, fulfillmentSource: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-[#E9E4D9] bg-[#F8F6F0] text-[#252923]"
+                >
+                  <option value="all">All Sources (Surat + Non-Surat)</option>
+                  <option value="SURAT">Surat Only</option>
+                  <option value="NON_SURAT">Non-Surat Only</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#6F746C] mb-1">Payment Status</label>
+                <select
+                  value={draftFilters.paymentStatus}
+                  onChange={e => setDraftFilters(p => ({ ...p, paymentStatus: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-[#E9E4D9] bg-[#F8F6F0] text-[#252923]"
+                >
+                  <option value="all">All Payments</option>
+                  <option value="paid">Paid</option>
+                  <option value="pending">Pending</option>
+                  <option value="cod">COD</option>
+                  <option value="failed">Failed</option>
+                  <option value="refunded">Refunded</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#6F746C] mb-1">Order Status</label>
+                <select
+                  value={draftFilters.orderStatus}
+                  onChange={e => setDraftFilters(p => ({ ...p, orderStatus: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-[#E9E4D9] bg-[#F8F6F0] text-[#252923]"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="placed">Pending</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="processing">Processing</option>
+                  <option value="packed">Packed</option>
+                  <option value="dispatched">Shipped</option>
+                  <option value="out_for_delivery">Out for Delivery</option>
+                  <option value="delivered">Delivered</option>
+                  <option value="cancelled">Cancelled</option>
+                  <option value="returned">Returned</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs items-end">
+              <div>
+                <label className="block text-[11px] font-medium text-[#6F746C] mb-1">Product</label>
+                <select
+                  value={draftFilters.productId}
+                  onChange={e => setDraftFilters(p => ({ ...p, productId: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-[#E9E4D9] bg-[#F8F6F0] text-[#252923]"
+                >
+                  <option value="all">All Products</option>
+                  {(dailyData?.filterOptions.products || []).map(pr => (
+                    <option key={pr.id} value={pr.id}>
+                      {pr.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#6F746C] mb-1">Category</label>
+                <select
+                  value={draftFilters.category}
+                  onChange={e => setDraftFilters(p => ({ ...p, category: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-[#E9E4D9] bg-[#F8F6F0] text-[#252923]"
+                >
+                  <option value="all">All Categories</option>
+                  {(dailyData?.filterOptions.categories || []).map(cat => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#6F746C] mb-1">City</label>
+                <select
+                  value={draftFilters.city}
+                  onChange={e => setDraftFilters(p => ({ ...p, city: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-[#E9E4D9] bg-[#F8F6F0] text-[#252923]"
+                >
+                  <option value="all">All Cities</option>
+                  {(dailyData?.filterOptions.cities || []).map(c => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#6F746C] mb-1">State / Region</label>
+                <select
+                  value={draftFilters.region}
+                  onChange={e => setDraftFilters(p => ({ ...p, region: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-[#E9E4D9] bg-[#F8F6F0] text-[#252923]"
+                >
+                  <option value="all">All Regions</option>
+                  {(dailyData?.filterOptions.regions || []).map(reg => (
+                    <option key={reg} value={reg}>
+                      {reg}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#6F746C] mb-1">
+                  Customer / Order Search
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#888B83] absolute left-2.5 top-2.5" />
+                  <input
+                    type="text"
+                    value={draftFilters.customerQuery}
+                    onChange={e => setDraftFilters(p => ({ ...p, customerQuery: e.target.value }))}
+                    placeholder="Name, Order ID, Phone..."
+                    className="w-full pl-8 pr-3 py-2 rounded-lg border border-[#E9E4D9] bg-[#F8F6F0] text-[#252923]"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
-                    setFrom('');
-                    setTo('');
+                    const def = makeDefaultFilters();
+                    setDraftFilters(def);
+                    setAppliedFilters(def);
+                    setCalendarMonth(todayIst.slice(0, 7));
                   }}
-                  className="px-3 py-2 rounded-xl text-xs font-medium text-[#C65B50] bg-[#FCECEB] hover:bg-[#f9dfdd] cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg border border-[#E9E4D9] bg-white text-[#5C6058] hover:text-[#183D32] font-medium cursor-pointer"
                 >
-                  Clear Dates
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Clear</span>
                 </button>
-              )}
-            </div>
-
-            <div className="inline-flex items-center gap-1 bg-[#F8F6F0] border border-[#E9E4D9] rounded-xl p-1 text-xs">
-              {(['daily', 'weekly', 'monthly', 'yearly'] as const).map(p => (
                 <button
-                  key={p}
                   type="button"
-                  onClick={() => setPeriod(p)}
-                  className={`px-3 py-1.5 rounded-lg capitalize font-medium cursor-pointer transition-colors ${
-                    period === p
-                      ? 'bg-[#183D32] text-white'
-                      : 'text-[#5C6058] hover:text-[#183D32]'
-                  }`}
+                  onClick={() => setAppliedFilters({ ...draftFilters })}
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer"
                 >
-                  {p}
+                  <Filter className="w-3.5 h-3.5 text-[#C8A96B]" />
+                  <span>Apply Filters</span>
                 </button>
-              ))}
+              </div>
             </div>
           </div>
         </AdminCard>
 
-        {loading ? (
+        {loading || !summary ? (
           <LoadingSkeleton rows={6} />
-        ) : !summary ? (
-          <AdminCard className="text-center py-10 space-y-3">
-            <p className="text-sm text-[#5C6058]">
-              {toast?.text || 'Unable to load sales & financial telemetry.'}
-            </p>
-            <button
-              type="button"
-              onClick={() => void load()}
-              className="px-4 py-2 rounded-xl bg-[#183D32] text-white text-xs font-semibold cursor-pointer hover:bg-[#245746]"
-            >
-              Retry
-            </button>
-          </AdminCard>
         ) : (
           <>
-            {/* Top 5 Financial KPIs */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-              <AdminCard padding="p-5">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-[#183D32] text-[#C8A96B] flex items-center justify-center shrink-0">
-                    <IndianRupee className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[11px] text-[#888B83]">Net Sales (excl. Tax)</div>
-                    <div className="text-lg font-bold text-[#252923] tabular-nums">
-                      {formatINR(summary.netSales)}
-                    </div>
-                    <div className="text-[11px] text-[#888B83]">
-                      Gross {formatINR(summary.grossSales)}
-                    </div>
-                  </div>
+            {/* Section Header + Overall All-Time Summary Reference Bar when viewing a sub-period */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-admin-serif text-lg font-semibold text-[#183D32]">
+                    {isAllTime
+                      ? 'Overall Business Financials (All Time)'
+                      : `Period Financials (${dailyData?.overviewRange.from || appliedFilters.from} to ${dailyData?.overviewRange.to || appliedFilters.to})`}
+                  </h2>
+                  <p className="text-xs text-[#6F746C]">
+                    {isAllTime
+                      ? 'Cumulative Revenue, COGS, Expenses, Gross Profit, Net Profit / Loss, and Profit Margin across all business records.'
+                      : 'Filtered overview window below. Cumulative All-Time lifetime totals remain pinned for instant reference.'}
+                  </p>
                 </div>
-              </AdminCard>
-
-              <AdminCard padding="p-5">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-[#245746] text-[#C8A96B] flex items-center justify-center shrink-0">
-                    <TrendingUp className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[11px] text-[#888B83]">Est. Gross Profit</div>
-                    <div className="text-lg font-bold text-[#183D32] tabular-nums">
-                      {formatINR(summary.estimatedGrossProfit)}
-                    </div>
-                    <div className="text-[11px] text-[#888B83]">
-                      COGS {formatINR(summary.cogs)}
-                    </div>
-                  </div>
-                </div>
-              </AdminCard>
-
-              <AdminCard padding="p-5">
-                <div className="flex items-center gap-3">
-                  <div
-                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
-                      summary.estimatedNetProfit >= 0
-                        ? 'bg-[#E7F3EE] text-[#183D32]'
-                        : 'bg-[#FCECEB] text-[#C65B50]'
-                    }`}
+                {!isAllTime && (
+                  <button
+                    type="button"
+                    onClick={() => applyRangePreset('all_time')}
+                    className="px-3 py-1.5 rounded-lg bg-[#FAF3E3] border border-[#C8A96B] text-xs font-semibold text-[#183D32] hover:bg-[#f2e6c8] cursor-pointer"
                   >
-                    {summary.estimatedNetProfit >= 0 ? (
-                      <TrendingUp className="w-4 h-4" />
-                    ) : (
-                      <TrendingDown className="w-4 h-4" />
-                    )}
+                    View Overall All-Time
+                  </button>
+                )}
+              </div>
+
+              {!isAllTime && overallSummary && (
+                <div className="rounded-2xl border border-[#E9E4D9] bg-[#FAF7EF] px-4 py-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs tabular-nums">
+                  <div>
+                    <div className="text-[11px] text-[#6F746C]">Overall Revenue</div>
+                    <div className="font-bold text-[#183D32]">{formatINR(overallSummary.netSales)}</div>
                   </div>
-                  <div className="min-w-0">
-                    <div className="text-[11px] text-[#888B83]">Est. Net Profit</div>
+                  <div>
+                    <div className="text-[11px] text-[#6F746C]">Overall COGS</div>
+                    <div className="font-bold text-[#252923]">{formatINR(overallSummary.cogs)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[#6F746C]">Overall Expenses</div>
+                    <div className="font-bold text-[#9E3D33]">{formatINR(overallSummary.totalExpenses)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[#6F746C]">Overall Gross Profit</div>
+                    <div className="font-bold text-[#183D32]">{formatINR(overallSummary.grossProfit)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[#6F746C]">Overall Net Profit</div>
                     <div
-                      className={`text-lg font-bold tabular-nums ${
-                        summary.estimatedNetProfit >= 0 ? 'text-[#183D32]' : 'text-[#C65B50]'
+                      className={`font-bold ${
+                        overallSummary.netProfit >= 0 ? 'text-[#183D32]' : 'text-[#9E3D33]'
                       }`}
                     >
-                      {formatINR(summary.estimatedNetProfit)}
+                      {formatINR(overallSummary.netProfit)}
                     </div>
-                    <div className="text-[11px] text-[#888B83]">
-                      After OpEx {formatINR(summary.operatingExpenses)}
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[#6F746C]">Overall Margin</div>
+                    <div className="font-bold text-[#183D32]">
+                      {overallSummary.profitMarginPct !== null
+                        ? `${overallSummary.profitMarginPct}%`
+                        : 'N/A'}
                     </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* A.1 Top 6 Financial Summary Cards (Overall All-Time by default, or Selected Range) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+              {/* 1. Total Revenue */}
+              <AdminCard padding="p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="w-9 h-9 rounded-full bg-[#183D32] text-[#C8A96B] flex items-center justify-center shrink-0">
+                    <IndianRupee className="w-4 h-4" />
+                  </div>
+                  {revCompPct !== null && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                        revCompPct >= 0
+                          ? 'bg-[#E7F3EE] text-[#183D32]'
+                          : 'bg-[#FCECEB] text-[#9E3D33]'
+                      }`}
+                    >
+                      {revCompPct >= 0 ? `+${revCompPct}%` : `${revCompPct}%`}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-3">
+                  <div className="text-xs text-[#6F746C]">Total Revenue (Net)</div>
+                  <div className="text-xl font-bold text-[#183D32] tabular-nums mt-0.5">
+                    {formatINR(summary.netSales)}
+                  </div>
+                  <div className="text-[11px] text-[#888B83] mt-0.5">
+                    Gross {formatINR(summary.grossSales)} · {summary.activeOrdersCount} orders
                   </div>
                 </div>
               </AdminCard>
 
-              <AdminCard padding="p-5">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-[#FAF3E3] text-[#8F6C2B] flex items-center justify-center shrink-0">
-                    <Percent className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[11px] text-[#888B83]">GST Collected</div>
-                    <div className="text-lg font-bold text-[#252923] tabular-nums">
-                      {formatINR(summary.gstCollected)}
-                    </div>
-                    <div className="text-[11px] text-[#888B83]">
-                      Discounts {formatINR(summary.totalDiscounts)}
-                    </div>
-                  </div>
-                </div>
-              </AdminCard>
-
-              <AdminCard padding="p-5">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-[#FCECEB] text-[#C65B50] flex items-center justify-center shrink-0">
+              {/* 2. Cost of Goods Sold */}
+              <AdminCard padding="p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="w-9 h-9 rounded-full bg-[#FAF3E3] text-[#8F6C2B] flex items-center justify-center shrink-0">
                     <Receipt className="w-4 h-4" />
                   </div>
-                  <div className="min-w-0">
-                    <div className="text-[11px] text-[#888B83]">Operating Expenses</div>
-                    <div className="text-lg font-bold text-[#252923] tabular-nums">
-                      {formatINR(summary.operatingExpenses)}
-                    </div>
-                    <div className="text-[11px] text-[#888B83]">
-                      Stock Purchases {formatINR(summary.purchaseCosts)}
-                    </div>
+                  {summary.incompleteData.hasMissingCostData && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#FAF3E3] text-[#8F6C2B] border border-[#E5DEC9]">
+                      Incomplete Cost
+                    </span>
+                  )}
+                </div>
+                <div className="mt-3">
+                  <div className="text-xs text-[#6F746C]">Cost of Goods Sold</div>
+                  <div className="text-xl font-bold text-[#252923] tabular-nums mt-0.5">
+                    {formatINR(summary.cogs)}
+                  </div>
+                  <div className="text-[11px] text-[#888B83] mt-0.5">
+                    Purchase POs memo: {formatINR(summary.purchaseCosts)}
+                  </div>
+                </div>
+              </AdminCard>
+
+              {/* 3. Total Expenses (OpEx + Shipping + Packaging without double counting) */}
+              <AdminCard padding="p-4">
+                <div className="w-9 h-9 rounded-full bg-[#FCECEB] text-[#9E3D33] flex items-center justify-center shrink-0">
+                  <Receipt className="w-4 h-4" />
+                </div>
+                <div className="mt-3">
+                  <div className="text-xs text-[#6F746C]">Total Expenses</div>
+                  <div className="text-xl font-bold text-[#9E3D33] tabular-nums mt-0.5">
+                    {formatINR(summary.totalExpenses)}
+                  </div>
+                  <div className="text-[11px] text-[#888B83] mt-0.5">
+                    OpEx {formatINR(summary.operatingExpenses)} · Ship {formatINR(summary.shippingExpenses)} · Pkg{' '}
+                    {formatINR(summary.packagingExpenses)}
+                  </div>
+                </div>
+              </AdminCard>
+
+              {/* 4. Gross Profit */}
+              <AdminCard padding="p-4">
+                <div className="w-9 h-9 rounded-full bg-[#245746] text-[#F8F6F0] flex items-center justify-center shrink-0">
+                  <TrendingUp className="w-4 h-4" />
+                </div>
+                <div className="mt-3">
+                  <div className="text-xs text-[#6F746C]">Gross Profit</div>
+                  <div
+                    className={`text-xl font-bold tabular-nums mt-0.5 ${
+                      summary.grossProfit >= 0 ? 'text-[#183D32]' : 'text-[#9E3D33]'
+                    }`}
+                  >
+                    {formatINR(summary.grossProfit)}
+                  </div>
+                  <div className="text-[11px] text-[#888B83] mt-0.5">
+                    Gross Margin {summary.grossMarginPct !== null ? `${summary.grossMarginPct}%` : '—'}
+                  </div>
+                </div>
+              </AdminCard>
+
+              {/* 5. Net Profit / Loss */}
+              <AdminCard
+                padding="p-4"
+                className={
+                  summary.netProfit >= 0
+                    ? 'bg-[#E7F3EE] border-[#B7DEC9]'
+                    : 'bg-[#FCECEB] border-[#F2C3BE]'
+                }
+              >
+                <div
+                  className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                    summary.netProfit >= 0
+                      ? 'bg-[#183D32] text-[#F8F6F0]'
+                      : 'bg-[#9E3D33] text-white'
+                  }`}
+                >
+                  {summary.netProfit >= 0 ? (
+                    <TrendingUp className="w-4 h-4" />
+                  ) : (
+                    <TrendingDown className="w-4 h-4" />
+                  )}
+                </div>
+                <div className="mt-3">
+                  <div className={summary.netProfit >= 0 ? 'text-xs text-[#245746]' : 'text-xs text-[#9E3D33]'}>
+                    Net Profit / Loss
+                  </div>
+                  <div
+                    className={`text-xl font-bold tabular-nums mt-0.5 ${
+                      summary.netProfit >= 0 ? 'text-[#183D32]' : 'text-[#9E3D33]'
+                    }`}
+                  >
+                    {formatINR(summary.netProfit)}
+                  </div>
+                  <div className="text-[11px] text-[#5C6058] mt-0.5">
+                    Discounts -{formatINR(summary.totalDiscounts)} · Refunds -{formatINR(summary.totalRefunds)}
+                  </div>
+                </div>
+              </AdminCard>
+
+              {/* 6. Profit Margin % */}
+              <AdminCard padding="p-4">
+                <div className="w-9 h-9 rounded-full bg-[#F8F6F0] border border-[#E9E4D9] text-[#183D32] flex items-center justify-center shrink-0">
+                  <Percent className="w-4 h-4 text-[#C8A96B]" />
+                </div>
+                <div className="mt-3">
+                  <div className="text-xs text-[#6F746C]">Profit Margin</div>
+                  <div
+                    className={`text-xl font-bold tabular-nums mt-0.5 ${
+                      summary.profitMarginPct === null
+                        ? 'text-[#5C6058]'
+                        : summary.profitMarginPct >= 0
+                          ? 'text-[#183D32]'
+                          : 'text-[#9E3D33]'
+                    }`}
+                  >
+                    {summary.profitMarginPct !== null ? `${summary.profitMarginPct}%` : 'N/A'}
+                  </div>
+                  <div className="text-[11px] text-[#888B83] mt-0.5">
+                    GST Tax Collected: {formatINR(summary.gstCollected)}
                   </div>
                 </div>
               </AdminCard>
             </div>
 
-            {/* Revenue & Category Performance Charts */}
+            {/* A.2 Daily P&L Chart, Navigator & Full Report Modal */}
+            {dailyData && (
+              <DailyPnlSection
+                selectedDate={dailyData.selectedDate}
+                todayDate={todayIst}
+                previousDate={dailyData.previousDate}
+                nextDate={dailyData.nextDate}
+                dailyPnl={dailyData.dailyPnl}
+                previousDayPnl={dailyData.previousDayPnl}
+                dayExpenseItems={dailyData.dayExpenseItems}
+                fullReportModalOpen={fullDailyModalOpen}
+                onToggleFullReportModal={setFullDailyModalOpen}
+                onSelectDate={handleSelectDate}
+                exportDailyPdfUrl={salesExportUrl('daily_pnl', 'pdf')}
+                onPreviewDailyPdf={() =>
+                  setPdfPreview({
+                    title: `Daily P&L Statement (${dailyData.selectedDate})`,
+                    subtitle: `Audited daily P&L (${dailyData.timezone})`,
+                    src: salesExportUrl('daily_pnl', 'pdf'),
+                  })
+                }
+              />
+            )}
+
+            {/* A.6 Historical Daily P&L Calendar & Two-Day Comparison */}
+            <HistoricalPnlCalendarSection
+              historical={historicalData}
+              loading={historicalLoading}
+              month={calendarMonth}
+              selectedDate={dailyData?.selectedDate || appliedFilters.date}
+              search={historicalSearch}
+              onSearchChange={setHistoricalSearch}
+              onMonthChange={setCalendarMonth}
+              onSelectDate={handleSelectDate}
+              onCompareDates={handleCompareDates}
+              exportHistoricalPdfUrl={salesExportUrl('historical_pnl', 'pdf')}
+              onPreviewHistoricalPdf={() =>
+                setPdfPreview({
+                  title: `Historical P&L Report (${calendarMonth})`,
+                  subtitle: 'Daily revenue, COGS, operating expenses, and net profit summary',
+                  src: salesExportUrl('historical_pnl', 'pdf'),
+                })
+              }
+              onExportHistoricalCsv={() => {
+                window.location.href = salesExportUrl('historical_pnl', 'csv');
+              }}
+            />
+
+            {/* A.3 Product-Wise Daily Sales, A.4 Customers & Orders, A.5 Regional Breakdown */}
+            {dailyData && (
+              <DailyBreakdownsSection
+                selectedDate={dailyData.selectedDate}
+                productSales={dailyData.productSales}
+                customerOrders={dailyData.customerOrders}
+                regionalSales={dailyData.regionalSales}
+                onExportCsv={expType => {
+                  window.location.href = salesExportUrl(expType, 'csv');
+                }}
+              />
+            )}
+
+            {/* Preserved Multi-Period Revenue Trends & Operating Expenses Breakdown */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <AdminCard className="lg:col-span-7">
                 <div className="flex items-center justify-between mb-4">
@@ -306,7 +906,7 @@ export default function AdminSales() {
                       Revenue vs Gross Margin Trend
                     </h2>
                     <p className="text-xs text-[#888B83] capitalize">
-                      {period} order revenue &amp; estimated gross profit
+                      {period} order revenue &amp; actual gross profit curve
                     </p>
                   </div>
                   <Link to="/admin/reports" className="text-xs font-semibold text-[#245746] hover:underline">
@@ -317,12 +917,6 @@ export default function AdminSales() {
                   <div className="h-64">
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart data={analytics.charts.revenueSeries}>
-                        <defs>
-                          <linearGradient id="salesRevGrad" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#183D32" stopOpacity={0.25} />
-                            <stop offset="95%" stopColor="#183D32" stopOpacity={0} />
-                          </linearGradient>
-                        </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="#E9E4D9" />
                         <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#888B83' }} />
                         <YAxis tick={{ fontSize: 11, fill: '#888B83' }} />
@@ -340,12 +934,13 @@ export default function AdminSales() {
                           name="Revenue (₹)"
                           stroke="#183D32"
                           strokeWidth={2.5}
-                          fill="url(#salesRevGrad)"
+                          fill="#183D32"
+                          fillOpacity={0.12}
                         />
                         <Area
                           type="monotone"
                           dataKey="profit"
-                          name="Est. Margin (₹)"
+                          name="Gross Margin (₹)"
                           stroke="#C8A96B"
                           strokeWidth={2}
                           fillOpacity={0}
@@ -368,7 +963,11 @@ export default function AdminSales() {
                     <h2 className="font-admin-serif text-lg font-semibold text-[#183D32]">
                       Operating Expenses Breakdown
                     </h2>
-                    <p className="text-xs text-[#888B83]">Cost centers across selected period</p>
+                    <p className="text-xs text-[#888B83]">
+                      {isAllTime
+                        ? 'All-Time Cumulative Cost Centers'
+                        : `Selected range (${dailyData?.overviewRange.from} to ${dailyData?.overviewRange.to})`}
+                    </p>
                   </div>
                   <Link to="/admin/expenses" className="text-xs font-semibold text-[#245746] hover:underline">
                     Manage →
@@ -399,7 +998,7 @@ export default function AdminSales() {
                               <Cell key={i} fill={EXP_COLORS[i % EXP_COLORS.length]} />
                             ))}
                           </Pie>
-                          <Tooltip />
+                          <Tooltip formatter={(v: any) => formatINR(Number(v || 0))} />
                         </PieChart>
                       </ResponsiveContainer>
                     </div>
@@ -424,137 +1023,53 @@ export default function AdminSales() {
               </AdminCard>
             </div>
 
-            {/* Category Revenue + P&L Statement */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <AdminCard className="lg:col-span-5">
-                <h3 className="font-admin-serif text-lg font-semibold text-[#183D32] mb-1">
-                  Category Revenue Split
-                </h3>
-                <p className="text-xs text-[#888B83] mb-4">Top performing dry-fruit collections</p>
-                {analytics?.charts?.categoryRevenue?.length ? (
-                  <div className="h-60">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={analytics.charts.categoryRevenue}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#E9E4D9" />
-                        <XAxis dataKey="category" tick={{ fontSize: 10, fill: '#888B83' }} />
-                        <YAxis tick={{ fontSize: 10, fill: '#888B83' }} />
-                        <Tooltip />
-                        <Bar dataKey="revenue" name="Revenue (₹)" fill="#245746" radius={[6, 6, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                ) : (
-                  <EmptyState
-                    icon={BarChart3}
-                    title="No category sales"
-                    description="Category totals populate automatically from placed orders."
-                  />
-                )}
-              </AdminCard>
-
-              <AdminCard className="lg:col-span-7">
-                <h3 className="font-admin-serif text-lg font-semibold text-[#183D32] mb-1">
-                  Profit &amp; Loss Statement (Estimated)
-                </h3>
-                <p className="text-xs text-[#888B83] mb-4">
-                  Accrual-aligned summary separating inventory asset purchases from direct COGS
-                </p>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="border-b border-[#E9E4D9] text-[#888B83] text-left">
-                        <th className="py-2.5 font-medium">Ledger Line</th>
-                        <th className="py-2.5 font-medium">Basis</th>
-                        <th className="py-2.5 font-medium text-right">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E9E4D9]">
-                      <tr>
-                        <td className="py-3 font-medium text-[#252923]">Gross Sales</td>
-                        <td className="py-3 text-[#888B83]">Pre-discount item subtotal (excl. cancelled)</td>
-                        <td className="py-3 text-right font-semibold tabular-nums">{formatINR(summary.grossSales)}</td>
-                      </tr>
-                      <tr>
-                        <td className="py-3 font-medium text-[#C65B50]">Less: Discounts &amp; Coupons</td>
-                        <td className="py-3 text-[#888B83]">Promotional deductions</td>
-                        <td className="py-3 text-right font-semibold text-[#C65B50] tabular-nums">
-                          -{formatINR(summary.totalDiscounts)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="py-3 font-medium text-[#C65B50]">Less: Returns &amp; Refunds</td>
-                        <td className="py-3 text-[#888B83]">Returned/cancelled/refunded orders</td>
-                        <td className="py-3 text-right font-semibold text-[#C65B50] tabular-nums">
-                          -{formatINR(summary.totalRefunds)}
-                        </td>
-                      </tr>
-                      <tr className="bg-[#F8F6F0]">
-                        <td className="py-3 px-2 font-bold text-[#183D32]">Net Sales (excl. GST)</td>
-                        <td className="py-3 text-[#5C6058]">Recognized product revenue</td>
-                        <td className="py-3 px-2 text-right font-bold text-[#183D32] tabular-nums">
-                          {formatINR(summary.netSales)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="py-3 font-medium text-[#C65B50]">Less: Cost of Goods Sold (COGS)</td>
-                        <td className="py-3 text-[#888B83]">Weighted unit purchase cost of sold qty</td>
-                        <td className="py-3 text-right font-semibold text-[#C65B50] tabular-nums">
-                          -{formatINR(summary.cogs)}
-                        </td>
-                      </tr>
-                      <tr className="bg-[#FAF3E3]/50">
-                        <td className="py-3 px-2 font-bold text-[#183D32]">Estimated Gross Profit</td>
-                        <td className="py-3 text-[#5C6058]">Net Sales - COGS</td>
-                        <td className="py-3 px-2 text-right font-bold text-[#183D32] tabular-nums">
-                          {formatINR(summary.estimatedGrossProfit)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="py-3 font-medium text-[#C65B50]">Less: Operating Expenses</td>
-                        <td className="py-3 text-[#888B83]">Rent, packaging, salaries, freight, marketing</td>
-                        <td className="py-3 text-right font-semibold text-[#C65B50] tabular-nums">
-                          -{formatINR(summary.operatingExpenses)}
-                        </td>
-                      </tr>
-                      <tr className="bg-[#E7F3EE]">
-                        <td className="py-3.5 px-2 font-bold text-[#183D32]">Estimated Net Profit</td>
-                        <td className="py-3.5 text-[#245746]">Gross Profit - Operating Expenses</td>
-                        <td className="py-3.5 px-2 text-right font-bold text-[#183D32] text-sm tabular-nums">
-                          {formatINR(summary.estimatedNetProfit)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="py-3 font-medium text-[#5C6058]">Memo: GST Collected (Output Tax)</td>
-                        <td className="py-3 text-[#888B83]">Pass-through tax liability (excluded from sales)</td>
-                        <td className="py-3 text-right font-medium text-[#5C6058] tabular-nums">
-                          {formatINR(summary.gstCollected)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="py-3 font-medium text-[#5C6058]">Memo: Inventory Purchase Costs</td>
-                        <td className="py-3 text-[#888B83]">Supplier PO outflow (capitalized to stock)</td>
-                        <td className="py-3 text-right font-medium text-[#5C6058] tabular-nums">
-                          {formatINR(summary.purchaseCosts)}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
+            {/* Category Revenue Split */}
+            <AdminCard>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div>
+                  <h3 className="font-admin-serif text-lg font-semibold text-[#183D32]">
+                    Category Revenue Split
+                  </h3>
+                  <p className="text-xs text-[#888B83]">Top performing dry-fruit collections</p>
                 </div>
-              </AdminCard>
-            </div>
+                <Link
+                  to="/admin/product-performance"
+                  className="text-xs font-semibold text-[#245746] hover:underline"
+                >
+                  Open Product Performance Analytics →
+                </Link>
+              </div>
+              {analytics?.charts?.categoryRevenue?.length ? (
+                <div className="h-60">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={analytics.charts.categoryRevenue}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E9E4D9" />
+                      <XAxis dataKey="category" tick={{ fontSize: 10, fill: '#888B83' }} />
+                      <YAxis tick={{ fontSize: 10, fill: '#888B83' }} />
+                      <Tooltip formatter={(v: any) => formatINR(Number(v || 0))} />
+                      <Bar dataKey="revenue" name="Revenue (₹)" fill="#245746" radius={[6, 6, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <EmptyState
+                  icon={BarChart3}
+                  title="No category sales"
+                  description="Category totals populate automatically from placed orders."
+                />
+              )}
+            </AdminCard>
           </>
         )}
       </div>
 
       <AdminPdfViewerModal
-        open={pdfPreviewOpen}
-        title="Profit & Loss Statement (PDF)"
-        subtitle="Audited P&L summary exported from Admin Sales & Revenue"
-        src={exportUrl('pdf')}
-        onClose={() => setPdfPreviewOpen(false)}
+        open={Boolean(pdfPreview)}
+        title={pdfPreview?.title || 'Profit & Loss Statement (PDF)'}
+        subtitle={pdfPreview?.subtitle || 'Audited P&L summary'}
+        src={pdfPreview?.src || legacyPnlExportUrl('pdf')}
+        onClose={() => setPdfPreview(null)}
       />
     </AdminLayout>
   );
 }
-
