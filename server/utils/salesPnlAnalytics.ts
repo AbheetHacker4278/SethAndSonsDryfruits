@@ -229,6 +229,8 @@ interface OrderComputedInfo {
   gstCollected: number;
   shippingChargedToCustomer: number;
   cogs: number;
+  pnlLossAmount: number;
+  pnlLossNotes: string;
   cogsMissing: boolean;
   missingCostProductNames: string[];
   unitsSold: number;
@@ -481,6 +483,10 @@ async function fetchHydratedOrdersAndCatalog(
     const refunds = Number(o.refundAmount || 0);
     const netSales = Math.max(0, grossSales - discounts - refunds);
     const gstCollected = isCancelledOrReturned ? 0 : Number(o.taxAmount || 0);
+    const pnlLossAmount = isCancelledOrReturned
+      ? 0
+      : Math.max(0, Number(o.pnlLossAmount || 0));
+    const pnlLossNotes = String(o.pnlLossNotes || '').trim();
 
     const refDateKey = o.refundDate ? toIstDateKey(o.refundDate) : null;
     const subsequentRefundDate = refDateKey && refDateKey !== istDate ? refDateKey : null;
@@ -500,6 +506,8 @@ async function fetchHydratedOrdersAndCatalog(
       gstCollected,
       shippingChargedToCustomer: isCancelledOrReturned ? 0 : Number(o.shippingCharge || 0),
       cogs: Math.round(orderCogs),
+      pnlLossAmount: Math.round(pnlLossAmount),
+      pnlLossNotes,
       cogsMissing,
       missingCostProductNames,
       unitsSold: Number(unitsSold.toFixed(2)),
@@ -531,6 +539,8 @@ function aggregateSummaryMetrics(
   let gstCollected = 0;
   let shippingChargedToCustomers = 0;
   let cogs = 0;
+  let manualOrderLosses = 0;
+  let manualOrderLossCount = 0;
   let activeOrdersCount = 0;
   let cancelledOrReturnedCount = 0;
   let totalUnitsSold = 0;
@@ -553,6 +563,10 @@ function aggregateSummaryMetrics(
       gstCollected += info.gstCollected;
       shippingChargedToCustomers += info.shippingChargedToCustomer;
       cogs += info.cogs;
+      if (info.pnlLossAmount > 0) {
+        manualOrderLosses += info.pnlLossAmount;
+        manualOrderLossCount += 1;
+      }
       totalUnitsSold += info.unitsSold;
       totalWeightGrams += info.totalWeightGrams;
       totalVolumeMl += info.totalVolumeMl;
@@ -573,11 +587,20 @@ function aggregateSummaryMetrics(
 
   const netSales = Math.max(0, grossSales - totalDiscounts - totalRefunds);
   const exp = buildExpenseBreakdown(expenseRows);
+  const roundedManualLosses = Math.round(manualOrderLosses);
+  const combinedExpensesByCategory =
+    roundedManualLosses > 0
+      ? [
+          ...exp.expensesByCategory,
+          { category: 'Order Losses (Manual)', total: roundedManualLosses },
+        ].sort((a, b) => b.total - a.total)
+      : exp.expensesByCategory;
+  const combinedTotalExpenses = exp.totalExpenses + roundedManualLosses;
   const purchaseCosts = Math.round(
     purchasesRows.reduce((s, p) => s + Number(p.totalAmount || 0), 0)
   );
   const grossProfit = netSales - cogs;
-  const netProfit = grossProfit - exp.totalExpenses;
+  const netProfit = grossProfit - combinedTotalExpenses;
   const profitMarginPct = netSales > 0 ? Math.round((netProfit / netSales) * 1000) / 10 : null;
   const grossMarginPct = netSales > 0 ? Math.round((grossProfit / netSales) * 1000) / 10 : null;
 
@@ -596,11 +619,13 @@ function aggregateSummaryMetrics(
     shippingChargedToCustomers: Math.round(shippingChargedToCustomers),
     cogs: Math.round(cogs),
     grossProfit: Math.round(grossProfit),
-    totalExpenses: exp.totalExpenses,
+    totalExpenses: combinedTotalExpenses,
     operatingExpenses: exp.otherOperatingExpenses,
     shippingExpenses: exp.shippingExpenses,
     packagingExpenses: exp.packagingExpenses,
-    expensesByCategory: exp.expensesByCategory,
+    manualOrderLosses: roundedManualLosses,
+    manualOrderLossCount,
+    expensesByCategory: combinedExpensesByCategory,
     purchaseCosts,
     netProfit: Math.round(netProfit),
     profitMarginPct,
@@ -795,6 +820,8 @@ export async function getDailyPnlReport(
     paymentStatus: string;
     orderStatus: string;
     orderAmount: number;
+    pnlLossAmount: number;
+    pnlLossNotes: string;
     refundAmount: number;
     items: Array<{
       productId: string;
@@ -840,6 +867,8 @@ export async function getDailyPnlReport(
       paymentStatus: String(o.paymentStatus || 'pending'),
       orderStatus: String(o.status || 'placed'),
       orderAmount: Math.round(Number(o.totalAmount || 0)),
+      pnlLossAmount: Math.round(Number(o.pnlLossAmount || 0)),
+      pnlLossNotes: String(o.pnlLossNotes || '').trim(),
       refundAmount: Math.round(Number(o.refundAmount || 0)),
       items: info.items.map(it => {
         const prod = productsMap.get(String(it.productId)) || null;
@@ -968,7 +997,7 @@ export async function getDailyPnlReport(
     }))
     .sort((a, b) => b.totalRevenue - a.totalRevenue);
 
-  // Expenses itemized for the selected date (so "View Full Daily P&L Report" has complete transparency)
+  // Expenses & manual order losses itemized for the selected date (Full Daily P&L Report transparency)
   const dayExpenseItems = dayExpenses.map(e => ({
     id: String(e.id),
     title: String(e.title),
@@ -978,6 +1007,17 @@ export async function getDailyPnlReport(
     amount: Math.round(Number(e.amount || 0)),
     expenseDate: String(e.expenseDate || ''),
   }));
+
+  const dayOrderLossItems = dayOrders
+    .filter(info => !info.isCancelledOrReturned && info.pnlLossAmount > 0)
+    .map(info => ({
+      orderId: String(info.order.id),
+      orderNumber: String(info.order.orderNumber),
+      customerName: String(info.custObj.name || info.addrObj.fullName || 'Patron'),
+      amount: info.pnlLossAmount,
+      notes: info.pnlLossNotes || 'Manual order P&L loss',
+      createdAt: String(info.order.createdAt),
+    }));
 
   // Extract distinct filter dropdown options from catalog & orders cleanly
   const filterOptions = {
@@ -1014,6 +1054,7 @@ export async function getDailyPnlReport(
     dailyPnl: dailySummary,
     previousDayPnl: previousDaySummary,
     dayExpenseItems,
+    dayOrderLossItems,
     productSales,
     customerOrders: customerOrdersForDay,
     regionalSales,
@@ -1358,6 +1399,7 @@ export async function buildSalesExportPayload(
       { item: 'Less: Operating Expenses (excl. Shipping & Packaging)', amount: -d.operatingExpenses },
       { item: 'Less: Shipping Expenses (Expense Ledger)', amount: -d.shippingExpenses },
       { item: 'Less: Packaging Expenses (Expense Ledger)', amount: -d.packagingExpenses },
+      { item: 'Less: Manual Order Losses (with Notes)', amount: -(d.manualOrderLosses || 0) },
       { item: 'Net Profit / Loss', amount: d.netProfit },
       { item: 'Net Profit Margin (%)', amount: d.profitMarginPct !== null ? `${d.profitMarginPct}%` : 'N/A' },
       { item: 'Memo: GST Collected', amount: d.gstCollected },

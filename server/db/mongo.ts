@@ -667,6 +667,8 @@ function createModels(conn: Connection) {
       shippingCity: { type: String, default: '' },
       taxAmount: { type: Number, default: 0 },
       totalAmount: { type: Number, required: true },
+      pnlLossAmount: { type: Number, default: 0 },
+      pnlLossNotes: { type: String, default: '' },
       costOfGoods: { type: Number, default: 0 },
       deliveryAddress: { type: Schema.Types.Mixed, required: true },
       customerSnapshot: { type: Schema.Types.Mixed, required: true },

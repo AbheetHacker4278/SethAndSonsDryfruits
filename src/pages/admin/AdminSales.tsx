@@ -90,6 +90,14 @@ interface DailyPnlApiResponse {
     amount: number;
     expenseDate: string;
   }>;
+  dayOrderLossItems?: Array<{
+    orderId: string;
+    orderNumber: string;
+    customerName: string;
+    amount: number;
+    notes: string;
+    createdAt: string;
+  }>;
   productSales: DailyProductSaleRow[];
   customerOrders: DailyCustomerOrderRow[];
   regionalSales: DailyRegionalSaleRow[];
@@ -748,6 +756,9 @@ export default function AdminSales() {
                   <div className="text-[11px] text-[#888B83] mt-0.5">
                     OpEx {formatINR(summary.operatingExpenses)} · Ship {formatINR(summary.shippingExpenses)} · Pkg{' '}
                     {formatINR(summary.packagingExpenses)}
+                    {Number(summary.manualOrderLosses || 0) > 0
+                      ? ` · Losses ${formatINR(Number(summary.manualOrderLosses))}`
+                      : ''}
                   </div>
                 </div>
               </AdminCard>
@@ -846,6 +857,7 @@ export default function AdminSales() {
                 dailyPnl={dailyData.dailyPnl}
                 previousDayPnl={dailyData.previousDayPnl}
                 dayExpenseItems={dailyData.dayExpenseItems}
+                dayOrderLossItems={dailyData.dayOrderLossItems || []}
                 fullReportModalOpen={fullDailyModalOpen}
                 onToggleFullReportModal={setFullDailyModalOpen}
                 onSelectDate={handleSelectDate}

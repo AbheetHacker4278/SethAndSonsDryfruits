@@ -57,6 +57,8 @@ export interface DailyCustomerOrderRow {
   paymentStatus: string;
   orderStatus: string;
   orderAmount: number;
+  pnlLossAmount?: number;
+  pnlLossNotes?: string;
   refundAmount: number;
   items: Array<{
     productId: string;
@@ -386,6 +388,11 @@ export default function DailyBreakdownsSection({
 
                       <td className="py-3 align-top text-right font-bold text-[#183D32] tabular-nums">
                         {formatINR(ord.orderAmount)}
+                        {Number(ord.pnlLossAmount || 0) > 0 && (
+                          <div className="text-[10px] font-semibold text-[#9E3D33]" title={ord.pnlLossNotes || ''}>
+                            Loss: -{formatINR(Number(ord.pnlLossAmount))}
+                          </div>
+                        )}
                         {ord.refundAmount > 0 && (
                           <div className="text-[10px] font-medium text-[#9E3D33]">
                             Refund -{formatINR(ord.refundAmount)}

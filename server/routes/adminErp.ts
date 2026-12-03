@@ -676,6 +676,7 @@ export function createAdminErpRouter(
     let totalRefunds = 0;
     let gstCollected = 0;
     let cogs = 0;
+    let manualOrderLosses = 0;
 
     for (const o of orders) {
       const st = String(o.status);
@@ -688,6 +689,7 @@ export function createAdminErpRouter(
       gstCollected += Number(o.taxAmount || 0);
       totalRefunds += Number(o.refundAmount || 0);
       cogs += Number(o.costOfGoods || 0);
+      manualOrderLosses += Math.max(0, Number(o.pnlLossAmount || 0));
     }
 
     const netSales = Math.max(0, grossSales - totalDiscounts - totalRefunds);
@@ -714,6 +716,9 @@ export function createAdminErpRouter(
     for (const e of expDocs) {
       catTotals.set(e.category, (catTotals.get(e.category) || 0) + Number(e.amount || 0));
     }
+    if (manualOrderLosses > 0) {
+      catTotals.set('Order Losses (Manual)', (catTotals.get('Order Losses (Manual)') || 0) + manualOrderLosses);
+    }
     const expRows = Array.from(catTotals.entries()).map(([category, total]) => ({ category, total }));
 
     const operatingExpenses = expRows.reduce((s, r) => s + r.total, 0);
@@ -729,6 +734,7 @@ export function createAdminErpRouter(
       cogs: Math.round(cogs),
       purchaseCosts: Math.round(purchaseCosts),
       operatingExpenses: Math.round(operatingExpenses),
+      manualOrderLosses: Math.round(manualOrderLosses),
       estimatedGrossProfit: Math.round(grossProfit),
       estimatedNetProfit: Math.round(netProfit),
       expensesByCategory: expRows,
@@ -846,6 +852,7 @@ export function createAdminErpRouter(
       const ym = String(o.createdAt).slice(0, 7);
       const cur = pveMap.get(ym) || { month: ym, grossProfit: 0, expenses: 0 };
       cur.grossProfit += Number(o.subtotal || 0) - Number(o.discountAmount || 0) - Number(o.costOfGoods || 0);
+      cur.expenses += Math.max(0, Number(o.pnlLossAmount || 0));
       pveMap.set(ym, cur);
     }
     for (const e of expensesList) {
@@ -2472,6 +2479,20 @@ export function createAdminErpRouter(
     const discountAmount = Math.max(0, Math.min(subtotal, Number(body.discountAmount || 0)));
     const totalAmount = Math.max(0, subtotal - discountAmount + shippingCharge);
 
+    const rawLossAmt = body.pnlLossAmount !== undefined && body.pnlLossAmount !== null && body.pnlLossAmount !== ''
+      ? Number(body.pnlLossAmount)
+      : 0;
+    if (!Number.isFinite(rawLossAmt) || rawLossAmt < 0) {
+      res.status(400).json({ error: 'Loss amount for P&L must be a non-negative number.' });
+      return;
+    }
+    const pnlLossAmount = Math.round(rawLossAmt * 100) / 100;
+    const pnlLossNotes = typeof body.pnlLossNotes === 'string' ? body.pnlLossNotes.trim().slice(0, 500) : '';
+    if (pnlLossAmount > 0 && !pnlLossNotes) {
+      res.status(400).json({ error: 'Please enter a loss note / reason when recording a P&L loss.' });
+      return;
+    }
+
     // 4. Create Order
     const orderNumber = `ORD-${Date.now().toString().slice(-6)}-${crypto.randomInt(100, 999)}`;
     const orderId = `ord_${crypto.randomUUID()}`;
@@ -2516,6 +2537,8 @@ export function createAdminErpRouter(
       shippingCharge,
       taxAmount: 0,
       totalAmount,
+      pnlLossAmount,
+      pnlLossNotes: pnlLossAmount > 0 ? pnlLossNotes : '',
       costOfGoods: totalCostOfGoods,
       deliveryAddress: deliveryAddressObj,
       customerSnapshot,
@@ -2863,6 +2886,20 @@ export function createAdminErpRouter(
     const discountAmount = Math.max(0, Math.min(subtotal, Number(body.discountAmount || 0)));
     const totalAmount = Math.max(0, subtotal - discountAmount + shippingCharge);
 
+    const rawLossAmt = body.pnlLossAmount !== undefined && body.pnlLossAmount !== null && body.pnlLossAmount !== ''
+      ? Number(body.pnlLossAmount)
+      : 0;
+    if (!Number.isFinite(rawLossAmt) || rawLossAmt < 0) {
+      res.status(400).json({ error: 'Loss amount for P&L must be a non-negative number.' });
+      return;
+    }
+    const pnlLossAmount = Math.round(rawLossAmt * 100) / 100;
+    const pnlLossNotes = typeof body.pnlLossNotes === 'string' ? body.pnlLossNotes.trim().slice(0, 500) : '';
+    if (pnlLossAmount > 0 && !pnlLossNotes) {
+      res.status(400).json({ error: 'Please enter a loss note / reason when recording a P&L loss.' });
+      return;
+    }
+
     const deliveryAddressObj = {
       fullName: customerName,
       mobileNumber: customerPhone,
@@ -2890,6 +2927,11 @@ export function createAdminErpRouter(
       costOfGoods: totalCostOfGoods,
       updatedAt: now,
     };
+
+    if (body.pnlLossAmount !== undefined) {
+      updateFields.pnlLossAmount = pnlLossAmount;
+      updateFields.pnlLossNotes = pnlLossAmount > 0 ? pnlLossNotes : '';
+    }
 
     if (body.paymentMethod) {
       const pmRaw = String(body.paymentMethod).toLowerCase();

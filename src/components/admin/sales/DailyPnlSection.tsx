@@ -42,6 +42,8 @@ export interface DailyPnlMetrics {
   operatingExpenses: number;
   shippingExpenses: number;
   packagingExpenses: number;
+  manualOrderLosses?: number;
+  manualOrderLossCount?: number;
   expensesByCategory: Array<{ category: string; total: number }>;
   purchaseCosts: number;
   netProfit: number;
@@ -77,6 +79,14 @@ interface DailyPnlSectionProps {
     amount: number;
     expenseDate: string;
   }>;
+  dayOrderLossItems?: Array<{
+    orderId: string;
+    orderNumber: string;
+    customerName: string;
+    amount: number;
+    notes: string;
+    createdAt: string;
+  }>;
   fullReportModalOpen: boolean;
   onToggleFullReportModal: (open: boolean) => void;
   onSelectDate: (nextDate: string) => void;
@@ -92,6 +102,7 @@ export default function DailyPnlSection({
   dailyPnl,
   previousDayPnl,
   dayExpenseItems,
+  dayOrderLossItems = [],
   fullReportModalOpen,
   onToggleFullReportModal,
   onSelectDate,
@@ -330,6 +341,9 @@ export default function DailyPnlSection({
               </div>
               <div className="text-[11px] text-[#888B83] mt-0.5">
                 Ship {formatINR(dailyPnl.shippingExpenses)} · Pkg {formatINR(dailyPnl.packagingExpenses)}
+                {Number(dailyPnl.manualOrderLosses || 0) > 0
+                  ? ` · Order Loss ${formatINR(Number(dailyPnl.manualOrderLosses))}`
+                  : ''}
               </div>
             </div>
 
@@ -521,6 +535,15 @@ export default function DailyPnlSection({
                     -{formatINR(dailyPnl.packagingExpenses)}
                   </td>
                 </tr>
+                <tr>
+                  <td className="py-2.5 px-3 font-medium text-[#9E3D33]">Less: Manual Order Losses</td>
+                  <td className="py-2.5 px-3 text-[#6F746C]">
+                    Recorded P&amp;L order losses with notes ({dailyPnl.manualOrderLossCount || 0} order(s))
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-semibold text-[#9E3D33] tabular-nums">
+                    -{formatINR(dailyPnl.manualOrderLosses || 0)}
+                  </td>
+                </tr>
                 <tr className={isLoss ? 'bg-[#FCECEB]' : 'bg-[#E7F3EE]'}>
                   <td className={`py-3 px-3 font-bold ${isLoss ? 'text-[#9E3D33]' : 'text-[#183D32]'}`}>
                     Net Profit / Loss
@@ -554,6 +577,28 @@ export default function DailyPnlSection({
               </tbody>
             </table>
           </div>
+
+          {dayOrderLossItems.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="font-semibold text-[#9E3D33]">
+                Itemized Manual Order Losses on {selectedDate} ({dayOrderLossItems.length})
+              </h4>
+              <div className="rounded-xl border border-[#E5B8B3] bg-[#FCECEB]/40 divide-y divide-[#F2D2CE]">
+                {dayOrderLossItems.map(loss => (
+                  <div key={loss.orderId} className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-[#183D32]">#{loss.orderNumber}</span>
+                      <span className="ml-2 text-[#252923] font-medium">{loss.customerName}</span>
+                      <div className="text-[11px] text-[#6F746C]">Note: {loss.notes}</div>
+                    </div>
+                    <span className="font-bold text-[#9E3D33] tabular-nums shrink-0">
+                      -{formatINR(loss.amount)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {dayExpenseItems.length > 0 && (
             <div className="space-y-2">

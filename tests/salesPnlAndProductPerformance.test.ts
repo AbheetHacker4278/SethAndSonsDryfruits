@@ -691,4 +691,126 @@ describe('Sales & Revenue Daily P&L + Product Performance Analytics', () => {
     expect(exportPdf.status).toBe(200);
     expect(String(exportPdf.headers['content-type'])).toContain('application/pdf');
   });
+
+  it('records Manual Order P&L Loss & Notes while preserving Customer Invoice unchanged', async () => {
+    await instance.db.models.Order.deleteMany({});
+    await instance.db.models.OrderItem.deleteMany({});
+    await instance.db.models.Expense.deleteMany({});
+    await instance.db.models.Purchase.deleteMany({});
+
+    const { agent: adminAgent, csrf: adminInit } = await getAgentWithCsrf(instance.app);
+    const adminCsrf = await loginAdminViaOtp(adminAgent, adminInit, spyTransport.sent);
+
+    // Rejects pnlLossAmount > 0 without non-empty pnlLossNotes
+    const missingNotesRes = await adminAgent
+      .post('/api/admin/orders')
+      .set('x-csrf-token', adminCsrf)
+      .send({
+        orderSource: 'whatsapp',
+        customerName: 'Nikhil Parekh',
+        customerPhone: '9825199999',
+        customerEmail: 'nikhil@example.in',
+        deliveryAddress: '15 Athwa Lines',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '395001',
+        items: [{ productId: 'kaju', quantity: 1, unitPrice: 1200 }],
+        paymentMethod: 'upi',
+        paymentStatus: 'paid',
+        shippingCharge: 0,
+        discountAmount: 0,
+        pnlLossAmount: 250,
+        pnlLossNotes: '   ',
+      });
+    expect(missingNotesRes.status).toBe(400);
+
+    // Succeeds when pnlLossAmount and pnlLossNotes are provided
+    const createRes = await adminAgent
+      .post('/api/admin/orders')
+      .set('x-csrf-token', adminCsrf)
+      .send({
+        orderSource: 'whatsapp',
+        customerName: 'Nikhil Parekh',
+        customerPhone: '9825199999',
+        customerEmail: 'nikhil@example.in',
+        deliveryAddress: '15 Athwa Lines',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '395001',
+        items: [{ productId: 'kaju', quantity: 1, unitPrice: 1200 }],
+        paymentMethod: 'upi',
+        paymentStatus: 'paid',
+        shippingCharge: 0,
+        discountAmount: 0,
+        pnlLossAmount: 250,
+        pnlLossNotes: 'Complimentary extra pistachio & box replacement',
+      });
+
+    expect(createRes.status).toBe(201);
+    const ord = createRes.body.order;
+    // Customer invoice totals remain exact itemized amount (Rs 1200)
+    expect(ord.subtotal).toBe(1200);
+    expect(ord.totalAmount).toBe(1200);
+    expect(ord.pnlLossAmount).toBe(250);
+    expect(ord.pnlLossNotes).toBe('Complimentary extra pistachio & box replacement');
+
+    // Invoice PDF endpoint generates cleanly without error
+    const pdfRes = await adminAgent.get(`/api/admin/orders/${encodeURIComponent(ord.orderNumber)}/invoice.pdf`);
+    expect(pdfRes.status).toBe(200);
+    expect(String(pdfRes.headers['content-type'])).toContain('application/pdf');
+
+    // Daily P&L & Finance Summary keep Net Sales at Rs 1200, add Rs 250 to Manual Order Losses / Total Expenses, and deduct from Net Profit
+    const today = getTodayIstDateKey();
+    const dailyRes = await adminAgent.get(
+      `/api/admin/sales/daily-pnl?date=${today}&from=${today}&to=${today}`
+    );
+    expect(dailyRes.status).toBe(200);
+    expect(dailyRes.body.dailyPnl.netSales).toBe(1200);
+    expect(dailyRes.body.dailyPnl.manualOrderLosses).toBe(250);
+    expect(dailyRes.body.dailyPnl.totalExpenses).toBe(250);
+    expect(dailyRes.body.dailyPnl.netProfit).toBe(dailyRes.body.dailyPnl.grossProfit - 250);
+    expect(dailyRes.body.overallSummary.netSales).toBe(1200);
+    expect(dailyRes.body.overallSummary.manualOrderLosses).toBe(250);
+    expect(dailyRes.body.dayOrderLossItems).toHaveLength(1);
+    expect(dailyRes.body.dayOrderLossItems[0].orderNumber).toBe(ord.orderNumber);
+    expect(dailyRes.body.dayOrderLossItems[0].amount).toBe(250);
+    expect(dailyRes.body.dayOrderLossItems[0].notes).toBe('Complimentary extra pistachio & box replacement');
+    expect(dailyRes.body.customerOrders[0].orderAmount).toBe(1200);
+    expect(dailyRes.body.customerOrders[0].pnlLossAmount).toBe(250);
+    expect(dailyRes.body.customerOrders[0].pnlLossNotes).toBe('Complimentary extra pistachio & box replacement');
+
+    const finRes = await adminAgent.get('/api/admin/finance/summary');
+    expect(finRes.status).toBe(200);
+    expect(finRes.body.summary.netSales).toBe(1200);
+    expect(finRes.body.summary.manualOrderLosses).toBe(250);
+    expect(finRes.body.summary.operatingExpenses).toBe(250);
+
+    // Editing manual order updates pnlLossAmount & pnlLossNotes seamlessly
+    const editRes = await adminAgent
+      .put(`/api/admin/orders/${encodeURIComponent(ord.orderNumber)}/manual-edit`)
+      .set('x-csrf-token', adminCsrf)
+      .send({
+        customerName: 'Nikhil Parekh',
+        customerPhone: '9825199999',
+        customerEmail: 'nikhil@example.in',
+        deliveryAddress: '15 Athwa Lines',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '395001',
+        items: [{ productId: 'kaju', quantity: 1, unitPrice: 1200 }],
+        paymentMethod: 'upi',
+        paymentStatus: 'paid',
+        shippingCharge: 0,
+        discountAmount: 0,
+        pnlLossAmount: 400,
+        pnlLossNotes: 'Updated courier shortage loss',
+      });
+
+    expect(editRes.status).toBe(200);
+    const updatedDailyRes = await adminAgent.get(`/api/admin/sales/daily-pnl?scope=all_time&date=${today}`);
+    expect(updatedDailyRes.status).toBe(200);
+    expect(updatedDailyRes.body.overallSummary.netSales).toBe(1200);
+    expect(updatedDailyRes.body.overallSummary.manualOrderLosses).toBe(400);
+    expect(updatedDailyRes.body.dayOrderLossItems[0].notes).toBe('Updated courier shortage loss');
+  });
 });

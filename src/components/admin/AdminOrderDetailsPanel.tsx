@@ -307,6 +307,19 @@ export default function AdminOrderDetailsPanel({
               <span>Total Payable</span>
               <span className="tabular-nums">{formatINR(order.totalAmount)}</span>
             </div>
+            {Number(order.pnlLossAmount || 0) > 0 && (
+              <div className="pt-1.5 mt-1 border-t border-dashed border-[#E5B8B3] text-[11px] space-y-0.5">
+                <div className="flex justify-between font-semibold text-[#9E3D33]">
+                  <span>Manual Order Loss (P&amp;L Only)</span>
+                  <span className="tabular-nums">-{formatINR(Number(order.pnlLossAmount))}</span>
+                </div>
+                {order.pnlLossNotes && (
+                  <div className="text-[10px] text-[#6B6F66]">
+                    Note: {order.pnlLossNotes}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="pt-2 border-t border-[#E5DEC9] flex items-center justify-between gap-2">

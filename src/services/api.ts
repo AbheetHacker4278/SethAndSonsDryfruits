@@ -145,6 +145,8 @@ export interface PersistedOrder {
   paymentReference?: string | null;
   paymentScreenshotUrl?: string | null;
   internalNotes?: string | null;
+  pnlLossAmount?: number | null;
+  pnlLossNotes?: string | null;
   shippingCity?: string;
   shippingState?: string;
   customerType?: 'existing' | 'first_time';

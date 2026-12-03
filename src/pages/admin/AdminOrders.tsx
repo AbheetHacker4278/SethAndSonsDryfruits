@@ -197,6 +197,9 @@ export default function AdminOrders() {
   const [discountAmount, setDiscountAmount] = useState('0');
   const [shippingOverride, setShippingOverride] = useState<string>('');
   const [manualOrderNotes, setManualOrderNotes] = useState('');
+  const [hasLossData, setHasLossData] = useState(false);
+  const [lossAmount, setLossAmount] = useState('');
+  const [lossNotes, setLossNotes] = useState('');
 
   // Inspector Live Payment Proof Upload
   const [uploadingInspectorProof, setUploadingInspectorProof] = useState(false);
@@ -239,6 +242,9 @@ export default function AdminOrders() {
   const [editDiscountAmount, setEditDiscountAmount] = useState('0');
   const [editShippingOverride, setEditShippingOverride] = useState('');
   const [editInternalNotes, setEditInternalNotes] = useState('');
+  const [editHasLossData, setEditHasLossData] = useState(false);
+  const [editLossAmount, setEditLossAmount] = useState('');
+  const [editLossNotes, setEditLossNotes] = useState('');
 
   // Payment Request Reminders & Direct Payment Instructions State
   interface DirectPaymentInstructionsConfig {
@@ -408,6 +414,9 @@ export default function AdminOrders() {
     setDiscountAmount('0');
     setShippingOverride('');
     setManualOrderNotes('');
+    setHasLossData(false);
+    setLossAmount('');
+    setLossNotes('');
   };
 
   const handleProductSelect = (prodId: string) => {
@@ -579,6 +588,28 @@ export default function AdminOrders() {
       return;
     }
 
+    let resolvedLossAmount = 0;
+    let resolvedLossNotes = '';
+    if (hasLossData) {
+      const parsedLoss = Number(lossAmount);
+      if (lossAmount.trim() === '' || !Number.isFinite(parsedLoss) || parsedLoss <= 0) {
+        setToast({
+          type: 'err',
+          text: 'Please enter a valid positive Loss Amount (INR) or uncheck Add Loss Data.',
+        });
+        return;
+      }
+      if (!lossNotes.trim()) {
+        setToast({
+          type: 'err',
+          text: 'Please enter Loss Notes explaining why this loss is recorded in P&L.',
+        });
+        return;
+      }
+      resolvedLossAmount = Math.round(parsedLoss * 100) / 100;
+      resolvedLossNotes = lossNotes.trim();
+    }
+
     setSubmittingCreate(true);
     try {
       const payload = {
@@ -604,6 +635,8 @@ export default function AdminOrders() {
         paymentScreenshotUrl: paymentScreenshotUrl.trim(),
         shippingCharge: draftShipping,
         discountAmount: draftDiscount,
+        pnlLossAmount: resolvedLossAmount,
+        pnlLossNotes: resolvedLossNotes,
         internalNotes: manualOrderNotes.trim(),
       };
 
@@ -695,6 +728,10 @@ export default function AdminOrders() {
     setEditDiscountAmount(String(ord.discountAmount || 0));
     setEditShippingOverride(String(ord.shippingCharge ?? 0));
     setEditInternalNotes(ord.internalNotes || '');
+    const existingLoss = Number(ord.pnlLossAmount || 0);
+    setEditHasLossData(existingLoss > 0);
+    setEditLossAmount(existingLoss > 0 ? String(existingLoss) : '');
+    setEditLossNotes(String(ord.pnlLossNotes || ''));
 
     setEditPickerProductId('');
     setEditPickerVariantId('');
@@ -876,6 +913,28 @@ export default function AdminOrders() {
       return;
     }
 
+    let resolvedEditLossAmount = 0;
+    let resolvedEditLossNotes = '';
+    if (editHasLossData) {
+      const parsedLoss = Number(editLossAmount);
+      if (editLossAmount.trim() === '' || !Number.isFinite(parsedLoss) || parsedLoss <= 0) {
+        setToast({
+          type: 'err',
+          text: 'Please enter a valid positive Loss Amount (INR) or uncheck Add Loss Data.',
+        });
+        return;
+      }
+      if (!editLossNotes.trim()) {
+        setToast({
+          type: 'err',
+          text: 'Please enter Loss Notes explaining why this loss is recorded in P&L.',
+        });
+        return;
+      }
+      resolvedEditLossAmount = Math.round(parsedLoss * 100) / 100;
+      resolvedEditLossNotes = editLossNotes.trim();
+    }
+
     setSubmittingEdit(true);
     try {
       const payload = {
@@ -900,6 +959,8 @@ export default function AdminOrders() {
         paymentScreenshotUrl: editPaymentScreenshotUrl.trim(),
         shippingCharge: editDraftShipping,
         discountAmount: editDraftDiscount,
+        pnlLossAmount: resolvedEditLossAmount,
+        pnlLossNotes: resolvedEditLossNotes,
         internalNotes: editInternalNotes.trim(),
       };
 
@@ -3102,10 +3163,89 @@ export default function AdminOrders() {
               />
             </div>
 
+            {/* 6. Loss Data & Notes for P&L Record Only */}
+            <div className="p-3.5 rounded-xl bg-[#FCECEB]/65 border border-[#E5B8B3] space-y-2.5">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hasLossData}
+                  onChange={e => setHasLossData(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded text-[#9E3D33] accent-[#9E3D33] border-[#D8D1C3] cursor-pointer focus:ring-2 focus:ring-[#9E3D33]"
+                />
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-xs text-[#9E3D33] flex items-center gap-1.5 flex-wrap">
+                    <AlertTriangle className="w-3.5 h-3.5 text-[#9E3D33]" />
+                    <span>Add Loss Data with Notes for P&amp;L Record</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-white text-[#9E3D33] border border-[#E5B8B3] font-semibold">
+                      Optional
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#5C6058] leading-relaxed">
+                    Customer Final Invoice stays unchanged ({formatINR(draftTotal)}). This loss amount will be recorded inside Sales &amp; Revenue P&amp;L with your notes.
+                  </p>
+                </div>
+              </label>
+
+              {hasLossData && (
+                <div className="pl-6 pt-1 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#9E3D33] mb-1">
+                        Loss Amount for P&amp;L (₹) *
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        step="any"
+                        required
+                        value={lossAmount}
+                        onChange={e => setLossAmount(e.target.value)}
+                        placeholder="e.g. 250"
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#E5B8B3] text-xs font-bold text-[#9E3D33] focus:outline-none focus:border-[#9E3D33]"
+                      />
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white border border-[#E9E4D9] text-[11px] space-y-0.5 tabular-nums">
+                      <div className="flex justify-between text-[#5C6058]">
+                        <span>Customer Invoice Total:</span>
+                        <span className="font-semibold text-[#183D32]">{formatINR(draftTotal)}</span>
+                      </div>
+                      <div className="flex justify-between text-[#9E3D33]">
+                        <span>Loss Recorded in P&amp;L:</span>
+                        <span className="font-bold">
+                          -{formatINR(Math.max(0, Number(lossAmount) || 0))}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#9E3D33] mb-1">
+                      Loss Notes / Reason *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={500}
+                      value={lossNotes}
+                      onChange={e => setLossNotes(e.target.value)}
+                      placeholder="e.g. Complimentary extra quantity / Damaged box replacement / Absorbed courier charge"
+                      className="w-full px-3 py-2 rounded-lg bg-white border border-[#E5B8B3] text-xs text-[#252923] focus:outline-none focus:border-[#9E3D33]"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Modal Actions */}
             <div className="flex items-center justify-between pt-3 border-t border-[#E9E4D9]">
-              <div className="text-xs text-[#888B83]">
-                Total: <strong className="text-base text-[#183D32] font-bold">{formatINR(draftTotal)}</strong>
+              <div className="text-xs text-[#888B83] space-y-0.5">
+                <div>
+                  Invoice Total: <strong className="text-base text-[#183D32] font-bold">{formatINR(draftTotal)}</strong>
+                </div>
+                {hasLossData && Number(lossAmount) > 0 && (
+                  <div className="text-[11px] font-semibold text-[#9E3D33]">
+                    P&amp;L Loss Recorded: -{formatINR(Number(lossAmount))}
+                  </div>
+                )}
               </div>
               <div className="flex gap-2">
                 <button
@@ -3729,10 +3869,86 @@ export default function AdminOrders() {
               />
             </div>
 
+            {/* Loss Data & Notes for P&L Record Only */}
+            <div className="p-3.5 rounded-xl bg-[#FCECEB]/65 border border-[#E5B8B3] space-y-2.5">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editHasLossData}
+                  onChange={e => setEditHasLossData(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded text-[#9E3D33] accent-[#9E3D33] border-[#D8D1C3] cursor-pointer focus:ring-2 focus:ring-[#9E3D33]"
+                />
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-xs text-[#9E3D33] flex items-center gap-1.5 flex-wrap">
+                    <AlertTriangle className="w-3.5 h-3.5 text-[#9E3D33]" />
+                    <span>Add Loss Data with Notes for P&amp;L Record</span>
+                  </div>
+                  <p className="text-[11px] text-[#5C6058]">
+                    Customer Final Invoice stays unchanged ({formatINR(editDraftTotal)}). This loss amount will be recorded inside Sales &amp; Revenue P&amp;L with your notes.
+                  </p>
+                </div>
+              </label>
+
+              {editHasLossData && (
+                <div className="pl-6 pt-1 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#9E3D33] mb-1">
+                        Loss Amount for P&amp;L (₹) *
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        step="any"
+                        required
+                        value={editLossAmount}
+                        onChange={e => setEditLossAmount(e.target.value)}
+                        placeholder="e.g. 250"
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#E5B8B3] text-xs font-bold text-[#9E3D33] focus:outline-none focus:border-[#9E3D33]"
+                      />
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white border border-[#E9E4D9] text-[11px] space-y-0.5 tabular-nums">
+                      <div className="flex justify-between text-[#5C6058]">
+                        <span>Customer Invoice Total:</span>
+                        <span className="font-semibold text-[#183D32]">{formatINR(editDraftTotal)}</span>
+                      </div>
+                      <div className="flex justify-between text-[#9E3D33]">
+                        <span>Loss Recorded in P&amp;L:</span>
+                        <span className="font-bold">
+                          -{formatINR(Math.max(0, Number(editLossAmount) || 0))}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#9E3D33] mb-1">
+                      Loss Notes / Reason *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={500}
+                      value={editLossNotes}
+                      onChange={e => setEditLossNotes(e.target.value)}
+                      placeholder="e.g. Complimentary extra quantity / Damaged box replacement"
+                      className="w-full px-3 py-2 rounded-lg bg-white border border-[#E5B8B3] text-xs text-[#252923] focus:outline-none focus:border-[#9E3D33]"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Modal Actions */}
             <div className="flex items-center justify-between pt-3 border-t border-[#E9E4D9]">
-              <div className="text-xs text-[#888B83]">
-                Updated Total: <strong className="text-base text-[#183D32] font-bold">{formatINR(editDraftTotal)}</strong>
+              <div className="text-xs text-[#888B83] space-y-0.5">
+                <div>
+                  Updated Total: <strong className="text-base text-[#183D32] font-bold">{formatINR(editDraftTotal)}</strong>
+                </div>
+                {editHasLossData && Number(editLossAmount) > 0 && (
+                  <div className="text-[11px] font-semibold text-[#9E3D33]">
+                    P&amp;L Loss Recorded: -{formatINR(Number(editLossAmount))}
+                  </div>
+                )}
               </div>
               <div className="flex gap-2">
                 <button
