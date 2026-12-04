@@ -418,7 +418,7 @@ export default function AdminInventory() {
       'Available Stock',
       'Unit',
       'Min Stock Alert',
-      'Unit Cost (INR)',
+      'Purchase Price (INR, Excl. Shipping)',
       'Pack Base',
       'Total Valuation (INR)',
       'Health',
@@ -540,6 +540,9 @@ export default function AdminInventory() {
               </div>
               <div className="text-[11px] text-[#5C6058] mt-1">
                 Across {healthCounts.all} active catalog SKUs
+              </div>
+              <div className="text-[10px] text-[#70746B] mt-0.5">
+                Note: Purchase price &amp; inventory value do not include shipping cost.
               </div>
             </button>
 
@@ -1231,10 +1234,16 @@ export default function AdminInventory() {
                           </div>
                         )}
 
+                        <div className="mb-2.5 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E9E4D9] text-[11px] text-[#5C6058]">
+                          <span>
+                            <strong className="text-[#183D32]">Note:</strong> Purchase price &amp; inventory value do not include shipping cost.
+                          </span>
+                        </div>
+
                         <div className="overflow-x-auto">
                           <table className="w-full text-left text-xs">
                             <caption className="sr-only">
-                              Current inventory levels, alert thresholds, cost valuations, and stock health
+                              Current inventory levels, purchase prices excluding shipping cost, alert thresholds, cost valuations, and stock health
                             </caption>
                             <thead>
                               <tr className="border-b border-[#E9E4D9] text-[#5C6058] uppercase text-[11px]">
@@ -1257,6 +1266,7 @@ export default function AdminInventory() {
                                 <th scope="col" className="py-2.5 pr-3">Product</th>
                                 <th scope="col" className="py-2.5 pr-3">SKU</th>
                                 <th scope="col" className="py-2.5 pr-3">Available</th>
+                                <th scope="col" className="py-2.5 pr-3">Purchase Price</th>
                                 <th scope="col" className="py-2.5 pr-3">Alert Level</th>
                                 <th scope="col" className="py-2.5 pr-3">Valuation</th>
                                 <th scope="col" className="py-2.5 pr-3">Health</th>
@@ -1355,6 +1365,13 @@ export default function AdminInventory() {
                                           style={{ width: `${ratioPct}%` }}
                                         />
                                       </div>
+                                    </td>
+                                    <td className="py-3 pr-3 whitespace-nowrap tabular-nums">
+                                      <div className="font-semibold text-[#183D32]">
+                                        {formatINR(Number(p.purchasePrice || 0))}
+                                        <span className="text-[10px] font-normal text-[#5C6058]">/{p.unit}</span>
+                                      </div>
+                                      <div className="text-[10px] text-[#70746B]">Excl. shipping</div>
                                     </td>
                                     <td className="py-3 pr-3 text-[#5C6058] whitespace-nowrap tabular-nums">
                                       {p.minStockAlert} {p.unit}

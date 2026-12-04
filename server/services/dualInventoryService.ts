@@ -5,7 +5,7 @@ import {
   type InventoryTxType,
   type InventoryType,
 } from '../../shared/dualInventory.ts';
-import { MongoDatabase } from '../db/mongo.ts';
+import { getInventoryBaseUnitsPerPack, MongoDatabase, resolveInventoryPoolValuation } from '../db/mongo.ts';
 import { createAdminNotification, createCustomerNotification } from '../middleware/security.ts';
 
 export function resolveServerFulfillmentSource(city?: string | null): InventoryType {
@@ -14,15 +14,87 @@ export function resolveServerFulfillmentSource(city?: string | null): InventoryT
 
 export function computePoolValuation(
   prod: { unit?: string | null; weightLabel?: string | null; purchasePrice?: number | null },
-  qty: number
+  qty: number,
+  inv?: {
+    valuation?: number | null;
+    purchaseCost?: number | null;
+    stockQuantity?: number | null;
+    availableQuantity?: number | null;
+    reservedQuantity?: number | null;
+  } | null
 ): number {
-  const baseUnits =
-    prod.unit === 'ml'
-      ? parseWeightGrams(String(prod.weightLabel || '100ml')) || 100
-      : prod.unit === 'gram'
-        ? parseWeightGrams(String(prod.weightLabel || '1g')) || 1
-        : 1;
-  return Math.max(0, Math.round((Math.max(0, qty) / Math.max(1, baseUnits)) * Number(prod.purchasePrice || 0)));
+  return resolveInventoryPoolValuation(prod, qty, inv);
+}
+
+function computeNextNonSuratPoolValuation(
+  prod: { unit?: string | null; weightLabel?: string | null; purchasePrice?: number | null },
+  currentInv: {
+    purchaseCost?: number | null;
+    valuation?: number | null;
+    availableQuantity?: number | null;
+    stockQuantity?: number | null;
+    reservedQuantity?: number | null;
+  } | null,
+  nextTotalQty: number,
+  options?: { incomingQuantity?: number; incomingUnitCost?: number }
+): { purchaseCost: number; valuation: number } {
+  const safeNext = Math.max(0, Number(nextTotalQty) || 0);
+  const baseUnits = Math.max(1, getInventoryBaseUnitsPerPack(prod));
+  const catalogCost = Math.max(0, Number(prod.purchasePrice || 0));
+  const prevTotal = currentInv
+    ? Math.max(0, Number(currentInv.availableQuantity ?? currentInv.stockQuantity ?? 0) + Number(currentInv.reservedQuantity ?? 0))
+    : 0;
+  const hasPrevCost =
+    currentInv && typeof currentInv.purchaseCost === 'number' && Number.isFinite(currentInv.purchaseCost) && currentInv.purchaseCost > 0;
+  const prevCost = hasPrevCost ? Number(currentInv!.purchaseCost) : catalogCost;
+  const prevVal =
+    currentInv &&
+    typeof currentInv.valuation === 'number' &&
+    Number.isFinite(currentInv.valuation) &&
+    (currentInv.valuation > 0 || prevTotal === 0)
+      ? Math.max(0, Number(currentInv.valuation))
+      : Math.max(0, Math.round((prevTotal / baseUnits) * prevCost));
+
+  if (typeof options?.incomingQuantity === 'number' && options.incomingQuantity > 0) {
+    const incCost =
+      typeof options.incomingUnitCost === 'number' && Number.isFinite(options.incomingUnitCost)
+        ? Math.max(0, options.incomingUnitCost)
+        : catalogCost;
+    if (prevTotal <= 0) {
+      return {
+        purchaseCost: incCost,
+        valuation: safeNext > 0 ? Math.max(0, Math.round((safeNext / baseUnits) * incCost)) : 0,
+      };
+    }
+    const addedVal = (options.incomingQuantity / baseUnits) * incCost;
+    const valuation = safeNext > 0 ? Math.max(0, Math.round(prevVal + addedVal)) : 0;
+    const purchaseCost = safeNext > 0 ? Number(((valuation * baseUnits) / safeNext).toFixed(4)) : prevCost;
+    return { purchaseCost, valuation };
+  }
+
+  if (safeNext <= 0) {
+    return { purchaseCost: prevCost, valuation: 0 };
+  }
+
+  if (prevTotal > 0 && prevVal > 0 && safeNext <= prevTotal) {
+    return {
+      purchaseCost: prevCost,
+      valuation: Math.max(0, Math.round((safeNext / prevTotal) * prevVal)),
+    };
+  }
+
+  if (safeNext > prevTotal) {
+    const delta = safeNext - prevTotal;
+    return {
+      purchaseCost: prevCost,
+      valuation: Math.max(0, Math.round(prevVal + (delta / baseUnits) * prevCost)),
+    };
+  }
+
+  return {
+    purchaseCost: prevCost,
+    valuation: Math.max(0, Math.round((safeNext / baseUnits) * prevCost)),
+  };
 }
 
 export async function ensureNonSuratInventoryRecord(db: MongoDatabase, productId: string) {
@@ -169,9 +241,18 @@ export async function deductNonSuratStockAtomic(
 
   const newAvailable = Number(Number(updated.availableQuantity ?? updated.stockQuantity ?? 0).toFixed(3));
   const previousAvailable = Number((newAvailable + qty).toFixed(3));
+  const reservedQty = Number(updated.reservedQuantity || 0);
   const prod = await db.models.Product.findOne({ id: params.productId }, { unit: 1, weightLabel: 1, purchasePrice: 1, _id: 0 }).lean();
-  const newValuation = computePoolValuation(prod || {}, newAvailable);
-  await db.models.Inventory.updateOne({ id: updated.id }, { $set: { valuation: newValuation } });
+  const prevSnapshot = {
+    ...updated,
+    availableQuantity: previousAvailable,
+    stockQuantity: previousAvailable,
+  };
+  const nextValState = computeNextNonSuratPoolValuation(prod || {}, prevSnapshot, newAvailable + reservedQty);
+  await db.models.Inventory.updateOne(
+    { id: updated.id },
+    { $set: { purchaseCost: nextValState.purchaseCost, valuation: nextValState.valuation } }
+  );
 
   await recordDualInventoryTx(db, {
     productId: params.productId,
@@ -240,10 +321,17 @@ export async function restoreNonSuratStockAtomic(
   if (!updated) return null;
   const newAvailable = Number(Number(updated.availableQuantity ?? updated.stockQuantity ?? 0).toFixed(3));
   const previousAvailable = Number(Math.max(0, newAvailable - qty).toFixed(3));
+  const reservedQty = Number(updated.reservedQuantity || 0);
   const prod = await db.models.Product.findOne({ id: params.productId }, { unit: 1, weightLabel: 1, purchasePrice: 1, _id: 0 }).lean();
+  const prevSnapshot = {
+    ...updated,
+    availableQuantity: previousAvailable,
+    stockQuantity: previousAvailable,
+  };
+  const nextValState = computeNextNonSuratPoolValuation(prod || {}, prevSnapshot, newAvailable + reservedQty);
   await db.models.Inventory.updateOne(
     { id: updated.id },
-    { $set: { valuation: computePoolValuation(prod || {}, newAvailable) } }
+    { $set: { purchaseCost: nextValState.purchaseCost, valuation: nextValState.valuation } }
   );
 
   await recordDualInventoryTx(db, {
@@ -331,9 +419,16 @@ export async function reserveNonSuratStockAtomic(
   const previousReserved = Number(Math.max(0, newReserved - qty).toFixed(3));
 
   const prod = await db.models.Product.findOne({ id: params.productId }, { unit: 1, weightLabel: 1, purchasePrice: 1, _id: 0 }).lean();
+  const prevSnapshot = {
+    ...updated,
+    availableQuantity: previousAvailable,
+    stockQuantity: previousAvailable,
+    reservedQuantity: previousReserved,
+  };
+  const nextValState = computeNextNonSuratPoolValuation(prod || {}, prevSnapshot, newAvailable + newReserved);
   await db.models.Inventory.updateOne(
     { id: updated.id },
-    { $set: { valuation: computePoolValuation(prod || {}, newAvailable) } }
+    { $set: { purchaseCost: nextValState.purchaseCost, valuation: nextValState.valuation } }
   );
 
   await recordDualInventoryTx(db, {
@@ -408,9 +503,16 @@ export async function releaseNonSuratReservationAtomic(
   const previousReserved = Number((newReserved + qty).toFixed(3));
 
   const prod = await db.models.Product.findOne({ id: params.productId }, { unit: 1, weightLabel: 1, purchasePrice: 1, _id: 0 }).lean();
+  const prevReleaseSnapshot = {
+    ...updated,
+    availableQuantity: previousAvailable,
+    stockQuantity: previousAvailable,
+    reservedQuantity: previousReserved,
+  };
+  const nextRelValState = computeNextNonSuratPoolValuation(prod || {}, prevReleaseSnapshot, newAvailable + newReserved);
   await db.models.Inventory.updateOne(
     { id: updated.id },
-    { $set: { valuation: computePoolValuation(prod || {}, newAvailable) } }
+    { $set: { purchaseCost: nextRelValState.purchaseCost, valuation: nextRelValState.valuation } }
   );
 
   await recordDualInventoryTx(db, {
@@ -474,7 +576,16 @@ export async function commitNonSuratReservationToOrderAtomic(
   const avail = Number(Number(updated.availableQuantity || 0).toFixed(3));
   const newReserved = Number(Number(updated.reservedQuantity || 0).toFixed(3));
   const previousReserved = Number((newReserved + qty).toFixed(3));
-  const prod = await db.models.Product.findOne({ id: params.productId }, { purchasePrice: 1, _id: 0 }).lean();
+  const prod = await db.models.Product.findOne({ id: params.productId }, { unit: 1, weightLabel: 1, purchasePrice: 1, _id: 0 }).lean();
+  const prevCommitSnapshot = {
+    ...updated,
+    reservedQuantity: previousReserved,
+  };
+  const nextCommitValState = computeNextNonSuratPoolValuation(prod || {}, prevCommitSnapshot, avail + newReserved);
+  await db.models.Inventory.updateOne(
+    { id: updated.id },
+    { $set: { purchaseCost: nextCommitValState.purchaseCost, valuation: nextCommitValState.valuation } }
+  );
 
   await recordDualInventoryTx(db, {
     productId: params.productId,
@@ -530,20 +641,21 @@ export async function adjustNonSuratStockAtomic(
   const qty = Number(Math.max(0, params.quantity).toFixed(3));
   let nextAvail = prevAvail;
   let txType: InventoryTxType = params.transactionType || 'STOCK_ADJUSTMENT';
+  let incomingQtyForVal: number | undefined;
+  let incomingUnitCostForVal: number | undefined;
 
   if (params.movementType === 'stock_in') {
     const updated = await db.models.Inventory.findOneAndUpdate(
       { productId: params.productId, inventoryType: 'NON_SURAT' },
       {
         $inc: { availableQuantity: qty, stockQuantity: qty },
-        $set: {
-          updatedAt: now,
-          ...(typeof params.unitCost === 'number' ? { purchaseCost: params.unitCost } : {}),
-        },
+        $set: { updatedAt: now },
       },
       { returnDocument: 'after' }
     ).lean();
     nextAvail = Number(Number(updated?.availableQuantity ?? prevAvail + qty).toFixed(3));
+    incomingQtyForVal = qty;
+    incomingUnitCostForVal = params.unitCost ?? Number(prod.purchasePrice || 0);
     if (qty > 0) {
       await db.models.InventoryBatch.create({
         id: `batch_${crypto.randomUUID()}`,
@@ -570,6 +682,10 @@ export async function adjustNonSuratStockAtomic(
   } else {
     nextAvail = qty;
     txType = params.transactionType || 'MANUAL_CORRECTION';
+    if (nextAvail > prevAvail && typeof params.unitCost === 'number') {
+      incomingQtyForVal = nextAvail - prevAvail;
+      incomingUnitCostForVal = params.unitCost;
+    }
     await db.models.Inventory.updateOne(
       { productId: params.productId, inventoryType: 'NON_SURAT' },
       {
@@ -577,16 +693,18 @@ export async function adjustNonSuratStockAtomic(
           availableQuantity: nextAvail,
           stockQuantity: nextAvail,
           updatedAt: now,
-          ...(typeof params.unitCost === 'number' ? { purchaseCost: params.unitCost } : {}),
         },
       }
     );
   }
 
-  const valuation = computePoolValuation(prod, nextAvail);
+  const adjValState = computeNextNonSuratPoolValuation(prod, current, nextAvail + prevReserved, {
+    incomingQuantity: incomingQtyForVal,
+    incomingUnitCost: incomingUnitCostForVal,
+  });
   await db.models.Inventory.updateOne(
     { productId: params.productId, inventoryType: 'NON_SURAT' },
-    { $set: { valuation } }
+    { $set: { purchaseCost: adjValState.purchaseCost, valuation: adjValState.valuation } }
   );
 
   const tx = await recordDualInventoryTx(db, {

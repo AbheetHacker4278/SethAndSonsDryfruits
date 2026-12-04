@@ -308,7 +308,11 @@ export default function AdminNonSuratInventory() {
               description="Adjust filters or search query to inspect product records."
             />
           ) : (
-            <div className="overflow-x-auto">
+            <div className="space-y-3">
+              <div className="px-3 py-2 rounded-xl bg-[#FDFBF7] border border-[#E9E4D9] text-[11px] text-[#5C6058]">
+                <strong className="text-[#183D32]">Note:</strong> Purchase price &amp; inventory valuation do not include shipping cost.
+              </div>
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-[#E9E4D9] text-[#888B83] uppercase text-[11px]">
@@ -317,6 +321,8 @@ export default function AdminNonSuratInventory() {
                     <th className="py-2.5 pr-3">Surat Stock (Ref)</th>
                     <th className="py-2.5 pr-3">NS Available</th>
                     <th className="py-2.5 pr-3">NS Reserved</th>
+                    <th className="py-2.5 pr-3">Purchase Price</th>
+                    <th className="py-2.5 pr-3">Valuation</th>
                     <th className="py-2.5 pr-3">Availability Mode</th>
                     <th className="py-2.5 pr-3">Min Stock</th>
                     <th className="py-2.5 pr-3">Last Updated</th>
@@ -348,6 +354,16 @@ export default function AdminNonSuratInventory() {
                       </td>
                       <td className="py-3 pr-3 font-semibold tabular-nums text-[#8F6C2B]">
                         {it.reservedQuantity} {it.unit}
+                      </td>
+                      <td className="py-3 pr-3 whitespace-nowrap tabular-nums">
+                        <div className="font-semibold text-[#183D32]">
+                          {formatINR(Number(it.purchasePrice || 0))}
+                          <span className="text-[10px] font-normal text-[#888B83]">/{it.unit}</span>
+                        </div>
+                        <div className="text-[10px] text-[#888B83]">Excl. shipping</div>
+                      </td>
+                      <td className="py-3 pr-3 font-semibold tabular-nums text-[#252923]">
+                        {formatINR(Number(it.valuation || 0))}
                       </td>
                       <td className="py-3 pr-3">
                         <div className="flex flex-col gap-1 items-start">
@@ -404,6 +420,7 @@ export default function AdminNonSuratInventory() {
                   ))}
                 </tbody>
               </table>
+            </div>
             </div>
           )}
 

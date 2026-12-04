@@ -1116,4 +1116,187 @@ describe('Seth And Sons DryFruits ERP — RBAC, Catalog, Inventory, Purchases, R
     expect(nonSuratFreeText).not.toContain('GSTIN');
     expect(nonSuratFreeText).not.toContain('GST (0%)');
   });
+
+  it('keeps inventory valuation anchored to purchase cost when product prices increase and reduces valuation on sale', async () => {
+    const { agent, csrf: initCsrf } = await getAgentWithCsrf(instance.app);
+    const login = await loginAdminViaOtp(agent, initCsrf, spyTransport.sent, 'aseth9588@gmail.com');
+    const csrf = extractCookieValue(login.headers['set-cookie'], 'as_csrf') || initCsrf;
+
+    // 1. Create product with 10 kg purchased at ₹800/kg -> Inventory valuation = ₹8,000
+    const createRes = await agent
+      .post('/api/admin/erp/products')
+      .set('x-csrf-token', csrf)
+      .send({
+        name: 'Valuation Freeze Badam',
+        subtitle: 'Cost Basis Test',
+        sku: 'AS-VAL-BAD',
+        purchasePrice: 800,
+        price: 1200,
+        gstRate: 5,
+        stock: 10,
+        minStockAlert: 2,
+        unit: 'kg',
+        weightLabel: '1kg',
+        categoryId: 'cat_almonds',
+        image: '/assets/aistudio/00c7c9248fdf2e9e3c775c5368483218_ceac05b8.jpg',
+        description: 'Testing purchase cost valuation immutability on price hikes.',
+        origin: 'Kashmir',
+        grade: 'A++',
+        storageInstructions: 'Cool dry',
+        status: 'published',
+        weightVariants: [],
+      });
+    expect(createRes.status).toBe(201);
+    const prodId = createRes.body.id;
+
+    const invBefore = await agent.get('/api/admin/inventory/overview');
+    expect(invBefore.status).toBe(200);
+    const prodInvBefore = invBefore.body.products.find((p: any) => p.id === prodId);
+    expect(prodInvBefore.valuation).toBe(8000);
+    const totalSummaryValBefore = invBefore.body.summary.valuation;
+
+    const dashBefore = await agent.get('/api/admin/dashboard/analytics?period=monthly');
+    expect(dashBefore.status).toBe(200);
+    const dashValBefore = dashBefore.body.kpis.inventory.valuation;
+
+    // 2. Admin increases Selling Price (1200 -> 1800) AND catalog Purchase Price (800 -> 1150) without adding stock
+    const editRes = await agent
+      .put(`/api/admin/erp/products/${prodId}`)
+      .set('x-csrf-token', csrf)
+      .send({
+        name: 'Valuation Freeze Badam',
+        subtitle: 'Cost Basis Test',
+        sku: 'AS-VAL-BAD',
+        purchasePrice: 1150,
+        price: 1800,
+        gstRate: 5,
+        stock: 10,
+        minStockAlert: 2,
+        unit: 'kg',
+        weightLabel: '1kg',
+        categoryId: 'cat_almonds',
+        image: '/assets/aistudio/00c7c9248fdf2e9e3c775c5368483218_ceac05b8.jpg',
+        description: 'Testing purchase cost valuation immutability on price hikes.',
+        origin: 'Kashmir',
+        grade: 'A++',
+        storageInstructions: 'Cool dry',
+        status: 'published',
+        weightVariants: [],
+      });
+    expect(editRes.status).toBe(200);
+
+    // Product catalog price updates for storefront/sales, while Inventory Valuation stays ₹8,000!
+    const erpProdList = await agent.get('/api/admin/erp/products');
+    const erpProd = erpProdList.body.products.find((p: any) => p.id === prodId);
+    expect(erpProd.price).toBe(1800);
+    expect(erpProd.purchasePrice).toBe(1150);
+
+    const invAfterPriceHike = await agent.get('/api/admin/inventory/overview');
+    const prodInvAfterHike = invAfterPriceHike.body.products.find((p: any) => p.id === prodId);
+    expect(prodInvAfterHike.purchasePrice).toBe(800);
+    expect(prodInvAfterHike.valuation).toBe(8000);
+    expect(invAfterPriceHike.body.summary.valuation).toBe(totalSummaryValBefore);
+
+    const dashAfterHike = await agent.get('/api/admin/dashboard/analytics?period=monthly');
+    expect(dashAfterHike.body.kpis.inventory.valuation).toBe(dashValBefore);
+
+    const dualAfterHike = await agent.get('/api/admin/inventory/dual-overview');
+    expect(dualAfterHike.status).toBe(200);
+    const dualRowAfterHike = dualAfterHike.body.matrix.find((m: any) => m.productId === prodId);
+    expect(dualRowAfterHike.suratValuation).toBe(8000);
+    expect(dualAfterHike.body.suratSummary.valuation).toBe(invAfterPriceHike.body.summary.valuation);
+    expect(dualAfterHike.body.suratSummary.valuation).toBe(dashAfterHike.body.kpis.inventory.valuation);
+
+    // 3. Sell 2 kg via Manual Order -> Stock drops to 8 kg and Valuation reduces at ₹800/kg purchase cost (₹6,400)
+    const saleRes = await agent
+      .post('/api/admin/orders')
+      .set('x-csrf-token', csrf)
+      .send({
+        orderSource: 'whatsapp',
+        customerName: 'Rohan Desai',
+        customerPhone: '9825101010',
+        customerEmail: 'rohan.desai@example.in',
+        deliveryAddress: '10 Vesu Main Rd',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '395007',
+        items: [{ productId: prodId, quantity: 2, unitPrice: 1800 }],
+        paymentMethod: 'upi',
+        paymentStatus: 'paid',
+        shippingCharge: 0,
+        discountAmount: 0,
+      });
+    expect(saleRes.status).toBe(201);
+
+    const invAfterSale = await agent.get('/api/admin/inventory/overview');
+    const prodInvAfterSale = invAfterSale.body.products.find((p: any) => p.id === prodId);
+    expect(prodInvAfterSale.stock).toBe(8);
+    expect(prodInvAfterSale.valuation).toBe(6400);
+    expect(invAfterSale.body.summary.valuation).toBe(totalSummaryValBefore - 1600);
+
+    const dualAfterSale = await agent.get('/api/admin/inventory/dual-overview');
+    expect(dualAfterSale.body.suratSummary.valuation).toBe(invAfterSale.body.summary.valuation);
+
+    // 4. Verify Non-Surat inventory pool follows the same rule: stock_in 4 kg @ ₹900 (= ₹3,600), hike price -> still ₹3,600, sell 1 kg -> ₹2,700
+    const nsIn = await agent
+      .post('/api/admin/inventory/non-surat/adjust')
+      .set('x-csrf-token', csrf)
+      .send({ productId: prodId, movementType: 'stock_in', quantity: 4, unitCost: 900, reason: 'NS opening batch' });
+    expect(nsIn.status).toBe(200);
+
+    const editRes2 = await agent
+      .put(`/api/admin/erp/products/${prodId}`)
+      .set('x-csrf-token', csrf)
+      .send({
+        name: 'Valuation Freeze Badam',
+        subtitle: 'Cost Basis Test',
+        sku: 'AS-VAL-BAD',
+        purchasePrice: 1300,
+        price: 2100,
+        gstRate: 5,
+        stock: 8,
+        minStockAlert: 2,
+        unit: 'kg',
+        weightLabel: '1kg',
+        categoryId: 'cat_almonds',
+        image: '/assets/aistudio/00c7c9248fdf2e9e3c775c5368483218_ceac05b8.jpg',
+        description: 'Testing purchase cost valuation immutability on price hikes.',
+        origin: 'Kashmir',
+        grade: 'A++',
+        storageInstructions: 'Cool dry',
+        status: 'published',
+        weightVariants: [],
+      });
+    expect(editRes2.status).toBe(200);
+
+    const nsAfterHike = await agent.get('/api/admin/inventory/non-surat');
+    const nsItemHike = nsAfterHike.body.items.find((i: any) => i.productId === prodId);
+    expect(nsItemHike.valuation).toBe(3600);
+
+    const nsSaleRes = await agent
+      .post('/api/admin/orders')
+      .set('x-csrf-token', csrf)
+      .send({
+        orderSource: 'whatsapp',
+        fulfillmentSource: 'NON_SURAT',
+        customerName: 'Aarav Mehta',
+        customerPhone: '9820012345',
+        customerEmail: 'aarav.mehta@example.in',
+        deliveryAddress: '20 Marine Drive',
+        city: 'Mumbai',
+        state: 'Maharashtra',
+        pincode: '400020',
+        items: [{ productId: prodId, quantity: 1, unitPrice: 2100 }],
+        paymentMethod: 'upi',
+        paymentStatus: 'paid',
+        shippingCharge: 60,
+        discountAmount: 0,
+      });
+    expect(nsSaleRes.status).toBe(201);
+
+    const nsAfterSale = await agent.get('/api/admin/inventory/non-surat');
+    const nsItemSale = nsAfterSale.body.items.find((i: any) => i.productId === prodId);
+    expect(nsItemSale.availableQuantity).toBe(3);
+    expect(nsItemSale.valuation).toBe(2700);
+  });
 });

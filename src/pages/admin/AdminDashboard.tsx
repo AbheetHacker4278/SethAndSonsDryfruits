@@ -187,6 +187,9 @@ export default function AdminDashboard() {
                   <div className="text-[11px] text-[#888B83]">
                     {data.kpis.inventory.totalStockQty} units • {data.kpis.inventory.lowStockAlerts} alerts
                   </div>
+                  <div className="text-[10px] text-[#888B83]">
+                    Purchase cost (excl. shipping)
+                  </div>
                 </div>
               </div>
             </AdminCard>

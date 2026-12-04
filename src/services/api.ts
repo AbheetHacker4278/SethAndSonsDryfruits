@@ -529,7 +529,7 @@ export function getCsrfToken(): string {
   return memoryCsrf;
 }
 
-function getPortalScope(): 'admin' | 'storefront' {
+export function getPortalScope(): 'admin' | 'storefront' {
   if (typeof window !== 'undefined') {
     if (window.location.port === '8000' || window.location.hostname.startsWith('admin.')) {
       return 'admin';
@@ -741,13 +741,13 @@ export interface SystemPreflightReport {
 export async function fetchAdminPreflight(fresh = false): Promise<SystemPreflightReport> {
   const started = performance.now();
   const headers: Record<string, string> = {
-    'X-Portal-Scope': 'admin',
+    'X-Portal-Scope': getPortalScope(),
     Accept: 'application/json',
   };
 
   let report: SystemPreflightReport | null = null;
   try {
-    const res = await fetch(`/api/system/preflight${fresh ? '?fresh=1' : ''}`, {
+    const res = await fetch(toApiUrl(`/api/system/preflight${fresh ? '?fresh=1' : ''}`), {
       headers,
       credentials: 'include',
     });

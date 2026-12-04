@@ -866,16 +866,16 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
     const matrix = rawProducts.map(p => {
       const sInv: any = suratMap.get(p.id);
       const nsInv: any = nsMap.get(p.id);
-      const suratStock = Number(sInv?.availableQuantity ?? p.stock ?? 0);
+      const suratStock = Number(p.stock ?? sInv?.availableQuantity ?? 0);
       const suratMin = Number(sInv?.minimumStockAlert ?? p.minStockAlert ?? 5);
-      const suratVal = computePoolValuation(p, suratStock);
+      const suratVal = computePoolValuation(p, suratStock, sInv);
 
       const nsEnabled = nsInv ? nsInv.isEnabled !== false : true;
       const nsMode = (nsInv?.availabilityMode as string) || 'ON_DEMAND';
       const nsAvail = Number(nsInv?.availableQuantity ?? 0);
       const nsReserved = Number(nsInv?.reservedQuantity ?? 0);
       const nsMin = Number(nsInv?.minimumStockAlert ?? p.minStockAlert ?? 5);
-      const nsVal = computePoolValuation(p, nsAvail + nsReserved);
+      const nsVal = computePoolValuation(p, nsAvail + nsReserved, nsInv);
 
       suratTotalQty += suratStock;
       suratValuation += suratVal;
@@ -992,7 +992,8 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
       availableStock += availableQuantity;
       reservedStock += reservedQuantity;
       if (isEnabled && availableQuantity <= minimumStockAlert) lowStockProducts += 1;
-      valuation += computePoolValuation(p, availableQuantity + reservedQuantity);
+      const itemValuation = computePoolValuation(p, availableQuantity + reservedQuantity, ns);
+      valuation += itemValuation;
 
       return {
         productId: p.id,
@@ -1013,9 +1014,12 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
         estimatedProcurementDays: Number(ns?.estimatedProcurementDays ?? 3),
         estimatedDeliveryDays: Number(ns?.estimatedDeliveryDays ?? 5),
         adminNotes: ns?.adminNotes || '',
-        purchasePrice: Number(p.purchasePrice || 0),
+        purchasePrice:
+          ns && typeof ns.purchaseCost === 'number' && Number.isFinite(ns.purchaseCost) && ns.purchaseCost > 0
+            ? Number(ns.purchaseCost)
+            : Number(p.purchasePrice || 0),
         sellingPrice: Number(p.price || 0),
-        valuation: computePoolValuation(p, availableQuantity + reservedQuantity),
+        valuation: itemValuation,
         isLowStock: availableQuantity <= minimumStockAlert,
         updatedAt: ns?.updatedAt || p.updatedAt,
       };

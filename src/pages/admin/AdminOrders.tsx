@@ -62,6 +62,7 @@ import {
   fetchPublishedProducts,
   toApiUrl,
   getCsrfToken,
+  getPortalScope,
   type AdminOrdersAnalytics,
   type CatalogProduct,
 } from '../../services/api';
@@ -1105,7 +1106,7 @@ export default function AdminOrders() {
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Portal-Scope': 'admin',
+          'X-Portal-Scope': getPortalScope(),
           ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
         },
         body: JSON.stringify({

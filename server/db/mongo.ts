@@ -1709,19 +1709,158 @@ export async function syncProductVariantsStock(
   }
 }
 
-export async function syncInventoryRecord(db: MongoDatabase, productId: string): Promise<void> {
+export function getInventoryBaseUnitsPerPack(prod: {
+  unit?: string | null;
+  weightLabel?: string | null;
+}): number {
+  if (prod.unit === 'ml') {
+    return parseWeightGrams(String(prod.weightLabel || '100ml')) || 100;
+  }
+  if (prod.unit === 'gram') {
+    return parseWeightGrams(String(prod.weightLabel || '1g')) || 1;
+  }
+  return 1;
+}
+
+/**
+ * Resolve inventory valuation strictly from the pool's stored purchase-cost basis
+ * (falling back to product.purchasePrice only when no pool record/cost exists yet).
+ * Never derives valuation from selling price.
+ */
+export function resolveInventoryPoolValuation(
+  prod: { unit?: string | null; weightLabel?: string | null; purchasePrice?: number | null },
+  qty: number,
+  inv?: {
+    valuation?: number | null;
+    purchaseCost?: number | null;
+    stockQuantity?: number | null;
+    availableQuantity?: number | null;
+    reservedQuantity?: number | null;
+  } | null
+): number {
+  const safeQty = Math.max(0, Number(qty) || 0);
+  if (safeQty <= 0) return 0;
+  const baseUnits = Math.max(1, getInventoryBaseUnitsPerPack(prod));
+
+  if (inv) {
+    const invTotalQty = Math.max(
+      0,
+      Number(inv.availableQuantity ?? inv.stockQuantity ?? 0) + Number(inv.reservedQuantity ?? 0)
+    );
+    const invAvailQty = Math.max(0, Number(inv.availableQuantity ?? inv.stockQuantity ?? 0));
+    if (
+      typeof inv.valuation === 'number' &&
+      Number.isFinite(inv.valuation) &&
+      (Math.abs(invTotalQty - safeQty) <= 0.001 || Math.abs(invAvailQty - safeQty) <= 0.001)
+    ) {
+      return Math.max(0, Math.round(inv.valuation));
+    }
+    if (typeof inv.purchaseCost === 'number' && Number.isFinite(inv.purchaseCost) && inv.purchaseCost >= 0) {
+      return Math.max(0, Math.round((safeQty / baseUnits) * inv.purchaseCost));
+    }
+  }
+
+  return Math.max(0, Math.round((safeQty / baseUnits) * Math.max(0, Number(prod.purchasePrice || 0))));
+}
+
+export interface SyncInventoryOptions {
+  incomingQuantity?: number;
+  incomingUnitCost?: number;
+  revertQuantity?: number;
+  revertUnitCost?: number;
+  allowCostOverrideOnZeroStock?: boolean;
+  fallbackPurchaseCost?: number;
+}
+
+export async function syncInventoryRecord(
+  db: MongoDatabase,
+  productId: string,
+  options?: SyncInventoryOptions
+): Promise<void> {
   const prod = await db.models.Product.findOne({ id: productId }).lean();
   if (!prod) return;
-  const stockQuantity = Number(prod.stock || 0);
-  const purchaseCost = Number(prod.purchasePrice || 0);
+
+  const stockQuantity = Math.max(0, Number(prod.stock || 0));
+  const catalogPurchaseCost = Math.max(0, Number(prod.purchasePrice || 0));
   const minAlert = Number(prod.minStockAlert ?? 5);
-  const baseUnitsPerPack =
-    prod.unit === 'ml'
-      ? parseWeightGrams(String(prod.weightLabel || '100ml')) || 100
-      : prod.unit === 'gram'
-        ? parseWeightGrams(String(prod.weightLabel || '1g')) || 1
-        : 1;
-  const valuation = Math.round((stockQuantity / baseUnitsPerPack) * purchaseCost);
+  const baseUnitsPerPack = Math.max(1, getInventoryBaseUnitsPerPack(prod));
+
+  const existingInv = await db.models.Inventory.findOne({
+    productId,
+    inventoryType: 'SURAT',
+  }).lean();
+
+  let purchaseCost = catalogPurchaseCost;
+  let valuation = Math.round((stockQuantity / baseUnitsPerPack) * catalogPurchaseCost);
+
+  if (existingInv) {
+    const prevStock = Math.max(0, Number(existingInv.availableQuantity ?? existingInv.stockQuantity ?? 0));
+    const hasExistingCost =
+      typeof existingInv.purchaseCost === 'number' &&
+      Number.isFinite(existingInv.purchaseCost) &&
+      existingInv.purchaseCost > 0;
+    const prevCost = hasExistingCost
+      ? Number(existingInv.purchaseCost)
+      : Math.max(0, Number(options?.fallbackPurchaseCost ?? catalogPurchaseCost));
+    const hasStoredValuation =
+      typeof existingInv.valuation === 'number' &&
+      Number.isFinite(existingInv.valuation) &&
+      (existingInv.valuation > 0 || prevStock === 0 || (existingInv.purchaseCost === 0 && catalogPurchaseCost === 0));
+    const prevVal = hasStoredValuation
+      ? Math.max(0, Number(existingInv.valuation))
+      : Math.max(0, Math.round((prevStock / baseUnitsPerPack) * prevCost));
+
+    if (typeof options?.incomingQuantity === 'number' && options.incomingQuantity > 0) {
+      const incCost =
+        typeof options.incomingUnitCost === 'number' && Number.isFinite(options.incomingUnitCost)
+          ? Math.max(0, options.incomingUnitCost)
+          : catalogPurchaseCost;
+      if (prevStock <= 0) {
+        purchaseCost = incCost;
+        valuation = stockQuantity > 0 ? Math.max(0, Math.round((stockQuantity / baseUnitsPerPack) * incCost)) : 0;
+      } else {
+        const addedVal = (options.incomingQuantity / baseUnitsPerPack) * incCost;
+        valuation = stockQuantity > 0 ? Math.max(0, Math.round(prevVal + addedVal)) : 0;
+        purchaseCost =
+          stockQuantity > 0 ? Number(((valuation * baseUnitsPerPack) / stockQuantity).toFixed(4)) : prevCost;
+      }
+    } else if (
+      typeof options?.revertQuantity === 'number' &&
+      options.revertQuantity > 0 &&
+      typeof options.revertUnitCost === 'number' &&
+      Number.isFinite(options.revertUnitCost)
+    ) {
+      if (stockQuantity <= 0) {
+        valuation = 0;
+        purchaseCost = prevCost;
+      } else {
+        const removedVal = (options.revertQuantity / baseUnitsPerPack) * Math.max(0, options.revertUnitCost);
+        valuation = Math.max(0, Math.round(prevVal - removedVal));
+        purchaseCost = Number(((valuation * baseUnitsPerPack) / stockQuantity).toFixed(4));
+      }
+    } else if (stockQuantity <= 0) {
+      valuation = 0;
+      purchaseCost =
+        prevStock === 0 && options?.allowCostOverrideOnZeroStock ? catalogPurchaseCost : prevCost;
+    } else if (stockQuantity === prevStock) {
+      // Price or metadata edit without stock change: preserve existing purchase-cost inventory valuation
+      purchaseCost = prevCost;
+      valuation = prevVal;
+    } else if (stockQuantity < prevStock) {
+      // Stock sold or reduced: preserve purchase-cost basis and reduce valuation proportionally
+      purchaseCost = prevCost;
+      valuation =
+        prevStock > 0 && prevVal > 0
+          ? Math.max(0, Math.round((stockQuantity / prevStock) * prevVal))
+          : Math.max(0, Math.round((stockQuantity / baseUnitsPerPack) * prevCost));
+    } else {
+      // Order return / cancellation restoring stock without incoming PO cost
+      const restoredQty = stockQuantity - prevStock;
+      purchaseCost = prevCost;
+      valuation = Math.max(0, Math.round(prevVal + (restoredQty / baseUnitsPerPack) * prevCost));
+    }
+  }
+
   await db.models.Inventory.updateOne(
     { productId, inventoryType: 'SURAT' },
     {
@@ -1852,7 +1991,49 @@ export async function migrateDualInventory(db: MongoDatabase): Promise<{
       },
       { upsert: true }
     );
-    if (suratRes.upsertedCount > 0) suratEnsured += 1;
+    if (suratRes.upsertedCount > 0) {
+      suratEnsured += 1;
+    } else {
+      const existingSurat = await db.models.Inventory.findOne(
+        { productId: p.id, inventoryType: 'SURAT' },
+        { availableQuantity: 1, stockQuantity: 1, purchaseCost: 1, valuation: 1, _id: 0 }
+      ).lean();
+      if (existingSurat) {
+        const invQty = Number(existingSurat.availableQuantity ?? existingSurat.stockQuantity ?? 0);
+        if (Math.abs(invQty - prodStock) > 0.001) {
+          await syncInventoryRecord(db, p.id);
+        } else if (
+          prodStock > 0 &&
+          Number(existingSurat.purchaseCost || 0) > 0 &&
+          Number(existingSurat.purchaseCost) === Number(p.purchasePrice || 0)
+        ) {
+          const invCost = Number(existingSurat.purchaseCost);
+          const [latestBatch, batchAtInvCost, poAtInvCost, stockInAtInvCost] = await Promise.all([
+            db.models.InventoryBatch.findOne(
+              { productId: p.id, $or: [{ inventoryType: 'SURAT' }, { inventoryType: { $exists: false } }, { inventoryType: null }] },
+              { purchaseCost: 1, _id: 0 }
+            )
+              .sort({ receivedAt: -1 })
+              .lean(),
+            db.models.InventoryBatch.exists({ productId: p.id, purchaseCost: invCost }),
+            db.models.PurchaseItem.exists({ productId: p.id, purchasePrice: invCost }),
+            db.models.InventoryTransaction.exists({
+              productId: p.id,
+              movementType: { $in: ['stock_in', 'purchase_receive'] },
+              unitCost: invCost,
+            }),
+          ]);
+          const batchCost = Number(latestBatch?.purchaseCost || 0);
+          if (batchCost > 0 && batchCost < invCost && !batchAtInvCost && !poAtInvCost && !stockInAtInvCost) {
+            const nextVal = Math.max(0, Math.round((prodStock / baseUnits) * batchCost));
+            await db.models.Inventory.updateOne(
+              { productId: p.id, inventoryType: 'SURAT' },
+              { $set: { purchaseCost: batchCost, valuation: nextVal, updatedAt: now } }
+            );
+          }
+        }
+      }
+    }
 
     // Independent NON_SURAT record: defaults to 0 available stock and ON_DEMAND so Non-Surat patrons can request any product
     const nsRes = await db.models.Inventory.updateOne(

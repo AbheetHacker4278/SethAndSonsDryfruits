@@ -37,6 +37,11 @@ import {
   ToastBanner,
 } from '../../components/admin/AdminUI';
 import { apiRequest, ApiError, apiUpload } from '../../services/api';
+import {
+  buildNoOrderFollowUpCopy,
+  computeDaysSinceCreated,
+  formatAccountAgeLabel,
+} from '../../../shared/customerFollowUp';
 import { formatINR } from '../../utils/priceCalculator';
 
 interface CustomerStats {
@@ -45,6 +50,8 @@ interface CustomerStats {
   verifiedCount: number;
   unverifiedCount: number;
   unverifiedEligibleForPurge: number;
+  noOrderPatronsCount?: number;
+  noOrderAgedCount?: number;
   frequentBuyersCount: number;
   frequentBuyersRevenue: number;
   frequentBuyersAov: number;
@@ -71,7 +78,7 @@ export default function AdminCustomers() {
   const [statsLoading, setStatsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [customerType, setCustomerType] = useState<'registered' | 'one_time'>('registered');
-  const [segment, setSegment] = useState<'all' | 'frequent' | 'vip' | 'new' | 'returning' | 'unverified' | 'inactive'>('all');
+  const [segment, setSegment] = useState<'all' | 'frequent' | 'vip' | 'new' | 'returning' | 'unverified' | 'inactive' | 'no_orders'>('all');
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -153,6 +160,10 @@ export default function AdminCustomers() {
 
   // Purge Unverified Confirmation
   const [purgeConfirmOpen, setPurgeConfirmOpen] = useState(false);
+
+  // Auto-Written "Why Not Ordering?" Follow-up Modal
+  const [noOrderModalOpen, setNoOrderModalOpen] = useState(false);
+  const [noOrderMinDays, setNoOrderMinDays] = useState<number>(7);
 
   const loadStats = async () => {
     setStatsLoading(true);
@@ -424,6 +435,23 @@ export default function AdminCustomers() {
     });
   };
 
+  const openWhyNoOrderEmailModal = (c: any) => {
+    const days = typeof c.daysSinceCreated === 'number' ? c.daysSinceCreated : computeDaysSinceCreated(c.createdAt);
+    const copy = buildNoOrderFollowUpCopy({ name: c.name, daysSinceCreated: days });
+    setEmailTarget(c);
+    setDirectAttachments([]);
+    setEmailForm(copy);
+  };
+
+  const applyWhyNoOrderTemplateToComposer = () => {
+    if (!emailTarget) return;
+    const days =
+      typeof emailTarget.daysSinceCreated === 'number'
+        ? emailTarget.daysSinceCreated
+        : computeDaysSinceCreated(emailTarget.createdAt);
+    setEmailForm(buildNoOrderFollowUpCopy({ name: emailTarget.name, daysSinceCreated: days }));
+  };
+
   const handlePreviewIndividualEmail = async () => {
     if (!emailTarget) return;
     if (!emailForm.subject.trim() || !emailForm.message.trim()) {
@@ -588,6 +616,28 @@ export default function AdminCustomers() {
     }
   };
 
+  const handleSendBulkNoOrderFollowUp = async () => {
+    setActionLoading(true);
+    try {
+      const res = await apiRequest<{ sentCount: number; message: string }>('/api/admin/customers/no-orders/remind', {
+        method: 'POST',
+        body: { minDays: Math.max(0, Math.floor(Number(noOrderMinDays) || 0)) },
+      });
+      setNoOrderModalOpen(false);
+      setToast({
+        type: res.sentCount > 0 ? 'ok' : 'err',
+        text: res.message || 'Auto-written follow-up emails dispatched.',
+      });
+    } catch (err) {
+      setToast({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Failed to dispatch follow-up emails.',
+      });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   return (
     <AdminLayout
       title="Customer Directory & Patron Intelligence"
@@ -734,6 +784,46 @@ export default function AdminCustomers() {
           </div>
         )}
 
+        {/* 2B. NO-ORDER ACCOUNT FOLLOW-UP BANNER */}
+        {Boolean(stats && (stats.noOrderPatronsCount ?? 0) > 0) && (
+          <div className="p-4 rounded-2xl bg-[#FDFBF7] border border-[#D9C48C] flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-2.5">
+              <Clock className="w-5 h-5 text-[#8F6C2B] shrink-0 mt-0.5" />
+              <div>
+                <strong className="text-[#183D32] text-sm font-bold block">
+                  {stats?.noOrderPatronsCount} Registered Patron(s) With 0 Orders
+                </strong>
+                <p className="text-[#5C6058] text-[12px] mt-0.5">
+                  Send an auto-written concierge email asking why they haven&apos;t ordered yet and how you can help.
+                  {Boolean(stats?.noOrderAgedCount) && (
+                    <span className="ml-1.5 inline-block font-semibold text-[#8F6C2B] bg-[#FAF3E3] border border-[#E8D5A7] px-2 py-0.5 rounded-full text-[11px]">
+                      {stats?.noOrderAgedCount} waiting 7+ days
+                    </span>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSegment('no_orders')}
+                className="px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-[#E9E4D9] text-[#183D32] hover:bg-[#F8F6F0] transition cursor-pointer"
+              >
+                View No-Order Patrons
+              </button>
+              <button
+                type="button"
+                onClick={() => setNoOrderModalOpen(true)}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#183D32] text-white hover:bg-[#245746] transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#C8A96B]" />
+                <span>Send Auto-Written &ldquo;Why Not Ordering?&rdquo; Mail</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 3. FREQUENT BUYERS LEADERBOARD ACCORDION */}
         <AdminCard padding="p-4">
           <div className="flex items-center justify-between">
@@ -874,6 +964,7 @@ export default function AdminCustomers() {
                 { id: 'returning', label: 'Returning' },
                 ...(customerType === 'registered'
                   ? [
+                      { id: 'no_orders', label: 'No Orders Yet' },
                       { id: 'unverified', label: 'Unverified' },
                       { id: 'inactive', label: 'Inactive' },
                     ]
@@ -1014,14 +1105,37 @@ export default function AdminCustomers() {
                           </div>
                         </td>
                         <td className="py-3 pr-3 font-bold text-[#183D32]">{formatINR(c.totalSpent)}</td>
-                        <td className="py-3 pr-3 text-[#888B83]">
-                          {new Date(c.createdAt).toLocaleDateString('en-IN')}
+                        <td className="py-3 pr-3">
+                          {(() => {
+                            const ageDays =
+                              typeof c.daysSinceCreated === 'number'
+                                ? c.daysSinceCreated
+                                : computeDaysSinceCreated(c.createdAt);
+                            const isLongDormantNoOrder = !c.isOneTime && c.totalOrders === 0 && ageDays >= 7;
+                            return (
+                              <div>
+                                <div className="text-[#5C6058] tabular-nums">
+                                  {new Date(c.createdAt).toLocaleDateString('en-IN')}
+                                </div>
+                                <div
+                                  className={`text-[10px] tabular-nums mt-0.5 ${
+                                    isLongDormantNoOrder
+                                      ? 'font-semibold text-[#A64B2A]'
+                                      : 'text-[#888B83]'
+                                  }`}
+                                >
+                                  {formatAccountAgeLabel(ageDays)}
+                                  {!c.isOneTime && c.totalOrders === 0 && ageDays > 0 && ' • 0 orders'}
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="py-3 pr-3">
                           <StatusBadge status={c.isActive ? 'active' : 'inactive'} />
                         </td>
                         <td className="py-3">
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1 flex-wrap">
                             <button
                               onClick={() => openProfile(c.id)}
                               className="p-1.5 rounded-lg hover:bg-[#E9E4D9]/60 text-[#245746] cursor-pointer"
@@ -1036,6 +1150,17 @@ export default function AdminCustomers() {
                                 title="Generate Custom Coupon"
                               >
                                 <Tag className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {customerType === 'registered' && c.totalOrders === 0 && (
+                              <button
+                                type="button"
+                                onClick={() => openWhyNoOrderEmailModal(c)}
+                                className="px-2 py-1 rounded-lg bg-[#FAF3E3] hover:bg-[#F3E5C2] border border-[#E8D5A7] text-[#8F6C2B] font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition"
+                                title={`Compose Auto-Written "Why Not Ordering?" Email for ${c.name}`}
+                              >
+                                <Sparkles className="w-3 h-3 text-[#C8A96B]" />
+                                <span>Why No Order?</span>
                               </button>
                             )}
                             <button
@@ -1099,7 +1224,16 @@ export default function AdminCustomers() {
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {detail.orders.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => openWhyNoOrderEmailModal(detail.customer)}
+                      className="px-2.5 py-1 rounded-lg bg-[#FAF3E3] border border-[#E8D5A7] hover:bg-[#F3E5C2] text-[#8F6C2B] font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3 text-[#C8A96B]" /> Why No Order?
+                    </button>
+                  )}
                   <button
                     onClick={() => openCouponModal(detail.customer)}
                     className="px-2.5 py-1 rounded-lg bg-white border border-[#E9E4D9] hover:bg-[#E9E4D9] text-[#8F6C2B] font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
@@ -1123,7 +1257,7 @@ export default function AdminCustomers() {
               </div>
 
               {/* Stats Summary */}
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
                   <div className="text-[#888B83]">Lifetime Spending</div>
                   <div className="text-lg font-bold text-[#183D32]">
@@ -1133,6 +1267,16 @@ export default function AdminCustomers() {
                 <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
                   <div className="text-[#888B83]">Total Orders</div>
                   <div className="text-lg font-bold text-[#183D32]">{detail.orders.length}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
+                  <div className="text-[#888B83]">Account Age</div>
+                  <div className="text-sm font-bold text-[#183D32] mt-0.5 tabular-nums">
+                    {formatAccountAgeLabel(
+                      typeof detail.customer.daysSinceCreated === 'number'
+                        ? detail.customer.daysSinceCreated
+                        : computeDaysSinceCreated(detail.customer.createdAt)
+                    )}
+                  </div>
                 </div>
                 <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
                   <div className="text-[#888B83]">Loyalty Points</div>
@@ -1538,7 +1682,17 @@ export default function AdminCustomers() {
               </div>
 
               <div>
-                <label className="block text-[#5C6058] font-semibold mb-1">Subject</label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="text-[#5C6058] font-semibold">Subject</label>
+                  <button
+                    type="button"
+                    onClick={applyWhyNoOrderTemplateToComposer}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF3E3] border border-[#E8D5A7] text-[#8F6C2B] hover:bg-[#F3E5C2] font-semibold text-[11px] cursor-pointer transition"
+                  >
+                    <Sparkles className="w-3 h-3 text-[#C8A96B]" />
+                    <span>Auto-Write: &ldquo;Why Not Ordering?&rdquo;</span>
+                  </button>
+                </div>
                 <input
                   type="text"
                   required
@@ -1781,6 +1935,7 @@ export default function AdminCustomers() {
                 <option value="frequent">Frequent Buyers (2+ Orders) ({stats?.frequentBuyersCount || 0})</option>
                 <option value="vip">VIP Patrons (₹10,000+ spend or 3+ orders) ({stats?.vipCount || 0})</option>
                 <option value="unverified">Unverified Accounts Only ({stats?.unverifiedCount || 0})</option>
+                <option value="no_orders">No Orders Yet (0 Orders) ({stats?.noOrderPatronsCount || 0})</option>
                 <option value="inactive">Inactive Patrons (60+ days)</option>
                 <option value="selected">Specific Single Patron (Individual Customer)</option>
               </select>
@@ -2153,6 +2308,88 @@ export default function AdminCustomers() {
               </button>
             </div>
           </div>
+        </AdminModal>
+
+        {/* 8. AUTO-WRITTEN "WHY NOT ORDERING?" BULK FOLLOW-UP MODAL */}
+        <AdminModal
+          open={noOrderModalOpen}
+          onClose={() => setNoOrderModalOpen(false)}
+          title="Auto-Written 'Why Not Ordering?' Mail"
+          subtitle="Reach out to verified registered customers who created an account and have 0 orders"
+          maxWidth="max-w-lg"
+        >
+          {(() => {
+            const sampleCopy = buildNoOrderFollowUpCopy({
+              name: 'Valued Patron',
+              daysSinceCreated: noOrderMinDays,
+            });
+            return (
+              <div className="space-y-4 text-xs">
+                <div className="p-3 rounded-xl bg-[#FDFBF7] border border-[#D9C48C] space-y-2">
+                  <label className="block font-semibold text-[#183D32]">
+                    Minimum Days Passed Since Account Created
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[0, 7, 14, 30].map(d => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setNoOrderMinDays(d)}
+                        className={`px-3 py-1.5 rounded-lg font-semibold border cursor-pointer transition ${
+                          noOrderMinDays === d
+                            ? 'bg-[#183D32] text-white border-[#183D32]'
+                            : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:border-[#C8A96B]'
+                        }`}
+                      >
+                        {d === 0 ? 'All (0+ days)' : `${d}+ days`}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={0}
+                      max={3650}
+                      value={noOrderMinDays}
+                      onChange={e => setNoOrderMinDays(Math.max(0, Number(e.target.value) || 0))}
+                      aria-label="Custom minimum days"
+                      className="w-24 px-2.5 py-1.5 rounded-lg bg-white border border-[#E9E4D9] text-[#183D32] font-semibold tabular-nums"
+                    />
+                  </div>
+                  <p className="text-[11px] text-[#5C6058]">
+                    Sends a personalized auto-written email mentioning how many days have passed since signup and asking what held up their first order.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] space-y-1.5">
+                  <div className="text-[10px] uppercase tracking-wider font-bold text-[#8F6C2B]">
+                    Auto-Written Mail Preview
+                  </div>
+                  <div className="font-semibold text-[#183D32]">Subject: {sampleCopy.subject}</div>
+                  <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed text-[#27332D] pt-1">
+                    {sampleCopy.message}
+                  </pre>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setNoOrderModalOpen(false)}
+                    className="px-4 py-2 rounded-xl border border-[#E9E4D9] hover:bg-[#F8F6F0] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSendBulkNoOrderFollowUp}
+                    disabled={actionLoading}
+                    className="px-5 py-2 rounded-xl bg-[#183D32] text-white font-semibold hover:bg-[#245746] transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                  >
+                    <Send className="w-3.5 h-3.5 text-[#C8A96B]" />
+                    <span>{actionLoading ? 'Sending...' : 'Send Auto-Written Emails'}</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </AdminModal>
       </div>
     </AdminLayout>

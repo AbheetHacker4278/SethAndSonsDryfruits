@@ -119,6 +119,9 @@ export default function AdminDualInventoryOverview() {
                     <div className="text-xl font-bold text-[#252923] tabular-nums mt-0.5">
                       {formatINR(surat.valuation ?? 0)}
                     </div>
+                    <div className="text-[10px] text-[#70746B] mt-0.5">
+                      Purchase price only (excl. shipping)
+                    </div>
                   </div>
                 </div>
               </AdminCard>

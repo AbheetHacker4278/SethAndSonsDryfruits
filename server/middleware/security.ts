@@ -195,6 +195,7 @@ export function createSecurityHeaders(config?: AppConfig) {
     const scriptSrc = [
       "'self'",
       `'nonce-${nonce}'`,
+      "'wasm-unsafe-eval'",
       ...(config?.isProduction ? [] : ["'unsafe-inline'"]),
       ...(config?.isProduction ? [] : ["'unsafe-eval'"]),
       'https://checkout.razorpay.com',
@@ -216,7 +217,8 @@ export function createSecurityHeaders(config?: AppConfig) {
       "font-src 'self' https://fonts.gstatic.com data:",
       "img-src 'self' data: blob: https://res.cloudinary.com https://images.unsplash.com https://*.razorpay.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://*.clarity.ms https://c.bing.com",
       "media-src 'self' data: blob: https://res.cloudinary.com",
-      "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://res.cloudinary.com https://accounts.google.com https://*.clarity.ms https://c.bing.com",
+      "connect-src 'self' blob: data: https://api.razorpay.com https://lumberjack.razorpay.com https://res.cloudinary.com https://accounts.google.com https://*.clarity.ms https://c.bing.com",
+      "worker-src 'self' blob:",
       "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://accounts.google.com",
       "frame-ancestors 'none'",
       "object-src 'none'",
@@ -387,7 +389,18 @@ export function attachSession(db: MongoDatabase) {
   return async (req: Request, _res: Response, next: NextFunction) => {
     try {
       const cookieName = getSessionCookieName(req);
-      const rawToken = req.cookies?.[cookieName] as string | undefined;
+      let rawToken = req.cookies?.[cookieName] as string | undefined;
+      if (
+        !rawToken &&
+        !req.get('x-portal-scope') &&
+        (req.path.startsWith('/admin') || req.path.startsWith('/api/admin'))
+      ) {
+        const fallbackCookieName =
+          cookieName === ADMIN_SESSION_COOKIE_NAME
+            ? SESSION_COOKIE_NAME
+            : ADMIN_SESSION_COOKIE_NAME;
+        rawToken = req.cookies?.[fallbackCookieName] as string | undefined;
+      }
       if (!rawToken) {
         req.user = null;
         req.sessionId = null;

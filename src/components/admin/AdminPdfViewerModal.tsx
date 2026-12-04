@@ -1,23 +1,28 @@
 import { lazy, Suspense } from 'react';
 import { ExternalLink, FileText, X } from 'lucide-react';
 import { AdminModal } from './AdminUI';
+import { getApiBaseUrl, getPortalScope, toApiUrl } from '../../services/api';
 
 const LazyPDFViewer = lazy(() =>
   import('@embedpdf/viewer-react').then((mod) => ({ default: mod.PDFViewer }))
 );
 
 export function adminPdfFetch(url: string, init?: RequestInit): Promise<Response> {
-  const isSameOriginApi =
+  const resolvedUrl = toApiUrl(url);
+  const apiBase = getApiBaseUrl();
+  const isApiEndpoint =
     url.startsWith('/api/') ||
-    (typeof window !== 'undefined' && url.startsWith(`${window.location.origin}/api/`));
+    resolvedUrl.startsWith('/api/') ||
+    (typeof window !== 'undefined' && resolvedUrl.startsWith(`${window.location.origin}/api/`)) ||
+    Boolean(apiBase && resolvedUrl.startsWith(`${apiBase}/api/`));
 
-  if (!isSameOriginApi) {
+  if (!isApiEndpoint) {
     return fetch(url, init);
   }
 
   const headers = new Headers(init?.headers || undefined);
-  headers.set('X-Portal-Scope', 'admin');
-  return fetch(url, {
+  headers.set('X-Portal-Scope', getPortalScope());
+  return fetch(resolvedUrl, {
     ...init,
     credentials: 'include',
     headers,
@@ -93,21 +98,23 @@ export function AdminPdfViewerModal({
   src: string | null;
   onClose: () => void;
 }) {
+  const resolvedSrc = src ? toApiUrl(src) : null;
+
   return (
     <AdminModal
-      open={open && Boolean(src)}
+      open={open && Boolean(resolvedSrc)}
       title={title}
       subtitle={subtitle || 'Interactive PDF Viewer (@embedpdf/viewer-react)'}
       onClose={onClose}
       maxWidth="max-w-5xl"
     >
-      {src && (
+      {resolvedSrc && (
         <div className="space-y-4">
-          {isLikelyPdfUrl(src) || src.includes('format=pdf') ? (
-            <AdminPdfCanvas src={src} />
+          {isLikelyPdfUrl(src) || resolvedSrc.includes('format=pdf') ? (
+            <AdminPdfCanvas src={resolvedSrc} />
           ) : (
             <div className="rounded-xl overflow-hidden border border-[#E9E4D9] bg-[#F8F6F0] flex items-center justify-center max-h-[600px]">
-              <img src={src} alt={title} className="max-h-[580px] w-auto object-contain" />
+              <img src={resolvedSrc} alt={title} className="max-h-[580px] w-auto object-contain" />
             </div>
           )}
 
@@ -118,7 +125,7 @@ export function AdminPdfViewerModal({
             </div>
             <div className="flex items-center gap-2">
               <a
-                href={appendDownloadParam(src)}
+                href={appendDownloadParam(resolvedSrc)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#183D32] text-white text-xs font-semibold hover:bg-[#245746]"

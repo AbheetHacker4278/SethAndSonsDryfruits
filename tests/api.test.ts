@@ -1559,5 +1559,192 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
     expect(incompleteRes.status).toBe(400);
     expect(incompleteRes.body.error).toContain('mandatory before placing an order');
   });
+
+  it('tracks daysSinceCreated per customer and sends auto-written "Why Not Ordering?" emails to aged 0-order patrons', async () => {
+    const eighteenDaysAgo = new Date(Date.now() - 18 * 86400_000).toISOString();
+    const twoDaysAgo = new Date(Date.now() - 2 * 86400_000).toISOString();
+
+    await instance.db.models.Customer.create([
+      {
+        id: 'cust_aged_no_order',
+        name: 'Harshil Gandhi',
+        email: 'harshil.noorder@example.com',
+        phone: '9825188881',
+        passwordHash: 'hash_placeholder',
+        role: 'customer',
+        emailVerified: true,
+        isActive: true,
+        createdAt: eighteenDaysAgo,
+        updatedAt: eighteenDaysAgo,
+      },
+      {
+        id: 'cust_recent_no_order',
+        name: 'Meera Patel',
+        email: 'meera.recent@example.com',
+        phone: '9825188882',
+        passwordHash: 'hash_placeholder',
+        role: 'customer',
+        emailVerified: true,
+        isActive: true,
+        createdAt: twoDaysAgo,
+        updatedAt: twoDaysAgo,
+      },
+    ]);
+
+    const { agent: adminAgent, csrf: adminInit } = await getCsrfAgent(instance.app);
+    const loginRes = await loginAdminViaOtp(adminAgent, adminInit, spyTransport.sent);
+    const adminCsrf = extractCookieValue(loginRes.headers['set-cookie'], 'as_csrf') || adminInit;
+
+    const listRes = await adminAgent.get('/api/admin/customers?segment=no_orders');
+    expect(listRes.status).toBe(200);
+    const agedRow = listRes.body.customers.find((c: any) => c.id === 'cust_aged_no_order');
+    const recentRow = listRes.body.customers.find((c: any) => c.id === 'cust_recent_no_order');
+    expect(agedRow).toBeDefined();
+    expect(agedRow.daysSinceCreated).toBe(18);
+    expect(agedRow.totalOrders).toBe(0);
+    expect(recentRow).toBeDefined();
+    expect(recentRow.daysSinceCreated).toBe(2);
+
+    const statsRes = await adminAgent.get('/api/admin/customers/stats');
+    expect(statsRes.status).toBe(200);
+    expect(statsRes.body.noOrderPatronsCount).toBeGreaterThanOrEqual(2);
+    expect(statsRes.body.noOrderAgedCount).toBeGreaterThanOrEqual(1);
+
+    const detailRes = await adminAgent.get('/api/admin/customers/cust_aged_no_order');
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.customer.daysSinceCreated).toBe(18);
+
+    const prevMailCount = spyTransport.sent.length;
+    const remindRes = await adminAgent
+      .post('/api/admin/customers/no-orders/remind')
+      .set('X-CSRF-Token', adminCsrf)
+      .send({ minDays: 14 });
+    expect(remindRes.status).toBe(200);
+    expect(remindRes.body.sentCount).toBeGreaterThanOrEqual(1);
+    expect(remindRes.body.recipients).toContain('harshil.noorder@example.com');
+    expect(remindRes.body.recipients).not.toContain('meera.recent@example.com');
+
+    const sentFollowUp = spyTransport.sent
+      .slice(prevMailCount)
+      .find(m => m.to === 'harshil.noorder@example.com');
+    expect(sentFollowUp).toBeDefined();
+    expect(sentFollowUp!.subject).toContain('first order');
+    expect(sentFollowUp!.text).toContain('18 days');
+    expect(sentFollowUp!.html).toContain('Explore Fresh Harvest');
+  });
+
+  it('serves admin invoice PDFs across deployed storefront-scoped cookies and direct download links while blocking non-admins', async () => {
+    // 1. Create a real customer + order so we have a genuine orderNumber for /invoice.pdf
+    const { agent: custAgent, csrf: custCsrf } = await getCsrfAgent(instance.app);
+    const regRes = await custAgent
+      .post('/api/auth/register')
+      .set('X-CSRF-Token', custCsrf)
+      .send({
+        fullName: 'PDF Check Patron',
+        email: 'pdfpatron@example.com',
+        mobileNumber: '9876543288',
+        password: 'RoyalPassword@88',
+        confirmPassword: 'RoyalPassword@88',
+        houseFlat: 'A-12, Heritage Court',
+        streetArea: 'Ghod Dod Road',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '395007',
+        country: 'India',
+        acceptTerms: true,
+      });
+    expect(regRes.status).toBe(201);
+    const verifyMail = spyTransport.sent.find(m => m.to === 'pdfpatron@example.com');
+    const verifyToken = verifyMail!.text.match(/verify-email\?token=([a-f0-9]+)/)![1];
+    await custAgent.post('/api/auth/verify-email').set('X-CSRF-Token', custCsrf).send({ token: verifyToken });
+
+    const orderRes = await custAgent
+      .post('/api/orders')
+      .set('X-CSRF-Token', custCsrf)
+      .send({
+        items: [{ productId: 'kaju', quantity: 1 }],
+        deliveryAddress: {
+          fullName: 'PDF Check Patron',
+          mobileNumber: '9876543288',
+          houseFlat: 'A-12, Heritage Court',
+          streetArea: 'Ghod Dod Road',
+          city: 'Surat',
+          state: 'Gujarat',
+          pincode: '395007',
+        },
+      });
+    expect(orderRes.status).toBe(201);
+    const orderNumber = orderRes.body.order.orderNumber;
+
+    // Customer still receives 403 on admin PDF endpoint (with or without scope header)
+    const custPdfBlocked = await custAgent.get(`/api/admin/orders/${orderNumber}/invoice.pdf`);
+    expect(custPdfBlocked.status).toBe(403);
+    const custPdfScopedBlocked = await custAgent
+      .get(`/api/admin/orders/${orderNumber}/invoice.pdf`)
+      .set('X-Portal-Scope', 'storefront');
+    expect(custPdfScopedBlocked.status).toBe(403);
+
+    // 2. Admin logged in on deployed HTTPS domain (single origin -> storefront scope -> as_session cookie)
+    const { agent: deployedAdmin, csrf: deployedCsrf } = await getCsrfAgent(instance.app);
+    const deployedReqOtp = await deployedAdmin
+      .post('/api/auth/admin-otp/request')
+      .set('X-CSRF-Token', deployedCsrf)
+      .set('X-Portal-Scope', 'storefront')
+      .send({ email: 'aseth9588@gmail.com' });
+    expect(deployedReqOtp.status).toBe(200);
+    const otpMail1 = [...spyTransport.sent]
+      .reverse()
+      .find(m => m.to === 'aseth9588@gmail.com' && m.subject.includes('Admin Portal Login OTP'));
+    const otpCode1 = otpMail1!.text.match(/\b(\d{6})\b/)?.[1];
+    const deployedVerify = await deployedAdmin
+      .post('/api/auth/admin-otp/verify')
+      .set('X-CSRF-Token', deployedCsrf)
+      .set('X-Portal-Scope', 'storefront')
+      .send({ email: 'aseth9588@gmail.com', otp: otpCode1, rememberMe: true });
+    expect(deployedVerify.status).toBe(200);
+    expect(extractCookieValue(deployedVerify.headers['set-cookie'], 'as_session')).toBeTruthy();
+
+    // EmbedPDF fetch using getPortalScope() -> 'storefront' on deployed domain -> must succeed (200 PDF)
+    const scopedPdfRes = await deployedAdmin
+      .get(`/api/admin/orders/${orderNumber}/invoice.pdf`)
+      .set('X-Portal-Scope', 'storefront')
+      .buffer(true);
+    expect(scopedPdfRes.status).toBe(200);
+    expect(scopedPdfRes.headers['content-type']).toContain('application/pdf');
+
+    // Direct browser <a target="_blank"> download (no X-Portal-Scope header) -> must succeed (200 PDF)
+    const directPdfRes = await deployedAdmin
+      .get(`/api/admin/orders/${orderNumber}/invoice.pdf?download=1`)
+      .buffer(true);
+    expect(directPdfRes.status).toBe(200);
+    expect(directPdfRes.headers['content-type']).toContain('application/pdf');
+
+    // 3. Admin with admin-scoped cookie (as_admin_session) opening direct link without X-Portal-Scope header
+    const { agent: splitAdmin, csrf: splitCsrf } = await getCsrfAgent(instance.app);
+    const splitReqOtp = await splitAdmin
+      .post('/api/auth/admin-otp/request')
+      .set('X-CSRF-Token', splitCsrf)
+      .set('X-Portal-Scope', 'admin')
+      .send({ email: 'aseth9588@gmail.com' });
+    expect(splitReqOtp.status).toBe(200);
+    const otpMail2 = [...spyTransport.sent]
+      .reverse()
+      .find(m => m.to === 'aseth9588@gmail.com' && m.subject.includes('Admin Portal Login OTP'));
+    const otpCode2 = otpMail2!.text.match(/\b(\d{6})\b/)?.[1];
+    const splitVerify = await splitAdmin
+      .post('/api/auth/admin-otp/verify')
+      .set('X-CSRF-Token', splitCsrf)
+      .set('X-Portal-Scope', 'admin')
+      .send({ email: 'aseth9588@gmail.com', otp: otpCode2, rememberMe: true });
+    expect(splitVerify.status).toBe(200);
+    expect(extractCookieValue(splitVerify.headers['set-cookie'], 'as_admin_session')).toBeTruthy();
+
+    // Opening /api/admin/.../invoice.pdf directly (no X-Portal-Scope header on non-admin host) falls back to as_admin_session
+    const splitDirectPdf = await splitAdmin
+      .get(`/api/admin/orders/${orderNumber}/invoice.pdf?download=1`)
+      .buffer(true);
+    expect(splitDirectPdf.status).toBe(200);
+    expect(splitDirectPdf.headers['content-type']).toContain('application/pdf');
+  });
 });
 

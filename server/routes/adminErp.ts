@@ -4,6 +4,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import multer from 'multer';
 import { z } from 'zod';
 import { BRAND_CONFIG, parseWeightGrams, calculateOrderShippingCharge, getVariantStockUnits, isSuratCity } from '../../shared/catalogSeed.ts';
+import { buildNoOrderFollowUpCopy, computeDaysSinceCreated } from '../../shared/customerFollowUp.ts';
 import { normalizeInventoryType } from '../../shared/dualInventory.ts';
 import { isSafeNavPath, normalizeNavbarItems } from '../../shared/navbarDefaults.ts';
 import {
@@ -22,6 +23,7 @@ import {
   getBusinessSettingsDoc,
   getWebsiteSettingsDoc,
   MongoDatabase,
+  resolveInventoryPoolValuation,
   syncInventoryRecord,
 } from '../db/mongo.ts';
 import {
@@ -543,7 +545,10 @@ export function createAdminErpRouter(
         { id: it.productId },
         { $set: { stock: nextStock, purchasePrice: it.purchasePrice, inStock: nextStock > 0, updatedAt: now } }
       );
-      await syncInventoryRecord(db, it.productId);
+      await syncInventoryRecord(db, it.productId, {
+        incomingQuantity: it.quantity,
+        incomingUnitCost: it.purchasePrice,
+      });
       await clearResolvedStockAlerts(db, it.productId, nextStock, Number(prod.minStockAlert ?? 5));
 
       await db.models.InventoryTransaction.create({
@@ -617,7 +622,10 @@ export function createAdminErpRouter(
         { id: it.productId },
         { $set: { stock: nextStock, inStock: nextStock > 0, updatedAt: now } }
       );
-      await syncInventoryRecord(db, it.productId);
+      await syncInventoryRecord(db, it.productId, {
+        revertQuantity: Number(it.quantity || 0),
+        revertUnitCost: Number(it.purchasePrice || 0),
+      });
       await emitStockAlertIfNeeded(
         db,
         { id: prod.id, name: prod.name, unit: prod.unit, stock: nextStock, minStockAlert: prod.minStockAlert },
@@ -753,7 +761,7 @@ export function createAdminErpRouter(
 
     await checkAndEmitExpiryNotifications(db);
 
-    const [ordersList, productsList, categoriesList, customersList, emailLogs, expensesList, orderItemsList, upcomingCampaigns, batchesList, queueStats] =
+    const [ordersList, productsList, categoriesList, customersList, emailLogs, expensesList, orderItemsList, upcomingCampaigns, batchesList, suratInvDocs, queueStats] =
       await Promise.all([
         db.models.Order.find({}, { _id: 0 }).sort({ createdAt: -1 }).lean(),
         db.models.Product.find({}, { _id: 0 }).lean(),
@@ -770,6 +778,10 @@ export function createAdminErpRouter(
           .limit(3)
           .lean(),
         db.models.InventoryBatch.find({ remainingQty: { $gt: 0 } }, { expiryDate: 1, _id: 0 }).lean(),
+        db.models.Inventory.find(
+          { inventoryType: 'SURAT' },
+          { productId: 1, valuation: 1, purchaseCost: 1, stockQuantity: 1, availableQuantity: 1, _id: 0 }
+        ).lean(),
         queue.getQueueStats(),
       ]);
 
@@ -795,14 +807,9 @@ export function createAdminErpRouter(
     const lowStock = productsList.filter(
       p => Number(p.stock || 0) > 0 && Number(p.stock || 0) <= Number(p.minStockAlert ?? 5)
     ).length;
+    const suratInvDashMap = new Map(suratInvDocs.map(i => [i.productId, i]));
     const valuation = productsList.reduce((s, p) => {
-      const baseUnitsPerPack =
-        p.unit === 'ml'
-          ? parseWeightGrams(String(p.weightLabel || '100ml')) || 100
-          : p.unit === 'gram'
-            ? parseWeightGrams(String(p.weightLabel || '1g')) || 1
-            : 1;
-      return s + (Number(p.stock || 0) / baseUnitsPerPack) * Number(p.purchasePrice || 0);
+      return s + resolveInventoryPoolValuation(p, Number(p.stock || 0), suratInvDashMap.get(p.id));
     }, 0);
     const totalStockQty = productsList.reduce((s, p) => s + Number(p.stock || 0), 0);
 
@@ -1543,10 +1550,16 @@ export function createAdminErpRouter(
       }
     );
 
-    await syncInventoryRecord(db, req.params.id);
+    const prevStock = Number(existing.stock || 0);
+    await syncInventoryRecord(db, req.params.id, {
+      ...(d.stock > prevStock
+        ? { incomingQuantity: d.stock - prevStock, incomingUnitCost: d.purchasePrice }
+        : {}),
+      allowCostOverrideOnZeroStock: true,
+      fallbackPurchaseCost: Number(existing.purchasePrice || 0),
+    });
     await syncVariants(req.params.id, d.weightVariants, now);
 
-    const prevStock = Number(existing.stock || 0);
     if (d.stock !== prevStock) {
       await db.models.InventoryTransaction.create({
         id: `invtx_${crypto.randomUUID()}`,
@@ -1754,7 +1767,7 @@ export function createAdminErpRouter(
   router.get('/inventory/overview', requirePermission('inventory'), async (_req, res) => {
     await checkAndEmitExpiryNotifications(db);
 
-    const [rawProducts, batchDocs, txDocs, suppliers, categoryDocs, variantDocs] = await Promise.all([
+    const [rawProducts, batchDocs, txDocs, suppliers, categoryDocs, variantDocs, suratInvDocs] = await Promise.all([
       db.models.Product.find(
         {},
         {
@@ -1784,9 +1797,14 @@ export function createAdminErpRouter(
         .sort({ displayOrder: 1 })
         .lean(),
       db.models.ProductVariant.find({}, { _id: 0 }).lean(),
+      db.models.Inventory.find(
+        { inventoryType: 'SURAT' },
+        { productId: 1, valuation: 1, purchaseCost: 1, stockQuantity: 1, availableQuantity: 1, _id: 0 }
+      ).lean(),
     ]);
 
     const catMap = new Map(categoryDocs.map(c => [c.id, c.name]));
+    const suratInvMap = new Map(suratInvDocs.map(i => [i.productId, i]));
     const variantMap = new Map<string, typeof variantDocs>();
     for (const v of variantDocs) {
       const arr = variantMap.get(v.productId) || [];
@@ -1795,15 +1813,12 @@ export function createAdminErpRouter(
     }
 
     const products = rawProducts.map(p => {
-      const baseUnitsPerPack =
-        p.unit === 'ml'
-          ? parseWeightGrams(String(p.weightLabel || '100ml')) || 100
-          : p.unit === 'gram'
-            ? parseWeightGrams(String(p.weightLabel || '1g')) || 1
-            : 1;
-      const itemValuation = Math.round(
-        (Number(p.stock || 0) / baseUnitsPerPack) * Number(p.purchasePrice || 0)
-      );
+      const sInv = suratInvMap.get(p.id);
+      const itemValuation = resolveInventoryPoolValuation(p, Number(p.stock || 0), sInv);
+      const effectivePurchaseCost =
+        sInv && typeof sInv.purchaseCost === 'number' && Number.isFinite(sInv.purchaseCost) && sInv.purchaseCost > 0
+          ? Number(sInv.purchaseCost)
+          : Number(p.purchasePrice || 0);
 
       const pVariants = variantMap.get(p.id) || [];
       const stockVal = Number(p.stock || 0);
@@ -1835,6 +1850,7 @@ export function createAdminErpRouter(
 
       return {
         ...p,
+        purchasePrice: effectivePurchaseCost,
         categoryName: p.categoryId ? catMap.get(p.categoryId) || 'Other Products' : 'Other Products',
         valuation: itemValuation,
         packetsBreakdown,
@@ -1961,7 +1977,13 @@ export function createAdminErpRouter(
         { id: pId },
         { $set: { stock: updatedStock, inStock: updatedStock > 0, updatedAt: now } }
       );
-      await syncInventoryRecord(db, pId);
+      await syncInventoryRecord(db, pId, {
+        ...(movementType === 'stock_in'
+          ? { incomingQuantity: quantity, incomingUnitCost: unitCost ?? Number(prod.purchasePrice || 0) }
+          : movementType === 'adjustment' && updatedStock > prevStock && typeof unitCost === 'number'
+            ? { incomingQuantity: updatedStock - prevStock, incomingUnitCost: unitCost }
+            : {}),
+      });
       await clearResolvedStockAlerts(db, pId, updatedStock, Number(prod.minStockAlert ?? 5));
 
       await db.models.InventoryTransaction.create({
@@ -3923,6 +3945,7 @@ export function createAdminErpRouter(
           loyaltyPoints: Number(r.loyaltyPoints || 0),
           internalNotes: String(r.internalNotes || ''),
           createdAt: String(r.createdAt),
+          daysSinceCreated: computeDaysSinceCreated(r.createdAt),
           lastOrderAt: st.lastOrderAt,
           emailVerified: Boolean(r.emailVerified),
           isActive: r.isActive === undefined ? true : Boolean(r.isActive),
@@ -3936,6 +3959,7 @@ export function createAdminErpRouter(
       })
       .filter(c => {
         if (segment === 'new' && String(c.createdAt) < thirtyDaysAgo) return false;
+        if (segment === 'no_orders' && c.totalOrders > 0) return false;
         if (segment === 'returning' && c.totalOrders < 2) return false;
         if (segment === 'frequent' && c.totalOrders < 2) return false;
         if (segment === 'unverified' && c.emailVerified) return false;
@@ -3991,6 +4015,8 @@ export function createAdminErpRouter(
     let frequentBuyersRevenue = 0;
     let totalRepeatOrders = 0;
     let vipCount = 0;
+    let noOrderPatronsCount = 0;
+    let noOrderAgedCount = 0;
 
     const frequentList: any[] = [];
 
@@ -4006,6 +4032,12 @@ export function createAdminErpRouter(
       }
 
       const st = orderStats.get(c.id) || { totalOrders: 0, totalSpent: 0, lastOrderAt: null };
+      if (st.totalOrders === 0) {
+        noOrderPatronsCount++;
+        if (computeDaysSinceCreated(c.createdAt) >= 7) {
+          noOrderAgedCount++;
+        }
+      }
       if (st.totalOrders >= 2) {
         frequentBuyersCount++;
         frequentBuyersRevenue += st.totalSpent;
@@ -4045,6 +4077,8 @@ export function createAdminErpRouter(
       frequentBuyersAov,
       repeatPurchaseRate,
       vipCount,
+      noOrderPatronsCount,
+      noOrderAgedCount,
       topFrequentBuyers: frequentList.slice(0, 20),
     });
   });
@@ -4196,7 +4230,7 @@ export function createAdminErpRouter(
     }
 
     const massSchema = z.object({
-      segment: z.enum(['all', 'frequent', 'vip', 'unverified', 'inactive', 'selected']),
+      segment: z.enum(['all', 'frequent', 'vip', 'unverified', 'inactive', 'no_orders', 'selected']),
       customerIds: z.array(z.string()).optional(),
       subject: z.string().trim().min(2, 'Subject must be at least 2 characters'),
       message: z.string().trim().min(5, 'Message body must be at least 5 characters'),
@@ -4275,6 +4309,10 @@ export function createAdminErpRouter(
             const last = counts.get(c.id)?.lastOrder || '';
             return !last || last < sixtyDaysAgo;
           });
+        } else if (segment === 'no_orders') {
+          targetDocs = allCustomers.filter(
+            c => !c.isOneTime && (counts.get(c.id)?.count || 0) === 0
+          );
         }
       }
     }
@@ -4458,6 +4496,115 @@ export function createAdminErpRouter(
     });
   });
 
+  router.post('/customers/no-orders/remind', requirePermission('customers'), async (req, res) => {
+    const schema = z.object({
+      customerId: z.string().trim().min(1).optional(),
+      minDays: z.number().int().min(0).max(3650).optional().default(7),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid parameters.' });
+      return;
+    }
+
+    const { customerId, minDays } = parsed.data;
+    const [customers, orders] = await Promise.all([
+      customerId
+        ? db.models.Customer.find({ id: customerId, role: 'customer' }).lean()
+        : db.models.Customer.find({
+            role: 'customer',
+            isOneTime: { $ne: true },
+            isActive: { $ne: false },
+          }).lean(),
+      db.models.Order.find({ status: { $ne: 'cancelled' } }, { customerId: 1, _id: 0 }).lean(),
+    ]);
+
+    const orderedCustomerIds = new Set(orders.map(o => String(o.customerId)));
+    const targets = customers.filter(c => {
+      if (!c.email) return false;
+      if (customerId) return true;
+      if (c.emailVerified !== true) return false;
+      if (orderedCustomerIds.has(String(c.id))) return false;
+      return computeDaysSinceCreated(c.createdAt) >= minDays;
+    });
+
+    if (targets.length === 0) {
+      res.json({
+        sentCount: 0,
+        recipients: [],
+        message: customerId
+          ? 'Target patron not found or has no email on file.'
+          : `No verified patrons with 0 orders found after ${minDays} day(s).`,
+      });
+      return;
+    }
+
+    const brandLogoUrl = await getBrandLogoUrl();
+    const origin = getRequestOrigin(req, config?.appUrl || 'http://localhost:3000');
+
+    let sent = 0;
+    const recipients: string[] = [];
+    for (const patron of targets) {
+      const daysSinceCreated = computeDaysSinceCreated(patron.createdAt);
+      const copy = buildNoOrderFollowUpCopy({
+        name: patron.name,
+        daysSinceCreated,
+      });
+      const fullCtaUrl = copy.ctaUrl.startsWith('/') ? `${origin}${copy.ctaUrl}` : copy.ctaUrl;
+
+      const bodyHtml = `
+        <p style="margin:0 0 16px 0;font-size:16px;line-height:24px;color:#183D32;font-weight:600;">
+          Namaste ${escapeHtml(patron.name)},
+        </p>
+        <div style="font-size:15px;line-height:26px;color:#27332D;white-space:pre-wrap;margin-bottom:20px;">
+          ${escapeHtml(copy.message).replace(/\n/g, '<br/>')}
+        </div>
+        <div style="margin:28px 0;text-align:center;">
+          ${ctaButtonHtml(copy.ctaText, fullCtaUrl)}
+        </div>
+      `;
+
+      const html = wrapInBrandEmailLayout({
+        brandLogoUrl,
+        brandName: BRAND_CONFIG.name,
+        supportEmail: BRAND_CONFIG.supportEmail,
+        preheader: copy.previewText,
+        bodyHtml,
+      });
+
+      const job = await queue.enqueue({
+        recipient: patron.email,
+        customerId: patron.id,
+        emailType: 'no_order_followup',
+        subject: copy.subject,
+        html,
+        text: `Namaste ${patron.name},\n\n${copy.message}\n\n${copy.ctaText}: ${fullCtaUrl}`,
+      });
+
+      if (job.jobId) {
+        await queue.processJobNow(job.jobId);
+      }
+      sent++;
+      recipients.push(String(patron.email));
+    }
+
+    await logAudit(db, {
+      actorId: req.user?.id || 'admin',
+      actorEmail: req.user?.email || 'admin@sethandsons.com',
+      action: 'no_order_followup_sent',
+      entityType: 'customer',
+      entityId: customerId || 'no_orders_segment',
+      details: { minDays, customerId: customerId || null, recipientsCount: sent },
+      ipAddress: req.ip || '',
+    });
+
+    res.json({
+      sentCount: sent,
+      recipients,
+      message: `Sent auto-written "Why Not Ordering?" email to ${sent} patron(s).`,
+    });
+  });
+
   router.post('/customers/unverified/purge', requirePermission('customers'), async (req, res) => {
     const twoDaysAgo = new Date(Date.now() - 48 * 3600_000).toISOString();
 
@@ -4541,6 +4688,7 @@ export function createAdminErpRouter(
         totalOrders: s.orders,
         totalSpent: s.spent,
         createdAt: c.createdAt,
+        daysSinceCreated: computeDaysSinceCreated(c.createdAt),
       };
     });
 
@@ -4556,6 +4704,7 @@ export function createAdminErpRouter(
         { header: 'Total Orders', key: 'totalOrders' },
         { header: 'Total Spent (INR)', key: 'totalSpent' },
         { header: 'Registered', key: 'createdAt' },
+        { header: 'Account Age (Days)', key: 'daysSinceCreated' },
       ],
       rows,
     });
@@ -4594,6 +4743,7 @@ export function createAdminErpRouter(
         marketingConsent: Boolean(cust.marketingConsent),
         internalNotes: cust.internalNotes || '',
         createdAt: cust.createdAt,
+        daysSinceCreated: computeDaysSinceCreated(cust.createdAt),
         lifetimeSpending,
       },
       orders: hydratedOrders,
@@ -6206,18 +6356,18 @@ export function createAdminErpRouter(
       ]);
       const invMap = new Map(invDocs.map(i => [i.productId, i]));
       const rows = prods.map(p => {
-        const inv: any = invMap.get(p.id) || {};
-        const avail = Number(inv.availableQuantity ?? 0);
-        const reserved = Number(inv.reservedQuantity ?? 0);
-        const valuation = computeVal(p, avail + reserved);
+        const inv: any = invMap.get(p.id) || null;
+        const avail = Number(inv?.availableQuantity ?? 0);
+        const reserved = Number(inv?.reservedQuantity ?? 0);
+        const valuation = resolveInventoryPoolValuation(p, avail + reserved, inv);
         return {
           sku: p.sku || '',
           name: p.name,
-          isEnabled: inv.isEnabled !== false ? 'Yes' : 'No',
-          availabilityMode: inv.availabilityMode || 'ON_DEMAND',
+          isEnabled: inv?.isEnabled !== false ? 'Yes' : 'No',
+          availabilityMode: inv?.availabilityMode || 'ON_DEMAND',
           availableQuantity: avail,
           reservedQuantity: reserved,
-          minimumStockAlert: Number(inv.minimumStockAlert ?? 5),
+          minimumStockAlert: Number(inv?.minimumStockAlert ?? 5),
           valuation,
         };
       });
@@ -6378,16 +6528,6 @@ export function createAdminErpRouter(
       };
     }
 
-    function computeVal(p: any, qty: number) {
-      const baseUnitsPerPack =
-        p.unit === 'ml'
-          ? parseWeightGrams(String(p.weightLabel || '100ml')) || 100
-          : p.unit === 'gram'
-            ? parseWeightGrams(String(p.weightLabel || '1g')) || 1
-            : 1;
-      return Math.round((qty / Math.max(1, baseUnitsPerPack)) * Number(p.purchasePrice || 0));
-    }
-
     if (type === 'daily_sales' || type === 'monthly_sales' || type === 'yearly_sales') {
       const fmtLen = type === 'daily_sales' ? 10 : type === 'monthly_sales' ? 7 : 4;
       const f: Record<string, unknown> = { status: { $nin: ['cancelled', 'returned'] } };
@@ -6470,27 +6610,31 @@ export function createAdminErpRouter(
       const f: Record<string, unknown> = {};
       if (categoryId) f.categoryId = categoryId;
       if (productId) f.id = productId;
-      const [products, cats] = await Promise.all([
+      const [products, cats, suratInvs] = await Promise.all([
         db.models.Product.find(f, { _id: 0 }).sort({ stock: 1 }).lean(),
         db.models.Category.find({}, { id: 1, name: 1, _id: 0 }).lean(),
+        db.models.Inventory.find(
+          { inventoryType: 'SURAT' },
+          { productId: 1, valuation: 1, purchaseCost: 1, stockQuantity: 1, availableQuantity: 1, _id: 0 }
+        ).lean(),
       ]);
       const catNames = new Map(cats.map(c => [c.id, c.name]));
+      const suratInvRptMap = new Map(suratInvs.map(i => [i.productId, i]));
       const rows = products.map(p => {
-        const baseUnitsPerPack =
-          p.unit === 'ml'
-            ? parseWeightGrams(String(p.weightLabel || '100ml')) || 100
-            : p.unit === 'gram'
-              ? parseWeightGrams(String(p.weightLabel || '1g')) || 1
-              : 1;
+        const sInv = suratInvRptMap.get(p.id);
+        const effectiveCost =
+          sInv && typeof sInv.purchaseCost === 'number' && Number.isFinite(sInv.purchaseCost) && sInv.purchaseCost > 0
+            ? Math.round(Number(sInv.purchaseCost) * 100) / 100
+            : Number(p.purchasePrice || 0);
         return {
           sku: p.sku || '',
           name: p.name,
           category: (p.categoryId && catNames.get(p.categoryId)) || p.category,
           stock: Number(p.stock || 0),
           unit: p.unit,
-          purchasePrice: Number(p.purchasePrice || 0),
+          purchasePrice: effectiveCost,
           price: Number(p.price || 0),
-          valuation: Math.round((Number(p.stock || 0) / baseUnitsPerPack) * Number(p.purchasePrice || 0)),
+          valuation: resolveInventoryPoolValuation(p, Number(p.stock || 0), sInv),
         };
       });
       return {
