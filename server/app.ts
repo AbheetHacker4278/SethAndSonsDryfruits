@@ -186,10 +186,12 @@ export async function createApp(overrides?: {
         index: false,
         maxAge: '1h',
         setHeaders: (res, filePath) => {
-          if (filePath.includes(`${path.sep}assets${path.sep}`) || filePath.includes('/assets/')) {
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          } else if (filePath.endsWith('.html')) {
+          const normalized = filePath.replace(/\\/g, '/');
+          if (/worker[^/]*\.js$/i.test(normalized) || normalized.endsWith('.html')) {
+            // Revalidate HTML and Web Worker scripts so CSP policy updates take effect immediately.
             res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+          } else if (normalized.includes('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           }
         },
       })

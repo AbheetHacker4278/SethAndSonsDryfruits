@@ -52,6 +52,11 @@ export function isLikelyPdfUrl(url?: string | null): boolean {
   return clean.endsWith('.pdf') || clean.includes('/raw/upload/') || clean.endsWith('/invoice.pdf');
 }
 
+const ADMIN_PDF_ENGINE_CONFIG = {
+  worker: 'inline' as const,
+  encoderWorker: 'inline' as const,
+};
+
 function appendDownloadParam(url: string): string {
   return url.includes('download=1') ? url : `${url}${url.includes('?') ? '&' : '?'}download=1`;
 }
@@ -77,6 +82,7 @@ export function AdminPdfCanvas({
           key={src}
           src={src}
           theme="light"
+          engine={ADMIN_PDF_ENGINE_CONFIG}
           fetch={adminPdfFetch}
           style={{ width: '100%', height: '100%', display: 'block' }}
         />
