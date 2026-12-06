@@ -151,6 +151,20 @@ export default function OrderTracking() {
                 })}
               </span>
             </p>
+            {order.billUpdatedAt && (
+              <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#2c2110] border border-[#dfc471]/50 text-[11px] text-[#dfc471]">
+                <span>
+                  Bill Updated on{' '}
+                  {new Date(order.billUpdatedAt).toLocaleString('en-IN', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="text-left sm:text-right">

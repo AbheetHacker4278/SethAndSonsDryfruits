@@ -949,6 +949,166 @@ ${ctaButtonHtml('Track Your Complaint', escapeHtml(supportUrl))}`;
       });
     },
 
+    async sendOrderBillModifiedEmail(
+      order: OrderEmailRecord & { billUpdatedAt?: string | null; billUpdateNote?: string | null },
+      changes: {
+        previousTotal: number;
+        previousItems: Array<{
+          productId?: string;
+          productName: string;
+          weightLabel?: string | null;
+          unit?: string;
+          quantity: number;
+          unitPrice?: number;
+          subtotal: number;
+        }>;
+        originOverride?: string;
+      }
+    ) {
+      const cust = await getOrderCustomer(order);
+      let fallbackAddrEmail = '';
+      try {
+        const addrObj =
+          typeof order.deliveryAddress === 'string'
+            ? JSON.parse(order.deliveryAddress)
+            : order.deliveryAddress;
+        fallbackAddrEmail = String((addrObj as any)?.email || '').trim();
+      } catch {
+        // ignore parse fallback
+      }
+      const recipientEmail = normalizeEmail(cust.email || fallbackAddrEmail || '');
+      if (!recipientEmail) {
+        return { skipped: true as const, reason: 'No recipient email on file' };
+      }
+
+      const items = await getOrderItems(order.id);
+      const blocks = buildOrderItemsBlocks(items);
+      const rootUrl = (changes.originOverride || config.appUrl || 'http://localhost:3000').replace(/\/+$/, '');
+      const ordersTabUrl = `${rootUrl}/account?tab=orders`;
+      const trackOrderUrl = `${rootUrl}/account/orders/${encodeURIComponent(order.orderNumber)}`;
+      const addressStr = parseAddressString(order.deliveryAddress);
+      const brandLogoUrl = await getBrandLogoUrl();
+
+      const formatShortItem = (it: { productName: string; weightLabel?: string | null; unit?: string; quantity: number }) =>
+        it.weightLabel
+          ? `${it.productName} (${it.quantity} × ${it.weightLabel})`
+          : `${it.productName} (${it.quantity}${it.unit === 'gram' ? 'g' : it.unit === 'ml' ? 'ml' : it.unit === 'piece' ? 'pc' : ' kg'})`;
+
+      const prevLabels = (changes.previousItems || []).map(formatShortItem);
+      const nextLabels = items.map(formatShortItem);
+
+      const totalDelta = Number((order.totalAmount - changes.previousTotal).toFixed(2));
+      const deltaBadgeText =
+        totalDelta === 0
+          ? 'Total unchanged'
+          : totalDelta > 0
+          ? `+${formatINR(totalDelta)} increase`
+          : `-${formatINR(Math.abs(totalDelta))} reduction`;
+
+      const subject = `Order #${order.orderNumber} Bill Updated — New Total ${formatINR(order.totalAmount)} | ${BRAND_CONFIG.name}`;
+
+      const prevListHtml =
+        prevLabels.length > 0
+          ? `<div style="margin:0 0 14px 0;padding:12px 14px;background-color:#fbf8f1;border:1px solid #eadcbe;border-radius:8px;font-size:12px;color:#5a6860;line-height:1.6;">
+              <strong style="color:#064e3b;display:block;margin-bottom:4px;">Previous Order Items (Total: ${escapeHtml(formatINR(changes.previousTotal))}):</strong>
+              ${prevLabels.map(lbl => `<div>&bull; ${escapeHtml(lbl)}</div>`).join('')}
+            </div>`
+          : '';
+
+      const bodyHtml = `<div style="font-family:Arial,sans-serif;font-size:11px;text-transform:uppercase;letter-spacing:2px;color:#b99225;font-weight:bold;margin-bottom:8px;">Order Bill Modification Notice</div>
+<h2 style="font-family:Georgia,serif;color:#064e3b;margin:0 0 12px 0;font-size:22px;">Your Order #${escapeHtml(order.orderNumber)} Has Been Updated</h2>
+<p style="margin:0 0 14px 0;">Dear <strong>${escapeHtml(cust.name)}</strong>,</p>
+<p style="margin:0 0 16px 0;font-size:14px;line-height:1.6;color:#2c3a32;">
+  Our team has updated the items and final bill for your order <strong>#${escapeHtml(order.orderNumber)}</strong>. Please review your revised itemized summary below.
+</p>
+${prevListHtml}
+<div style="margin:0 0 16px 0;">
+  <div style="font-size:12px;font-weight:bold;text-transform:uppercase;letter-spacing:1px;color:#064e3b;margin-bottom:8px;">Updated Order Items (${items.length})</div>
+  ${blocks.html}
+</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f4efe4;border:1px solid #eadcbe;border-radius:8px;margin-bottom:18px;">
+  <tr>
+    <td style="padding:14px 16px;font-size:13px;color:#2c3a32;line-height:1.7;">
+      <div><strong>Subtotal:</strong> ${escapeHtml(formatINR(order.subtotal))}</div>
+      ${Number(order.shippingCharge || 0) > 0 ? `<div><strong>Shipping:</strong> +${escapeHtml(formatINR(order.shippingCharge))}</div>` : `<div><strong>Shipping:</strong> Complimentary</div>`}
+      ${Number(order.discountAmount || 0) > 0 ? `<div><strong>Discount:</strong> -${escapeHtml(formatINR(order.discountAmount))}</div>` : ''}
+      <div style="margin-top:6px;padding-top:6px;border-top:1px solid #d9c48c;font-size:15px;color:#064e3b;">
+        <strong>Updated Final Total:</strong> ${escapeHtml(formatINR(order.totalAmount))}
+        <span style="font-size:12px;color:#7b6024;"> (${escapeHtml(deltaBadgeText)} from ${escapeHtml(formatINR(changes.previousTotal))})</span>
+      </div>
+      <div style="margin-top:6px;font-size:12px;color:#5a6860;">
+        <strong>Payment Method:</strong> ${escapeHtml(order.paymentMethod || 'COD')} (${escapeHtml(String(order.paymentStatus || 'pending').toUpperCase())})
+      </div>
+      ${addressStr ? `<div style="font-size:12px;color:#5a6860;"><strong>Delivery Address:</strong> ${escapeHtml(addressStr)}</div>` : ''}
+    </td>
+  </tr>
+</table>
+${ctaButtonHtml('View Updated Order', escapeHtml(ordersTabUrl))}
+<p style="margin:14px 0 0 0;font-size:12px;color:#6c7a72;">
+  You can also view detailed tracking anytime at <a href="${escapeHtml(trackOrderUrl)}" style="color:#064e3b;">${escapeHtml(trackOrderUrl)}</a>.
+</p>`;
+
+      const html = wrapInBrandEmailLayout({
+        brandLogoUrl,
+        brandName: BRAND_CONFIG.name,
+        supportEmail: config.emailReplyTo || BRAND_CONFIG.supportEmail,
+        preheader: `Order #${order.orderNumber} bill updated — New Total: ${formatINR(order.totalAmount)}`,
+        bodyHtml,
+        isMarketing: false,
+      });
+
+      const text = [
+        `Dear ${cust.name},`,
+        '',
+        `Your order #${order.orderNumber} bill has been updated by ${BRAND_CONFIG.name}.`,
+        '',
+        `Previous Total: ${formatINR(changes.previousTotal)}`,
+        ...(prevLabels.length > 0 ? ['Previous Items:', ...prevLabels.map(l => `- ${l}`), ''] : []),
+        'Updated Items:',
+        blocks.text,
+        '',
+        `Subtotal: ${formatINR(order.subtotal)}`,
+        `Shipping: ${Number(order.shippingCharge || 0) > 0 ? formatINR(order.shippingCharge) : 'Complimentary'}`,
+        ...(Number(order.discountAmount || 0) > 0 ? [`Discount: -${formatINR(order.discountAmount)}`] : []),
+        `Updated Final Total: ${formatINR(order.totalAmount)} (${deltaBadgeText})`,
+        `Payment: ${order.paymentMethod || 'COD'} (${String(order.paymentStatus || 'pending').toUpperCase()})`,
+        ...(addressStr ? [`Delivery Address: ${addressStr}`] : []),
+        '',
+        `View Updated Order in My Orders: ${ordersTabUrl}`,
+        `Track Order Details: ${trackOrderUrl}`,
+      ].join('\n');
+
+      const res = await queue.enqueue({
+        recipient: recipientEmail,
+        recipientName: cust.name,
+        customerId: cust.id || order.customerId,
+        emailType: 'order_bill_updated',
+        subject,
+        html,
+        text,
+        relatedOrderId: order.id,
+        idempotencyKey: `order_bill_updated_${order.id}_${Date.now()}_${crypto.randomInt(100, 999)}`,
+      });
+      if (res.jobId) {
+        await queue.processJobNow(res.jobId);
+      }
+
+      const logRow = res.logId
+        ? await db.models.EmailLog.findOne(
+            { id: res.logId },
+            { status: 1, errorMessage: 1, _id: 0 }
+          ).lean()
+        : null;
+
+      return {
+        skipped: false as const,
+        sent: logRow?.status !== 'failed',
+        recipient: recipientEmail,
+        ...res,
+        logStatus: logRow?.status || res.status,
+      };
+    },
+
     async sendRefundProcessedEmail(order: OrderEmailRecord) {
       if (
         (order.refundStatus !== 'refunded' && order.refundStatus !== 'partially_refunded') ||

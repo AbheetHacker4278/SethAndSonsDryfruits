@@ -698,6 +698,8 @@ function createModels(conn: Connection) {
       refundReferenceId: { type: String, default: null },
       refundDate: { type: String, default: null },
       refundBankEta: { type: String, default: null },
+      billUpdatedAt: { type: String, default: null },
+      billUpdateNote: { type: String, default: null },
       createdAt: { type: String, required: true, index: true },
       updatedAt: { type: String, required: true },
     },

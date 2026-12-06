@@ -1746,5 +1746,189 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
     expect(splitDirectPdf.status).toBe(200);
     expect(splitDirectPdf.headers['content-type']).toContain('application/pdf');
   });
+
+  it('allows Admin to edit online user-app order bills (remove or replace items) and updates SURAT & NON_SURAT inventory in parallel', async () => {
+    // 1. Registered customer places a Surat online order (500g kaju + 250g kishmish-afghani)
+    const { agent: custAgent, csrf: custCsrf } = await getCsrfAgent(instance.app);
+    const regRes = await custAgent
+      .post('/api/auth/register')
+      .set('X-CSRF-Token', custCsrf)
+      .send({
+        fullName: 'Bhairav Panchal',
+        email: 'bhairav.edit@example.com',
+        mobileNumber: '9876543219',
+        password: 'RoyalPassword@99',
+        confirmPassword: 'RoyalPassword@99',
+        houseFlat: '303 Om Sai Residency',
+        streetArea: 'Palsana',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '394315',
+        country: 'India',
+        acceptTerms: true,
+      });
+    expect(regRes.status).toBe(201);
+    const verifyMail = spyTransport.sent.find(m => m.to === 'bhairav.edit@example.com');
+    const token = verifyMail!.text.match(/verify-email\?token=([a-f0-9]+)/)![1];
+    await custAgent.post('/api/auth/verify-email').set('X-CSRF-Token', custCsrf).send({ token });
+
+    const kajuBefore = await instance.db.models.Product.findOne({ id: 'kaju' }).lean();
+    const badamBefore = await instance.db.models.Product.findOne({ id: 'badam-california-giri' }).lean();
+    const kishmishBefore = await instance.db.models.Product.findOne({ id: 'kishmish-afghani' }).lean();
+    expect(kajuBefore).toBeDefined();
+    expect(badamBefore).toBeDefined();
+    expect(kishmishBefore).toBeDefined();
+
+    const kaju500 = await instance.db.models.ProductVariant.findOne({ productId: 'kaju', weightLabel: '500g' }).lean();
+    const kishmish250 = await instance.db.models.ProductVariant.findOne({ productId: 'kishmish-afghani', weightLabel: '250g' }).lean();
+    const badam500 = await instance.db.models.ProductVariant.findOne({ productId: 'badam-california-giri', weightLabel: '500g' }).lean();
+
+    const placeRes = await custAgent
+      .post('/api/orders')
+      .set('X-CSRF-Token', custCsrf)
+      .send({
+        items: [
+          { productId: 'kaju', variantId: kaju500?.id, weightLabel: '500g', quantity: 1 },
+          { productId: 'kishmish-afghani', variantId: kishmish250?.id, weightLabel: '250g', quantity: 1 },
+        ],
+        deliveryAddress: {
+          fullName: 'Bhairav Panchal',
+          mobileNumber: '9876543219',
+          houseFlat: '303 Om Sai Residency',
+          streetArea: 'Palsana',
+          city: 'Surat',
+          state: 'Gujarat',
+          pincode: '394315',
+        },
+      });
+    expect(placeRes.status).toBe(201);
+    const onlineOrderNumber = placeRes.body.order.orderNumber;
+    const origPaymentMethod = placeRes.body.order.paymentMethod;
+
+    // Confirm checkout deducted 0.5 kg kaju and 0.25 kg kishmish-afghani from SURAT pool
+    const kajuAfterOrder = await instance.db.models.Product.findOne({ id: 'kaju' }).lean();
+    const kishmishAfterOrder = await instance.db.models.Product.findOne({ id: 'kishmish-afghani' }).lean();
+    expect(Number(kajuAfterOrder!.stock)).toBeCloseTo(Number(kajuBefore!.stock) - 0.5, 3);
+    expect(Number(kishmishAfterOrder!.stock)).toBeCloseTo(Number(kishmishBefore!.stock) - 0.25, 3);
+
+    // 2. Admin edits the online order: removes kishmish-afghani (250g) AND replaces kaju (500g) with badam-california-giri (500g)
+    const { agent: adminAgent, csrf: adminInit } = await getCsrfAgent(instance.app);
+    const adminLogin = await loginAdminViaOtp(adminAgent, adminInit, spyTransport.sent);
+    const adminCsrf = extractCookieValue(adminLogin.headers['set-cookie'], 'as_csrf') || adminInit;
+
+    const sentBeforeEdit = spyTransport.sent.length;
+    const editRes = await adminAgent
+      .put(`/api/admin/orders/${encodeURIComponent(onlineOrderNumber)}/edit`)
+      .set('X-CSRF-Token', adminCsrf)
+      .send({
+        customerName: 'Bhairav Panchal',
+        customerPhone: '9876543219',
+        customerEmail: 'bhairav.edit@example.com',
+        deliveryAddress: '303 Om Sai Residency, Palsana',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '394315',
+        items: [
+          {
+            productId: 'badam-california-giri',
+            variantId: badam500?.id || null,
+            weightLabel: '500g',
+            quantity: 1,
+            unitPrice: 781,
+          },
+        ],
+        paymentMethod: 'keep',
+        paymentStatus: 'cod',
+        shippingCharge: 0,
+        discountAmount: 0,
+      });
+
+    expect(editRes.status).toBe(200);
+    expect(editRes.body.ok).toBe(true);
+    expect(editRes.body.order.items).toHaveLength(1);
+    expect(editRes.body.order.items[0].productId).toBe('badam-california-giri');
+    expect(editRes.body.order.totalAmount).toBe(781);
+    expect(editRes.body.order.paymentMethod).toBe(origPaymentMethod);
+    expect(editRes.body.billUpdateEmailSent).toBe(true);
+    expect(editRes.body.billUpdateRecipient).toBe('bhairav.edit@example.com');
+    expect(editRes.body.order.billUpdatedAt).toBeTruthy();
+
+    // Verify automated bill-modification email was sent in parallel with updated summary & /account?tab=orders CTA
+    const billEditMail = spyTransport.sent
+      .slice(sentBeforeEdit)
+      .find(m => m.to === 'bhairav.edit@example.com' && m.subject.includes('Bill Updated'));
+    expect(billEditMail).toBeDefined();
+    expect(billEditMail!.html).toContain(onlineOrderNumber);
+    expect(billEditMail!.html).toContain('/account?tab=orders');
+    expect(billEditMail!.html).toContain('781');
+    expect(billEditMail!.text).toContain('/account?tab=orders');
+
+    // Verify customer's /account?tab=orders API & order tracking API both return the updated bill immediately
+    const [custOrdersRes, custSingleOrderRes, custNotifRes] = await Promise.all([
+      custAgent.get('/api/orders'),
+      custAgent.get(`/api/orders/${encodeURIComponent(onlineOrderNumber)}`),
+      custAgent.get('/api/account/notifications'),
+    ]);
+    expect(custOrdersRes.status).toBe(200);
+    const listedOrd = (custOrdersRes.body.orders || []).find((o: any) => o.orderNumber === onlineOrderNumber);
+    expect(listedOrd).toBeDefined();
+    expect(listedOrd.totalAmount).toBe(781);
+    expect(listedOrd.billUpdatedAt).toBeTruthy();
+    expect(listedOrd.items).toHaveLength(1);
+    expect(listedOrd.items[0].productId).toBe('badam-california-giri');
+
+    expect(custSingleOrderRes.status).toBe(200);
+    expect(custSingleOrderRes.body.order.totalAmount).toBe(781);
+    expect(custSingleOrderRes.body.order.billUpdatedAt).toBeTruthy();
+
+    expect(custNotifRes.status).toBe(200);
+    expect(
+      (custNotifRes.body.notifications || []).some(
+        (n: any) => n.type === 'order_bill_updated' && n.relatedOrderId === onlineOrderNumber
+      )
+    ).toBe(true);
+
+    // Parallel SURAT Inventory Verification:
+    // - kaju (+0.5 kg restored back to initial stock)
+    // - kishmish-afghani (+0.25 kg restored back to initial stock)
+    // - badam-california-giri (-0.5 kg deducted from initial stock)
+    const [kajuAfterEdit, kishmishAfterEdit, badamAfterEdit, kajuInv, badamInv, editTxLogs] = await Promise.all([
+      instance.db.models.Product.findOne({ id: 'kaju' }).lean(),
+      instance.db.models.Product.findOne({ id: 'kishmish-afghani' }).lean(),
+      instance.db.models.Product.findOne({ id: 'badam-california-giri' }).lean(),
+      instance.db.models.Inventory.findOne({ productId: 'kaju', inventoryType: 'SURAT' }).lean(),
+      instance.db.models.Inventory.findOne({ productId: 'badam-california-giri', inventoryType: 'SURAT' }).lean(),
+      instance.db.models.InventoryTransaction.find({ relatedOrderId: onlineOrderNumber }).lean(),
+    ]);
+
+    expect(Number(kajuAfterEdit!.stock)).toBeCloseTo(Number(kajuBefore!.stock), 3);
+    expect(Number(kishmishAfterEdit!.stock)).toBeCloseTo(Number(kishmishBefore!.stock), 3);
+    expect(Number(badamAfterEdit!.stock)).toBeCloseTo(Number(badamBefore!.stock) - 0.5, 3);
+    expect(Number(kajuInv!.availableQuantity)).toBeCloseTo(Number(kajuBefore!.stock), 3);
+    expect(Number(badamInv!.availableQuantity)).toBeCloseTo(Number(badamBefore!.stock) - 0.5, 3);
+    expect(editTxLogs.some((t: any) => t.productId === 'kaju' && Number(t.quantityChanged) === 0.5)).toBe(true);
+    expect(editTxLogs.some((t: any) => t.productId === 'kishmish-afghani' && Number(t.quantityChanged) === 0.25)).toBe(true);
+    expect(editTxLogs.some((t: any) => t.productId === 'badam-california-giri' && Number(t.quantityChanged) === -0.5)).toBe(true);
+
+    // Reject replacement exceeding available stock without partial mutation
+    const overStockEdit = await adminAgent
+      .put(`/api/admin/orders/${encodeURIComponent(onlineOrderNumber)}/edit`)
+      .set('X-CSRF-Token', adminCsrf)
+      .send({
+        customerName: 'Bhairav Panchal',
+        customerPhone: '9876543219',
+        deliveryAddress: '303 Om Sai Residency, Palsana',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '394315',
+        items: [{ productId: 'kaju', weightLabel: '500g', quantity: 500, unitPrice: 600 }],
+      });
+    expect(overStockEdit.status).toBe(400);
+    expect(overStockEdit.body.error).toContain('Insufficient stock');
+
+    // Original order & badam stock stayed completely intact after rejected edit
+    const badamUnchanged = await instance.db.models.Product.findOne({ id: 'badam-california-giri' }).lean();
+    expect(Number(badamUnchanged!.stock)).toBeCloseTo(Number(badamBefore!.stock) - 0.5, 3);
+  });
 });
 

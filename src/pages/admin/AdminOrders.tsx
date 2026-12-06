@@ -73,7 +73,7 @@ import {
   calculateDynamicSellingPrice,
   parseWeightGrams,
 } from '../../utils/priceCalculator';
-import { calculateOrderShippingCharge, calculateCustomWeightPrice, isSuratCity } from '../../../shared/catalogSeed';
+import { calculateOrderShippingCharge, calculateCustomWeightPrice, getVariantStockUnits, isSuratCity } from '../../../shared/catalogSeed';
 
 const COURIER_PARTNERS = [
   'Delhivery',
@@ -228,6 +228,15 @@ export default function AdminOrders() {
     quantity: number;
     subtotal: number;
   }>>([]);
+  const [editOriginalItems, setEditOriginalItems] = useState<Array<{
+    productId: string;
+    productName: string;
+    variantId?: string;
+    weightLabel?: string;
+    quantity: number;
+    stockQuantity?: number | null;
+  }>>([]);
+  const [editReplacingIndex, setEditReplacingIndex] = useState<number | null>(null);
 
   const [editPickerProductId, setEditPickerProductId] = useState('');
   const [editPickerVariantId, setEditPickerVariantId] = useState('');
@@ -235,7 +244,7 @@ export default function AdminOrders() {
   const [editPickerQuantity, setEditPickerQuantity] = useState(1);
   const [editPickerUnitPrice, setEditPickerUnitPrice] = useState('');
 
-  const [editPaymentMethod, setEditPaymentMethod] = useState<'upi' | 'cash' | 'card'>('upi');
+  const [editPaymentMethod, setEditPaymentMethod] = useState<'keep' | 'upi' | 'cash' | 'card' | 'cod' | 'razorpay'>('upi');
   const [editPaymentStatus, setEditPaymentStatus] = useState<'paid' | 'pending' | 'cod'>('paid');
   const [editSendPaymentEmail, setEditSendPaymentEmail] = useState(false);
   const [editPaymentReference, setEditPaymentReference] = useState('');
@@ -360,18 +369,21 @@ export default function AdminOrders() {
     }
   };
 
+  const refreshCatalogProducts = async () => {
+    try {
+      const res = await apiRequest<{ products: any[] }>('/api/admin/erp/products');
+      if (Array.isArray(res.products) && res.products.length > 0) {
+        setCatalogProducts(res.products);
+        return;
+      }
+    } catch {
+      // fallback below
+    }
+    fetchPublishedProducts().then(setCatalogProducts).catch(() => { });
+  };
+
   useEffect(() => {
-    apiRequest<{ products: any[] }>('/api/admin/erp/products')
-      .then(res => {
-        if (Array.isArray(res.products) && res.products.length > 0) {
-          setCatalogProducts(res.products);
-        } else {
-          fetchPublishedProducts().then(setCatalogProducts).catch(() => { });
-        }
-      })
-      .catch(() => {
-        fetchPublishedProducts().then(setCatalogProducts).catch(() => { });
-      });
+    void refreshCatalogProducts();
   }, []);
 
   useEffect(() => {
@@ -704,8 +716,11 @@ export default function AdminOrders() {
     setEditCustomerName(addr.fullName || cust.name || '');
     setEditCustomerPhone(addr.mobileNumber || cust.phone || '');
     setEditCustomerEmail(addr.email || cust.email || '');
-    setEditDeliveryAddress(addr.deliveryAddress || '');
-    setEditCity(addr.city || '');
+    const combinedAddr =
+      addr.deliveryAddress ||
+      [addr.houseFlat, addr.streetArea].filter(Boolean).join(', ');
+    setEditDeliveryAddress(combinedAddr || '');
+    setEditCity(addr.city || ord.shippingCity || '');
     setEditState(addr.state || '');
     setEditPincode(addr.pincode || '');
 
@@ -719,9 +734,25 @@ export default function AdminOrders() {
       subtotal: it.subtotal,
     }));
     setEditOrderItems(items);
+    setEditOriginalItems(
+      (ord.items || []).map((it: any) => ({
+        productId: it.productId,
+        productName: it.productName,
+        variantId: it.variantId || undefined,
+        weightLabel: it.weightLabel || undefined,
+        quantity: it.quantity,
+        stockQuantity: it.stockQuantity ?? null,
+      }))
+    );
+    setEditReplacingIndex(null);
 
-    const pm = (ord.paymentMethod || 'upi').toLowerCase();
-    setEditPaymentMethod(pm === 'cash' ? 'cash' : pm === 'card' ? 'card' : 'upi');
+    const pm = String(ord.paymentMethod || '').toLowerCase();
+    if (pm === 'cash') setEditPaymentMethod('cash');
+    else if (pm === 'card') setEditPaymentMethod('card');
+    else if (pm === 'upi') setEditPaymentMethod('upi');
+    else if (pm.includes('cod')) setEditPaymentMethod('cod');
+    else if (pm.includes('razorpay')) setEditPaymentMethod('razorpay');
+    else setEditPaymentMethod('keep');
     setEditPaymentStatus(ord.paymentStatus || 'paid');
     setEditSendPaymentEmail(false);
     setEditPaymentReference(ord.paymentReference || '');
@@ -748,6 +779,29 @@ export default function AdminOrders() {
   const editDraftDiscount = Math.max(0, Number(editDiscountAmount) || 0);
   const editDraftTotal = Math.max(0, editDraftSubtotal - editDraftDiscount + editDraftShipping);
 
+  const editActiveMargin = editingOrder
+    ? Number(
+        editingOrder.appliedProfitMargin ??
+          (isSuratCity(editCity || editingOrder.shippingCity) ? 25 : 40)
+      )
+    : isSuratCity(editCity)
+    ? 25
+    : 40;
+
+  const isEditingOnlineOrder = Boolean(
+    editingOrder &&
+      !['whatsapp', 'phone', 'direct', 'instagram', 'manual'].includes(
+        String(editingOrder.orderSource || 'online').toLowerCase()
+      )
+  );
+
+  const getDefaultPriceForOrderMargin = (cost: number, weightGrams: number, fallbackSellingPrice: number) => {
+    if (editActiveMargin === 25) {
+      return calculateDynamicSellingPrice(cost, 25, weightGrams);
+    }
+    return fallbackSellingPrice || calculateDynamicSellingPrice(cost, 40, weightGrams);
+  };
+
   const handleEditProductSelect = (prodId: string) => {
     setEditPickerProductId(prodId);
     const prod = catalogProducts.find(p => p.id === prodId);
@@ -759,10 +813,16 @@ export default function AdminOrders() {
     if (prod.weightVariants && prod.weightVariants.length > 0) {
       const firstVar = prod.weightVariants[0];
       setEditPickerVariantId(firstVar.id);
-      setEditPickerUnitPrice(String(firstVar.sellingPrice || prod.price));
+      const cost = getVariantBaseCost(firstVar);
+      const wGrams = parseWeightGrams(firstVar.weightLabel) || 1000;
+      setEditPickerUnitPrice(
+        String(getDefaultPriceForOrderMargin(cost, wGrams, Number(firstVar.sellingPrice || prod.price)))
+      );
     } else {
       setEditPickerVariantId('');
-      setEditPickerUnitPrice(String(prod.price));
+      const cost = getProductBaseCost(prod);
+      const wGrams = parseWeightGrams(prod.weightLabel || (prod.unit === 'gram' ? '1g' : '1kg')) || (prod.unit === 'gram' ? 1 : 1000);
+      setEditPickerUnitPrice(String(getDefaultPriceForOrderMargin(cost, wGrams, Number(prod.price))));
     }
   };
 
@@ -774,12 +834,16 @@ export default function AdminOrders() {
       const g = Math.max(1, Number(editPickerCustomGrams) || (prod.unit === 'gram' ? 10 : 350));
       setEditPickerCustomGrams(String(g));
       const calc = calculateCustomWeightPrice(prod, g);
-      setEditPickerUnitPrice(String(calc.unitPrice));
+      setEditPickerUnitPrice(String(getDefaultPriceForOrderMargin(calc.baseCost, g, calc.unitPrice)));
       return;
     }
     const variant = prod.weightVariants?.find((v: any) => v.id === varId);
     if (variant) {
-      setEditPickerUnitPrice(String(variant.sellingPrice || prod.price));
+      const cost = getVariantBaseCost(variant);
+      const wGrams = parseWeightGrams(variant.weightLabel) || 1000;
+      setEditPickerUnitPrice(
+        String(getDefaultPriceForOrderMargin(cost, wGrams, Number(variant.sellingPrice || prod.price)))
+      );
     } else {
       setEditPickerUnitPrice(String(prod.price));
     }
@@ -792,8 +856,19 @@ export default function AdminOrders() {
     const g = Number(gramsStr);
     if (g > 0) {
       const calc = calculateCustomWeightPrice(prod, g);
-      setEditPickerUnitPrice(String(calc.unitPrice));
+      setEditPickerUnitPrice(String(getDefaultPriceForOrderMargin(calc.baseCost, g, calc.unitPrice)));
     }
+  };
+
+  const startReplaceEditItem = (index: number) => {
+    const existing = editOrderItems[index];
+    if (!existing) return;
+    setEditReplacingIndex(index);
+    setEditPickerProductId('');
+    setEditPickerVariantId('');
+    setEditPickerCustomGrams('350');
+    setEditPickerQuantity(existing.quantity || 1);
+    setEditPickerUnitPrice('');
   };
 
   const handleEditAddItem = () => {
@@ -810,32 +885,39 @@ export default function AdminOrders() {
       weightLabel = calc.weightLabel;
       variantId = undefined;
       if (!unitPrice || unitPrice <= 0) {
-        unitPrice = calc.unitPrice;
+        unitPrice = getDefaultPriceForOrderMargin(calc.baseCost, g, calc.unitPrice);
       }
     } else {
       const variant = prod.weightVariants?.find(v => v.id === editPickerVariantId);
       variantId = variant?.id;
       weightLabel = variant?.weightLabel || (prod.unit ? `1 ${prod.unit}` : undefined);
       if (!unitPrice || unitPrice <= 0) {
-        unitPrice = Number(variant?.sellingPrice || prod.price);
+        const cost = variant ? getVariantBaseCost(variant) : getProductBaseCost(prod);
+        const wGrams = variant
+          ? parseWeightGrams(variant.weightLabel) || 1000
+          : parseWeightGrams(prod.weightLabel || (prod.unit === 'gram' ? '1g' : '1kg')) || (prod.unit === 'gram' ? 1 : 1000);
+        unitPrice = getDefaultPriceForOrderMargin(cost, wGrams, Number(variant?.sellingPrice || prod.price));
       }
     }
 
     const qty = Math.max(0.1, Number(editPickerQuantity) || 1);
     const lineSubtotal = Math.round(unitPrice * qty);
+    const newItem = {
+      productId: prod.id,
+      productName: prod.name,
+      variantId,
+      weightLabel,
+      unitPrice,
+      quantity: qty,
+      subtotal: lineSubtotal,
+    };
 
-    setEditOrderItems(prev => [
-      ...prev,
-      {
-        productId: prod.id,
-        productName: prod.name,
-        variantId,
-        weightLabel,
-        unitPrice,
-        quantity: qty,
-        subtotal: lineSubtotal,
-      },
-    ]);
+    if (editReplacingIndex !== null && editReplacingIndex >= 0 && editReplacingIndex < editOrderItems.length) {
+      setEditOrderItems(prev => prev.map((it, i) => (i === editReplacingIndex ? newItem : it)));
+      setEditReplacingIndex(null);
+    } else {
+      setEditOrderItems(prev => [...prev, newItem]);
+    }
 
     setEditPickerProductId('');
     setEditPickerVariantId('');
@@ -846,6 +928,11 @@ export default function AdminOrders() {
 
   const handleEditRemoveItem = (index: number) => {
     setEditOrderItems(prev => prev.filter((_, i) => i !== index));
+    setEditReplacingIndex(prev => {
+      if (prev === null) return null;
+      if (prev === index) return null;
+      return prev > index ? prev - 1 : prev;
+    });
   };
 
   const handleEditUpdateItemPrice = (index: number, newPrice: number) => {
@@ -953,7 +1040,7 @@ export default function AdminOrders() {
           quantity: it.quantity,
           unitPrice: it.unitPrice,
         })),
-        paymentMethod: editPaymentMethod,
+        paymentMethod: editPaymentMethod === 'keep' ? undefined : editPaymentMethod,
         paymentStatus: editPaymentStatus,
         sendPaymentEmail: editPaymentStatus !== 'paid' && editSendPaymentEmail && Boolean(editCustomerEmail.trim()),
         paymentReference: editPaymentReference.trim(),
@@ -966,17 +1053,18 @@ export default function AdminOrders() {
       };
 
       const res = await apiRequest<{ ok: boolean; message: string; order: PersistedOrder; paymentReminderSent?: boolean }>(
-        `/api/admin/orders/${encodeURIComponent(editingOrder.orderNumber)}/manual-edit`,
+        `/api/admin/orders/${encodeURIComponent(editingOrder.orderNumber)}/edit`,
         {
           method: 'PUT',
           body: payload,
         }
       );
 
-      setToast({ type: 'ok', text: res.message || 'Manual order updated successfully.' });
+      setToast({ type: 'ok', text: res.message || 'Order bill & inventory updated successfully.' });
       setSelectedOrder(res.order);
       setEditModalOpen(false);
-      await loadOrders();
+      setEditReplacingIndex(null);
+      await Promise.all([loadOrders(), refreshCatalogProducts()]);
     } catch (err) {
       setToast({ type: 'err', text: err instanceof Error ? err.message : 'Failed to update manual order.' });
     } finally {
@@ -2673,7 +2761,28 @@ export default function AdminOrders() {
               </div>
 
               {/* Picker row */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end bg-white p-3 rounded-xl border border-[#E9E4D9]">
+              {editReplacingIndex !== null && editOrderItems[editReplacingIndex] && (
+                <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900">
+                  <span>
+                    Replacing{' '}
+                    <strong>
+                      {editOrderItems[editReplacingIndex].productName}
+                      {editOrderItems[editReplacingIndex].weightLabel
+                        ? ` (${editOrderItems[editReplacingIndex].weightLabel})`
+                        : ''}
+                    </strong>{' '}
+                    — choose the replacement product/weight below and click <strong>Replace Item</strong>.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditReplacingIndex(null)}
+                    className="font-semibold underline text-[#183D32] cursor-pointer"
+                  >
+                    Cancel Replace
+                  </button>
+                </div>
+              )}
+              <div className={`grid grid-cols-1 sm:grid-cols-12 gap-2 items-end bg-white p-3 rounded-xl border ${editReplacingIndex !== null ? 'border-[#C8A96B] ring-1 ring-[#C8A96B]' : 'border-[#E9E4D9]'}`}>
                 <div className="sm:col-span-4">
                   <div className="flex items-center justify-between mb-0.5">
                     <label className="block text-[11px] font-medium text-[#5C6058]">Product</label>
@@ -3004,11 +3113,15 @@ export default function AdminOrders() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block text-[11px] font-medium text-[#5C6058] mb-1">Payment Method *</label>
-                  <div className="flex gap-1.5">
+                  <div className="flex flex-wrap gap-1.5">
                     {[
                       { id: 'upi', label: 'UPI' },
                       { id: 'cash', label: 'Cash' },
                       { id: 'card', label: 'Card' },
+                      { id: 'cod', label: 'COD' },
+                      ...(editingOrder?.paymentMethod && !['upi', 'cash', 'card', 'concierge invoice / cod'].includes(String(editingOrder.paymentMethod).toLowerCase())
+                        ? [{ id: 'keep', label: String(editingOrder.paymentMethod) }]
+                        : []),
                     ].map(pm => (
                       <button
                         key={pm.id}
@@ -3270,14 +3383,23 @@ export default function AdminOrders() {
           </form>
         </AdminModal>
 
-        {/* Edit Manual Order Modal */}
+        {/* Edit / Modify Order Bill Modal (Online & Manual Orders) */}
         <AdminModal
           open={editModalOpen}
           onClose={() => {
-            if (!submittingEdit) setEditModalOpen(false);
+            if (!submittingEdit) {
+              setEditModalOpen(false);
+              setEditReplacingIndex(null);
+            }
           }}
-          title={editingOrder ? `Edit Manual Order #${editingOrder.orderNumber}` : 'Edit Manual Order'}
-          subtitle="Modify customer delivery address, line items, quantities, custom prices, and payment details."
+          title={
+            editingOrder
+              ? isEditingOnlineOrder
+                ? `Modify Order Bill #${editingOrder.orderNumber}`
+                : `Edit Manual Order #${editingOrder.orderNumber}`
+              : 'Modify Order Bill'
+          }
+          subtitle="Remove or replace items, adjust quantities or prices, and automatically sync inventory in parallel."
           maxWidth="max-w-3xl"
         >
           <form onSubmit={handleSaveEditManualOrder} className="space-y-4 text-xs">
@@ -3379,7 +3501,28 @@ export default function AdminOrders() {
               </div>
 
               {/* Picker row */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end bg-white p-3 rounded-xl border border-[#E9E4D9]">
+              {editReplacingIndex !== null && editOrderItems[editReplacingIndex] && (
+                <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900">
+                  <span>
+                    Replacing{' '}
+                    <strong>
+                      {editOrderItems[editReplacingIndex].productName}
+                      {editOrderItems[editReplacingIndex].weightLabel
+                        ? ` (${editOrderItems[editReplacingIndex].weightLabel})`
+                        : ''}
+                    </strong>{' '}
+                    — choose the replacement product/weight below and click <strong>Replace Item</strong>.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditReplacingIndex(null)}
+                    className="font-semibold underline text-[#183D32] cursor-pointer"
+                  >
+                    Cancel Replace
+                  </button>
+                </div>
+              )}
+              <div className={`grid grid-cols-1 sm:grid-cols-12 gap-2 items-end bg-white p-3 rounded-xl border ${editReplacingIndex !== null ? 'border-[#C8A96B] ring-1 ring-[#C8A96B]' : 'border-[#E9E4D9]'}`}>
                 <div className="sm:col-span-4">
                   <label className="block text-[11px] font-medium text-[#5C6058] mb-0.5">Product</label>
                   <select
@@ -3587,9 +3730,13 @@ export default function AdminOrders() {
                     type="button"
                     onClick={handleEditAddItem}
                     disabled={!editPickerProductId}
-                    className="w-full px-3 py-1.5 rounded-lg bg-[#183D32] hover:bg-[#245746] disabled:opacity-50 text-white font-semibold cursor-pointer text-xs"
+                    className={`w-full px-3 py-1.5 rounded-lg disabled:opacity-50 font-semibold cursor-pointer text-xs ${
+                      editReplacingIndex !== null
+                        ? 'bg-[#C8A96B] hover:bg-[#b89758] text-[#183D32]'
+                        : 'bg-[#183D32] hover:bg-[#245746] text-white'
+                    }`}
                   >
-                    + Add Item
+                    {editReplacingIndex !== null ? 'Replace Item' : '+ Add Item'}
                   </button>
                 </div>
               </div>
@@ -3605,13 +3752,27 @@ export default function AdminOrders() {
                         <th className="py-2 px-2">Unit Price (₹)</th>
                         <th className="py-2 px-2">Qty</th>
                         <th className="py-2 px-2">Subtotal</th>
-                        <th className="py-2 px-3 text-right">Action</th>
+                        <th className="py-2 px-3 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E9E4D9]">
                       {editOrderItems.map((it, idx) => (
-                        <tr key={idx} className="hover:bg-[#FAF3E3]/40">
-                          <td className="py-2 px-3 font-medium text-[#183D32]">{it.productName}</td>
+                        <tr
+                          key={idx}
+                          className={
+                            editReplacingIndex === idx
+                              ? 'bg-amber-50/80'
+                              : 'hover:bg-[#FAF3E3]/40'
+                          }
+                        >
+                          <td className="py-2 px-3 font-medium text-[#183D32]">
+                            {it.productName}
+                            {editReplacingIndex === idx && (
+                              <span className="ml-1.5 text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
+                                Replacing...
+                              </span>
+                            )}
+                          </td>
                           <td className="py-2 px-2 text-[#5C6058]">
                             <span className="font-medium text-[#183D32]">{it.weightLabel || 'Base'}</span>
                             {!it.variantId && it.weightLabel && (
@@ -3645,14 +3806,25 @@ export default function AdminOrders() {
                           </td>
                           <td className="py-2 px-2 font-bold text-[#183D32]">{formatINR(it.subtotal)}</td>
                           <td className="py-2 px-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleEditRemoveItem(idx)}
-                              className="text-[#C65B50] hover:text-red-700 p-1 cursor-pointer"
-                              title="Remove item"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => startReplaceEditItem(idx)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#DFD6C2] bg-[#FAF7EF] text-[#183D32] hover:bg-[#EAE3D2] text-[10px] font-semibold cursor-pointer"
+                                title="Replace this item with another item"
+                              >
+                                <RefreshCw className="w-2.5 h-2.5 text-[#8F6C2B]" />
+                                <span>Replace</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleEditRemoveItem(idx)}
+                                className="text-[#C65B50] hover:text-red-700 p-1 cursor-pointer"
+                                title="Remove item"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -3664,6 +3836,85 @@ export default function AdminOrders() {
                   No items in order. Select a product above to add.
                 </p>
               )}
+
+              {/* Live Parallel Inventory Delta Preview */}
+              {(() => {
+                const origMap = new Map<string, { name: string; unit: string; qty: number }>();
+                const nextMap = new Map<string, { name: string; unit: string; qty: number }>();
+                for (const oi of editOriginalItems) {
+                  const prod = catalogProducts.find(p => p.id === oi.productId);
+                  const unit = (prod?.unit as any) || 'kg';
+                  const units =
+                    oi.stockQuantity !== null && oi.stockQuantity !== undefined
+                      ? Number(oi.stockQuantity)
+                      : oi.weightLabel
+                      ? getVariantStockUnits(oi.weightLabel, unit) * oi.quantity
+                      : oi.quantity;
+                  const prev = origMap.get(oi.productId);
+                  origMap.set(oi.productId, {
+                    name: oi.productName,
+                    unit,
+                    qty: Number(((prev?.qty || 0) + units).toFixed(3)),
+                  });
+                }
+                for (const ni of editOrderItems) {
+                  const prod = catalogProducts.find(p => p.id === ni.productId);
+                  const unit = (prod?.unit as any) || 'kg';
+                  const units = ni.weightLabel
+                    ? getVariantStockUnits(ni.weightLabel, unit) * ni.quantity
+                    : ni.quantity;
+                  const prev = nextMap.get(ni.productId);
+                  nextMap.set(ni.productId, {
+                    name: ni.productName,
+                    unit,
+                    qty: Number(((prev?.qty || 0) + units).toFixed(3)),
+                  });
+                }
+                const touchedIds = new Set([...origMap.keys(), ...nextMap.keys()]);
+                const deltas: Array<{ id: string; name: string; unit: string; delta: number }> = [];
+                for (const id of touchedIds) {
+                  const o = origMap.get(id);
+                  const n = nextMap.get(id);
+                  const delta = Number(((o?.qty || 0) - (n?.qty || 0)).toFixed(3));
+                  if (delta !== 0) {
+                    deltas.push({
+                      id,
+                      name: n?.name || o?.name || id,
+                      unit: n?.unit || o?.unit || 'kg',
+                      delta,
+                    });
+                  }
+                }
+                if (deltas.length === 0) return null;
+                return (
+                  <div className="p-2.5 rounded-xl bg-white border border-[#DFD6C2] space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-[#5C6058]">
+                      Parallel Inventory Adjustment on Save (
+                      {editingOrder?.fulfillmentSource === 'NON_SURAT' ? 'Non-Surat Pool' : 'Surat Pool'})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {deltas.map(d => (
+                        <span
+                          key={d.id}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold border ${
+                            d.delta > 0
+                              ? 'bg-[#E7F3EE] text-[#187A4B] border-[#B7DEC9]'
+                              : 'bg-[#FAF3E3] text-[#8F6C2B] border-[#E5DEC9]'
+                          }`}
+                        >
+                          <span>
+                            {d.delta > 0 ? `+${d.delta}` : d.delta} {d.unit}
+                          </span>
+                          <span>{d.name}</span>
+                          <span className="opacity-75">
+                            ({d.delta > 0 ? 'restored' : 'deducted'})
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Order Totals Bar */}
               {editOrderItems.length > 0 && (
@@ -3710,11 +3961,15 @@ export default function AdminOrders() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block text-[11px] font-medium text-[#5C6058] mb-1">Payment Method</label>
-                  <div className="flex gap-1.5">
+                  <div className="flex flex-wrap gap-1.5">
                     {[
                       { id: 'upi', label: 'UPI' },
                       { id: 'cash', label: 'Cash' },
                       { id: 'card', label: 'Card' },
+                      { id: 'cod', label: 'COD' },
+                      ...(editingOrder?.paymentMethod && !['upi', 'cash', 'card', 'concierge invoice / cod'].includes(String(editingOrder.paymentMethod).toLowerCase())
+                        ? [{ id: 'keep', label: String(editingOrder.paymentMethod) }]
+                        : []),
                     ].map(pm => (
                       <button
                         key={pm.id}

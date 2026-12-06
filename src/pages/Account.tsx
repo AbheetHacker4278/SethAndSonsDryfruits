@@ -25,6 +25,7 @@ import {
   Building,
   Check,
   Sparkles,
+  RefreshCw,
 } from 'lucide-react';
 import { isSuratCity } from '../data/products';
 import { useAuth } from '../context/AuthContext';
@@ -149,10 +150,17 @@ export default function Account({ onReorder }: AccountProps) {
   };
 
   useEffect(() => {
+    const tabParam = searchParams.get('tab') as AccountTab | null;
+    if (tabParam && tabParam !== activeTab) {
+      setActiveTab(tabParam);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
     if (user) {
       void loadAccountData();
     }
-  }, [user?.id]);
+  }, [user?.id, activeTab]);
 
   // Smoothly scroll to top whenever entering the Profile / Account section
   useEffect(() => {
@@ -772,11 +780,21 @@ export default function Account({ onReorder }: AccountProps) {
           {/* 3. MY ORDERS */}
           {activeTab === 'orders' && (
             <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="font-serif text-2xl text-[#f9f6f2]">My Orders</h2>
-                <Link to="/catalog" className="text-xs text-[#dfc471] hover:underline">
-                  Browse Catalog →
-                </Link>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => void loadAccountData()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs bg-[#251a13] hover:bg-[#38281d] border border-[#38281d] text-[#d5c4b4] hover:text-[#dfc471] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Refresh</span>
+                  </button>
+                  <Link to="/catalog" className="text-xs text-[#dfc471] hover:underline">
+                    Browse Catalog →
+                  </Link>
+                </div>
               </div>
               {orders.length === 0 ? (
                 <p className="text-sm text-[#d5c4b4]/70">You have not placed any orders yet.</p>
@@ -785,17 +803,69 @@ export default function Account({ onReorder }: AccountProps) {
                   {orders.map(ord => (
                     <div key={ord.id} className="p-5 rounded-2xl bg-[#1c120c] border border-[#38281d] space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-bold text-base text-[#f9f6f2]">#{ord.orderNumber}</span>
-                          <span className="ml-3 text-xs px-2.5 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-500/30 text-emerald-300 capitalize">
+                          <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-500/30 text-emerald-300 capitalize">
                             {ord.status.replace(/_/g, ' ')}
                           </span>
+                          {ord.billUpdatedAt && (
+                            <span
+                              className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#2c2110] border border-[#dfc471]/50 text-[#dfc471] font-medium"
+                              title={ord.billUpdateNote || `Updated on ${new Date(ord.billUpdatedAt).toLocaleString('en-IN')}`}
+                            >
+                              Bill Updated • {new Date(ord.billUpdatedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                            </span>
+                          )}
                         </div>
-                        <div className="font-bold text-lg text-[#dfc471]">{formatINR(ord.totalAmount)}</div>
+                        <div className="text-right">
+                          <div className="font-bold text-lg text-[#dfc471] tabular-nums">{formatINR(ord.totalAmount)}</div>
+                          <div className="text-[11px] text-[#d5c4b4]/60">
+                            {ord.paymentMethod} • <span className="uppercase">{ord.paymentStatus}</span>
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-xs text-[#d5c4b4]/75">
-                        {ord.items.map(i => `${i.productName} (${i.weightLabel ? `${i.quantity} × ${i.weightLabel}` : `${i.quantity} ${i.unit === 'gram' ? 'g' : i.unit === 'ml' ? 'ml' : i.unit === 'piece' ? 'pc' : 'kg'}`})`).join(', ')}
+
+                      <div className="rounded-xl bg-[#150d09]/70 border border-[#2d2017] divide-y divide-[#251a13] px-3">
+                        {ord.items.map(i => (
+                          <div key={i.id} className="py-2 flex items-center justify-between gap-3 text-xs">
+                            <div className="min-w-0">
+                              <div className="font-medium text-[#f9f6f2] truncate">{i.productName}</div>
+                              <div className="text-[#d5c4b4]/65">
+                                {i.weightLabel
+                                  ? `${i.quantity} × ${i.weightLabel}`
+                                  : `${i.quantity} ${i.unit === 'gram' ? 'g' : i.unit === 'ml' ? 'ml' : i.unit === 'piece' ? 'pc' : 'kg'}`}{' '}
+                                × {formatINR(i.unitPrice)}
+                              </div>
+                            </div>
+                            <div className="font-semibold text-[#dfc471] tabular-nums shrink-0">
+                              {formatINR(i.subtotal)}
+                            </div>
+                          </div>
+                        ))}
                       </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#d5c4b4]/70 pt-0.5">
+                        <div className="flex flex-wrap gap-x-3 gap-y-1">
+                          <span>Subtotal: <strong className="text-[#ede4dc]">{formatINR(ord.subtotal)}</strong></span>
+                          <span>
+                            Shipping:{' '}
+                            <strong className="text-[#ede4dc]">
+                              {Number(ord.shippingCharge || 0) > 0 ? `+${formatINR(ord.shippingCharge)}` : 'Complimentary'}
+                            </strong>
+                          </span>
+                          {Number(ord.discountAmount || 0) > 0 && (
+                            <span className="text-emerald-300">
+                              Discount: -{formatINR(ord.discountAmount)}
+                            </span>
+                          )}
+                        </div>
+                        {ord.billUpdatedAt && (
+                          <span className="text-[#dfc471]/85">
+                            Updated {new Date(ord.billUpdatedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        )}
+                      </div>
+
                       <div className="flex flex-wrap gap-2 pt-1">
                         <Link
                           to={`/account/orders/${ord.orderNumber}`}

@@ -25,9 +25,11 @@ import {
   MongoDatabase,
   resolveInventoryPoolValuation,
   syncInventoryRecord,
+  syncProductVariantsStock,
 } from '../db/mongo.ts';
 import {
   adjustNonSuratStockAtomic,
+  deductNonSuratStockAtomic,
   ensureNonSuratInventoryRecord,
   resolveServerFulfillmentSource,
   restoreNonSuratStockAtomic,
@@ -2745,7 +2747,7 @@ export function createAdminErpRouter(
     });
   });
 
-  router.put('/orders/:orderNumber/manual-edit', requirePermission('orders'), async (req, res) => {
+  async function handleEditOrderBill(req: Request, res: Response) {
     const orderNumber = req.params.orderNumber;
     let body = req.body || {};
     if (typeof body === 'string') {
@@ -2756,7 +2758,9 @@ export function createAdminErpRouter(
       }
     }
 
-    const order = await db.models.Order.findOne({ orderNumber });
+    const order = await db.models.Order.findOne({
+      $or: [{ orderNumber }, { id: orderNumber }],
+    });
     if (!order) {
       res.status(404).json({ error: 'Order not found.' });
       return;
@@ -2767,12 +2771,27 @@ export function createAdminErpRouter(
     }
 
     const now = new Date().toISOString();
+    const existingAddrObj =
+      order.deliveryAddress && typeof order.deliveryAddress === 'object'
+        ? (order.deliveryAddress as Record<string, any>)
+        : {};
+    const existingCustObj =
+      order.customerSnapshot && typeof order.customerSnapshot === 'object'
+        ? (order.customerSnapshot as Record<string, any>)
+        : {};
+
     const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
     const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
     const customerEmail = typeof body.customerEmail === 'string' && body.customerEmail.trim()
       ? normalizeEmail(body.customerEmail.trim())
       : '';
-    const deliveryAddress = typeof body.deliveryAddress === 'string' ? body.deliveryAddress.trim() : '';
+    const fallbackAddressLine =
+      String(existingAddrObj.deliveryAddress || '').trim() ||
+      [existingAddrObj.houseFlat, existingAddrObj.streetArea].filter(Boolean).map(String).join(', ').trim();
+    const deliveryAddress =
+      typeof body.deliveryAddress === 'string' && body.deliveryAddress.trim()
+        ? body.deliveryAddress.trim()
+        : fallbackAddressLine;
     const city = typeof body.city === 'string' ? body.city.trim() : '';
     const state = typeof body.state === 'string' ? body.state.trim() : '';
     const pincode = typeof body.pincode === 'string' ? body.pincode.trim() : '';
@@ -2787,25 +2806,59 @@ export function createAdminErpRouter(
       return;
     }
 
-    // 1. Restore previous inventory deductions from existing OrderItems
-    const existingItems = await db.models.OrderItem.find({ orderId: order.id }).lean();
-    for (const ei of existingItems) {
-      const qtyToRestore = ei.stockQuantity !== null && ei.stockQuantity !== undefined ? ei.stockQuantity : ei.quantity;
-      await db.models.Product.updateOne(
-        { id: ei.productId },
-        { $inc: { stock: qtyToRestore } }
-      );
-      if (ei.variantId) {
-        await db.models.ProductVariant.updateOne(
-          { id: ei.variantId },
-          { $inc: { stock: ei.quantity } }
-        );
-      }
-      await syncInventoryRecord(db, ei.productId);
+    const rawLossAmt = body.pnlLossAmount !== undefined && body.pnlLossAmount !== null && body.pnlLossAmount !== ''
+      ? Number(body.pnlLossAmount)
+      : 0;
+    if (!Number.isFinite(rawLossAmt) || rawLossAmt < 0) {
+      res.status(400).json({ error: 'Loss amount for P&L must be a non-negative number.' });
+      return;
+    }
+    const pnlLossAmount = Math.round(rawLossAmt * 100) / 100;
+    const pnlLossNotes = typeof body.pnlLossNotes === 'string' ? body.pnlLossNotes.trim().slice(0, 500) : '';
+    if (pnlLossAmount > 0 && !pnlLossNotes) {
+      res.status(400).json({ error: 'Please enter a loss note / reason when recording a P&L loss.' });
+      return;
     }
 
-    // 2. Resolve new items and deduct stock
+    const orderSourceNorm = String((order as any).orderSource || 'online').toLowerCase();
+    const isManualSource = ['whatsapp', 'phone', 'direct', 'instagram', 'manual'].includes(orderSourceNorm);
+    const orderFulfillmentSource = (
+      (order as any).fulfillmentSource || resolveServerFulfillmentSource(city || (order as any).shippingCity)
+    ) as 'SURAT' | 'NON_SURAT';
+    const orderMargin = Number((order as any).appliedProfitMargin ?? (orderFulfillmentSource === 'NON_SURAT' ? 40 : 25));
+
+    const previousTotal = Number(order.totalAmount || 0);
+    // 1. Snapshot existing OrderItems for delta calculation before mutating any inventory
+    const existingItems = await db.models.OrderItem.find({ orderId: order.id }).lean();
+    const previousItemsSummary = existingItems.map(ei => ({
+      productId: String(ei.productId),
+      productName: String(ei.productName || ei.productId),
+      weightLabel: ei.weightLabel || null,
+      unit: String(ei.unit || 'kg'),
+      quantity: Number(ei.quantity || 1),
+      unitPrice: Number(ei.unitPrice || 0),
+      subtotal: Number(ei.subtotal || 0),
+    }));
+    const restoredQtyByProduct = new Map<string, number>();
+    const existingProductMeta = new Map<string, { name: string; unitCost: number }>();
+    for (const ei of existingItems) {
+      const pid = String(ei.productId);
+      const qtyToRestore = ei.stockQuantity !== null && ei.stockQuantity !== undefined
+        ? Number(ei.stockQuantity)
+        : Number(ei.quantity || 1);
+      restoredQtyByProduct.set(pid, Number(((restoredQtyByProduct.get(pid) || 0) + qtyToRestore).toFixed(3)));
+      if (!existingProductMeta.has(pid)) {
+        existingProductMeta.set(pid, {
+          name: String(ei.productName || pid),
+          unitCost: Number(ei.purchasePrice || 0),
+        });
+      }
+    }
+
+    // 2. Pre-resolve & validate all new items BEFORE changing stock or deleting items
     const resolvedItems: any[] = [];
+    const neededQtyByProduct = new Map<string, number>();
+    const productCache = new Map<string, any>();
     let totalCostOfGoods = 0;
 
     for (const rawItem of rawItems) {
@@ -2813,10 +2866,14 @@ export function createAdminErpRouter(
       const qty = Math.max(0.1, Number(rawItem.quantity || 1));
       if (!prodId) continue;
 
-      const product = await db.models.Product.findOne({ id: prodId }).lean();
+      let product = productCache.get(prodId);
       if (!product) {
-        res.status(400).json({ error: `Product '${prodId}' not found in catalog.` });
-        return;
+        product = await db.models.Product.findOne({ id: prodId }).lean();
+        if (!product) {
+          res.status(400).json({ error: `Product '${prodId}' not found in catalog.` });
+          return;
+        }
+        productCache.set(prodId, product);
       }
 
       let variantId: string | null = null;
@@ -2836,9 +2893,12 @@ export function createAdminErpRouter(
         }
       }
 
-      const baseUnitsToDeduct = weightLabel
-        ? getVariantStockUnits(weightLabel, (product.unit as any) || 'kg') * qty
-        : qty;
+      const baseUnitsToDeduct = Number(
+        (weightLabel
+          ? getVariantStockUnits(weightLabel, (product.unit as any) || 'kg') * qty
+          : qty
+        ).toFixed(3)
+      );
 
       const packRatio = (!variantId && weightLabel)
         ? (qty > 0 ? baseUnitsToDeduct / qty : 1)
@@ -2847,6 +2907,11 @@ export function createAdminErpRouter(
       const itemSubtotal = Math.round(unitPrice * qty);
       const itemCost = Math.round(effectivePurchaseCost * qty);
       totalCostOfGoods += itemCost;
+
+      neededQtyByProduct.set(
+        prodId,
+        Number(((neededQtyByProduct.get(prodId) || 0) + baseUnitsToDeduct).toFixed(3))
+      );
 
       resolvedItems.push({
         productId: product.id,
@@ -2857,6 +2922,8 @@ export function createAdminErpRouter(
         category: product.category || 'nuts',
         unit: product.unit || 'kg',
         purchasePrice: effectivePurchaseCost,
+        baseCostPrice: effectivePurchaseCost,
+        appliedProfitMargin: Number(rawItem.appliedProfitMargin ?? orderMargin),
         unitPrice,
         quantity: qty,
         stockQuantity: baseUnitsToDeduct,
@@ -2865,7 +2932,58 @@ export function createAdminErpRouter(
       });
     }
 
-    // Delete old OrderItems and insert new OrderItems
+    if (resolvedItems.length === 0) {
+      res.status(400).json({ error: 'At least one valid catalog product is required.' });
+      return;
+    }
+
+    // 3. Pre-validate net stock availability for added/replaced/increased items
+    const allProductIds = new Set<string>([...restoredQtyByProduct.keys(), ...neededQtyByProduct.keys()]);
+    const netStockDeltas: Array<{ productId: string; productName: string; unit: string; delta: number; unitCost: number; minAlert: number }> = [];
+
+    for (const pid of allProductIds) {
+      const restored = restoredQtyByProduct.get(pid) || 0;
+      const needed = neededQtyByProduct.get(pid) || 0;
+      const delta = Number((restored - needed).toFixed(3)); // + => return to stock, - => deduct extra stock
+      const prod = productCache.get(pid) || (await db.models.Product.findOne({ id: pid }).lean());
+      const prodName = prod?.name || existingProductMeta.get(pid)?.name || pid;
+      const prodUnit = prod?.unit || 'kg';
+      const unitCost = Number(prod?.purchasePrice ?? existingProductMeta.get(pid)?.unitCost ?? 0);
+      const minAlert = Number(prod?.minStockAlert ?? 5);
+
+      if (delta < 0) {
+        const extraNeeded = Math.abs(delta);
+        if (orderFulfillmentSource === 'NON_SURAT') {
+          const nsInv = await ensureNonSuratInventoryRecord(db, pid);
+          if (!isManualSource) {
+            if (!nsInv || nsInv.isEnabled === false || nsInv.availabilityMode === 'UNAVAILABLE') {
+              res.status(400).json({ error: `"${prodName}" is unavailable for Non-Surat fulfillment.` });
+              return;
+            }
+            if (nsInv.availabilityMode === 'READY_STOCK' && Number(nsInv.availableQuantity ?? 0) < extraNeeded) {
+              res.status(400).json({
+                error: `Insufficient Non-Surat ready stock for "${prodName}". Only ${Number(nsInv.availableQuantity ?? 0)} ${prodUnit} available (additional needed: ${extraNeeded} ${prodUnit}).`,
+              });
+              return;
+            }
+          }
+        } else if (!isManualSource) {
+          const currentStock = Number(prod?.stock || 0);
+          if (currentStock < extraNeeded) {
+            res.status(400).json({
+              error: `Insufficient stock for "${prodName}". Only ${currentStock} ${prodUnit} available (additional needed: ${extraNeeded} ${prodUnit}).`,
+            });
+            return;
+          }
+        }
+      }
+
+      if (delta !== 0) {
+        netStockDeltas.push({ productId: pid, productName: prodName, unit: prodUnit, delta, unitCost, minAlert });
+      }
+    }
+
+    // 4. Replace OrderItems & apply parallel net Inventory adjustments in matching pool
     await db.models.OrderItem.deleteMany({ orderId: order.id });
     for (const ri of resolvedItems) {
       await db.models.OrderItem.create({
@@ -2879,27 +2997,132 @@ export function createAdminErpRouter(
         category: ri.category,
         unit: ri.unit,
         purchasePrice: ri.purchasePrice,
+        baseCostPrice: ri.baseCostPrice,
+        appliedProfitMargin: ri.appliedProfitMargin,
         unitPrice: ri.unitPrice,
         quantity: ri.quantity,
         stockQuantity: ri.stockQuantity,
         subtotal: ri.subtotal,
       });
-
-      const deductAmt = ri.stockQuantity !== null ? ri.stockQuantity : ri.quantity;
-      await db.models.Product.updateOne(
-        { id: ri.productId },
-        { $inc: { stock: -deductAmt }, $set: { updatedAt: now } }
-      );
-      if (ri.variantId) {
-        await db.models.ProductVariant.updateOne(
-          { id: ri.variantId },
-          { $inc: { stock: -ri.quantity } }
-        );
-      }
-      await syncInventoryRecord(db, ri.productId);
     }
 
-    // 3. Compute totals
+    const stockAdjustments: Array<{ productId: string; productName: string; delta: number; unit: string; inventoryType: string }> = [];
+    for (const chg of netStockDeltas) {
+      if (orderFulfillmentSource === 'NON_SURAT') {
+        if (chg.delta > 0) {
+          await restoreNonSuratStockAtomic(db, {
+            productId: chg.productId,
+            quantity: chg.delta,
+            transactionType: 'STOCK_RELEASED',
+            movementType: 'order_return',
+            unitCost: chg.unitCost,
+            relatedOrderId: orderNumber,
+            reason: `Order #${orderNumber} bill modified (+${chg.delta} ${chg.unit} restored)`,
+            actorId: req.user?.id || null,
+            performedBy: req.user?.email || 'admin',
+            now,
+          });
+        } else {
+          const deductAmt = Math.abs(chg.delta);
+          const nsInv = await ensureNonSuratInventoryRecord(db, chg.productId);
+          if (!isManualSource && nsInv?.availabilityMode === 'READY_STOCK') {
+            await deductNonSuratStockAtomic(db, {
+              productId: chg.productId,
+              quantity: deductAmt,
+              unitCost: chg.unitCost,
+              relatedOrderId: orderNumber,
+              reason: `Order #${orderNumber} bill modified (-${deductAmt} ${chg.unit} deducted)`,
+              actorId: req.user?.id || null,
+              performedBy: req.user?.email || 'admin',
+              now,
+            });
+          } else {
+            await adjustNonSuratStockAtomic(db, {
+              productId: chg.productId,
+              movementType: 'stock_out',
+              quantity: deductAmt,
+              unitCost: chg.unitCost,
+              reason: `Order #${orderNumber} bill modified (-${deductAmt} ${chg.unit})`,
+              performedBy: req.user?.email || 'admin',
+              adminId: req.user?.id || 'admin',
+              transactionType: 'ORDER_DEDUCTION',
+            });
+          }
+        }
+        stockAdjustments.push({
+          productId: chg.productId,
+          productName: chg.productName,
+          delta: chg.delta,
+          unit: chg.unit,
+          inventoryType: 'NON_SURAT',
+        });
+        continue;
+      }
+
+      // SURAT pool: update Product.stock, variants, Inventory valuation & InventoryTransaction audit trail
+      const prodDoc = await db.models.Product.findOne({ id: chg.productId }).lean();
+      if (!prodDoc) continue;
+      const prevStock = Number(prodDoc.stock || 0);
+      const nextStock =
+        chg.delta > 0
+          ? Number((prevStock + chg.delta).toFixed(3))
+          : Math.max(0, Number((prevStock - Math.abs(chg.delta)).toFixed(3)));
+
+      await db.models.Product.updateOne(
+        { id: chg.productId },
+        { $set: { stock: nextStock, inStock: nextStock > 0, updatedAt: now } }
+      );
+      await syncProductVariantsStock(db, chg.productId, nextStock, (prodDoc.unit as any) || 'kg', now);
+      await syncInventoryRecord(db, chg.productId);
+
+      if (nextStock > chg.minAlert) {
+        await clearResolvedStockAlerts(db, chg.productId, nextStock, chg.minAlert);
+      } else {
+        await emitStockAlertIfNeeded(
+          db,
+          { id: chg.productId, name: chg.productName, unit: chg.unit, stock: nextStock, minStockAlert: chg.minAlert },
+          `order #${orderNumber} edit`
+        );
+      }
+
+      await db.models.InventoryTransaction.create({
+        id: `invtx_${crypto.randomUUID()}`,
+        productId: chg.productId,
+        inventoryType: 'SURAT',
+        movementType: chg.delta > 0 ? 'order_return' : 'order_deduct',
+        transactionType: chg.delta > 0 ? 'ORDER_CANCELLATION' : 'ORDER_DEDUCTION',
+        quantity: Math.abs(chg.delta),
+        quantityChanged: chg.delta,
+        previousStock: prevStock,
+        updatedStock: nextStock,
+        previousAvailableQuantity: prevStock,
+        newAvailableQuantity: nextStock,
+        unitCost: chg.unitCost,
+        relatedOrderId: orderNumber,
+        reason:
+          chg.delta > 0
+            ? `Order #${orderNumber} bill modified: restored ${chg.delta} ${chg.unit}`
+            : `Order #${orderNumber} bill modified: deducted ${Math.abs(chg.delta)} ${chg.unit}`,
+        performedBy: req.user?.email || 'admin',
+        adminId: req.user?.id || 'admin',
+        adminName: req.user?.name || req.user?.email || 'Admin',
+        timestamp: now,
+      });
+
+      stockAdjustments.push({
+        productId: chg.productId,
+        productName: chg.productName,
+        delta: chg.delta,
+        unit: chg.unit,
+        inventoryType: 'SURAT',
+      });
+    }
+
+    if (stockAdjustments.length > 0) {
+      invalidatePublicCache();
+    }
+
+    // 5. Compute totals
     const subtotal = resolvedItems.reduce((acc, it) => acc + it.subtotal, 0);
     const shippingCharge =
       typeof body.shippingCharge === 'number' && Number.isFinite(body.shippingCharge)
@@ -2908,24 +3131,11 @@ export function createAdminErpRouter(
     const discountAmount = Math.max(0, Math.min(subtotal, Number(body.discountAmount || 0)));
     const totalAmount = Math.max(0, subtotal - discountAmount + shippingCharge);
 
-    const rawLossAmt = body.pnlLossAmount !== undefined && body.pnlLossAmount !== null && body.pnlLossAmount !== ''
-      ? Number(body.pnlLossAmount)
-      : 0;
-    if (!Number.isFinite(rawLossAmt) || rawLossAmt < 0) {
-      res.status(400).json({ error: 'Loss amount for P&L must be a non-negative number.' });
-      return;
-    }
-    const pnlLossAmount = Math.round(rawLossAmt * 100) / 100;
-    const pnlLossNotes = typeof body.pnlLossNotes === 'string' ? body.pnlLossNotes.trim().slice(0, 500) : '';
-    if (pnlLossAmount > 0 && !pnlLossNotes) {
-      res.status(400).json({ error: 'Please enter a loss note / reason when recording a P&L loss.' });
-      return;
-    }
-
     const deliveryAddressObj = {
+      ...existingAddrObj,
       fullName: customerName,
       mobileNumber: customerPhone,
-      email: customerEmail || (typeof order.deliveryAddress === 'object' ? (order.deliveryAddress as any)?.email : '') || '',
+      email: customerEmail || String(existingAddrObj.email || ''),
       deliveryAddress,
       city,
       state,
@@ -2933,20 +3143,24 @@ export function createAdminErpRouter(
     };
 
     const customerSnapshot = {
+      ...existingCustObj,
       id: order.customerId,
       name: customerName,
       phone: customerPhone,
-      email: customerEmail || (typeof order.customerSnapshot === 'object' ? (order.customerSnapshot as any)?.email : '') || '',
+      email: customerEmail || String(existingCustObj.email || ''),
     };
 
     const updateFields: Record<string, any> = {
       deliveryAddress: deliveryAddressObj,
       customerSnapshot,
+      shippingCity: city,
       subtotal,
       discountAmount,
       shippingCharge,
       totalAmount,
       costOfGoods: totalCostOfGoods,
+      billUpdatedAt: now,
+      billUpdateNote: `Bill updated (${resolvedItems.length} item${resolvedItems.length === 1 ? '' : 's'} • Total ₹${totalAmount.toLocaleString('en-IN')})`,
       updatedAt: now,
     };
 
@@ -2955,9 +3169,13 @@ export function createAdminErpRouter(
       updateFields.pnlLossNotes = pnlLossAmount > 0 ? pnlLossNotes : '';
     }
 
-    if (body.paymentMethod) {
+    if (body.paymentMethod && String(body.paymentMethod).toLowerCase() !== 'keep') {
       const pmRaw = String(body.paymentMethod).toLowerCase();
-      updateFields.paymentMethod = pmRaw === 'cash' ? 'Cash' : pmRaw === 'card' ? 'Card' : 'UPI';
+      if (pmRaw === 'cash') updateFields.paymentMethod = 'Cash';
+      else if (pmRaw === 'card') updateFields.paymentMethod = 'Card';
+      else if (pmRaw === 'upi') updateFields.paymentMethod = 'UPI';
+      else if (pmRaw === 'cod') updateFields.paymentMethod = 'Concierge Invoice / COD';
+      else if (pmRaw === 'razorpay') updateFields.paymentMethod = 'Razorpay';
     }
     if (body.paymentStatus && ['paid', 'pending', 'cod'].includes(body.paymentStatus)) {
       updateFields.paymentStatus = body.paymentStatus;
@@ -2972,14 +3190,45 @@ export function createAdminErpRouter(
       updateFields.internalNotes = body.internalNotes.trim();
     }
 
-    await db.models.Order.updateOne({ orderNumber }, { $set: updateFields });
-    const updatedOrder = await db.models.Order.findOne({ orderNumber }).lean();
+    await db.models.Order.updateOne({ id: order.id }, { $set: updateFields });
+    const updatedOrder = await db.models.Order.findOne({ id: order.id }).lean();
     const hydrated = await hydrateOrder(db, updatedOrder!);
+
+    if (order.customerId) {
+      await db.models.CustomerNotification.create({
+        id: `cn_${crypto.randomUUID()}`,
+        customerId: order.customerId,
+        type: 'order_bill_updated',
+        title: `Order #${order.orderNumber} Bill Updated`,
+        message: `Your order bill was updated (${resolvedItems.length} item${resolvedItems.length === 1 ? '' : 's'}, revised total ₹${totalAmount.toLocaleString('en-IN')}). View details in My Orders.`,
+        relatedOrderId: order.orderNumber,
+        isRead: false,
+        createdAt: now,
+      }).catch(() => {});
+    }
+
+    const origin = getRequestOrigin(req, config?.appUrl || 'http://localhost:3000');
+    let billUpdateEmailSent = false;
+    let billUpdateRecipient = '';
+    if (emailService && updatedOrder) {
+      try {
+        const billMailRes = await emailService.sendOrderBillModifiedEmail(updatedOrder as any, {
+          previousTotal,
+          previousItems: previousItemsSummary,
+          originOverride: origin,
+        });
+        if (billMailRes && !billMailRes.skipped && billMailRes.sent) {
+          billUpdateEmailSent = true;
+          billUpdateRecipient = billMailRes.recipient || '';
+        }
+      } catch (err) {
+        console.warn('[ADMIN ERP] Failed to dispatch bill modified email:', err);
+      }
+    }
 
     let paymentReminderSent = false;
     let paymentReminderRecipient = '';
     if (Boolean(body.sendPaymentEmail) && (updateFields.paymentStatus || order.paymentStatus) !== 'paid') {
-      const origin = getRequestOrigin(req, config?.appUrl || 'http://localhost:3000');
       const reminderResult = await sendOrderPaymentReminder(updatedOrder, origin, req.user);
       if (reminderResult.sent) {
         paymentReminderSent = true;
@@ -2990,22 +3239,37 @@ export function createAdminErpRouter(
     await logAudit(db, {
       actorId: req.user?.id || 'admin',
       actorEmail: req.user?.email || 'admin@sethandsons.com',
-      action: 'manual_order_edited',
+      action: isManualSource ? 'manual_order_edited' : 'order_bill_edited',
       entityType: 'order',
-      entityId: orderNumber,
-      details: { newTotal: totalAmount, itemsCount: resolvedItems.length, paymentReminderSent },
+      entityId: order.orderNumber,
+      details: {
+        previousTotal,
+        newTotal: totalAmount,
+        itemsCount: resolvedItems.length,
+        billUpdateEmailSent,
+        paymentReminderSent,
+        stockAdjustments,
+      },
       ipAddress: req.ip || '',
     });
 
     res.json({
       ok: true,
       message: paymentReminderSent
-        ? `Manual order #${orderNumber} updated! Payment request email sent to ${paymentReminderRecipient}.`
-        : `Manual order #${orderNumber} updated successfully.`,
+        ? `Order #${order.orderNumber} updated! Payment request email sent to ${paymentReminderRecipient}.`
+        : billUpdateEmailSent
+        ? `Order #${order.orderNumber} bill & inventory updated! Automated email sent to ${billUpdateRecipient}.`
+        : `Order #${order.orderNumber} bill & inventory updated successfully.`,
       order: hydrated,
+      billUpdateEmailSent,
+      billUpdateRecipient,
       paymentReminderSent,
+      stockAdjustments,
     });
-  });
+  }
+
+  router.put('/orders/:orderNumber/manual-edit', requirePermission('orders'), handleEditOrderBill);
+  router.put('/orders/:orderNumber/edit', requirePermission('orders'), handleEditOrderBill);
 
   async function sendOrderPaymentReminder(order: any, origin: string, user: any) {
     try {

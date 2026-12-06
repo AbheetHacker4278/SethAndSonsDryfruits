@@ -138,6 +138,8 @@ export interface PersistedOrder {
   refundBankEta: string | null;
   createdAt: string;
   updatedAt: string;
+  billUpdatedAt?: string | null;
+  billUpdateNote?: string | null;
   items: PersistedOrderItem[];
   shipment: OrderShipment | null;
   statusHistory: OrderStatusHistoryEntry[];
