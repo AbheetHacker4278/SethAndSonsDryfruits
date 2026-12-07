@@ -3,6 +3,7 @@ import { ArrowRight, Sparkles } from 'lucide-react';
 import { Product } from '../types/product';
 import ProductCard from './ProductCard';
 import ScrollReveal from './ScrollReveal';
+import HollowGlowHeading from './HollowGlowHeading';
 
 interface ProductShowcaseProps {
   products: Product[];
@@ -34,20 +35,28 @@ export default function ProductShowcase({
       <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Section Header with ScrollReveal */}
         <ScrollReveal>
-          <div className="max-w-3xl mb-16 sm:mb-20">
-            <div className="inline-flex items-center gap-2 text-xs font-sans font-medium tracking-[0.25em] uppercase text-[#dfc471] mb-3">
-              <span>Seth And Sons DryFruits • Sourced From Jammu Provenance</span>
-              <span aria-hidden="true">·</span>
-              <span>Hand-Graded Batches</span>
+          <div className="text-center max-w-3xl mx-auto mb-14 sm:mb-20 pb-8 border-b border-[#38281d]">
+            <div className="inline-flex items-center gap-2.5 text-[11px] font-mono font-medium tracking-[0.25em] uppercase text-[#dfc471] mb-4">
+              <span>02 • Reserve Harvests</span>
+              <span aria-hidden="true">◆</span>
+              <span>Seth And Sons DryFruits</span>
             </div>
 
-            <h2 className="font-serif text-3xl sm:text-5xl lg:text-6xl font-normal text-[#f9f6f2] tracking-tight leading-tight">
-              Curated For The Discerning Palate.
+            <h2 className="font-display text-3xl sm:text-5xl font-bold text-[#f9f6f2] tracking-wide leading-tight">
+              <HollowGlowHeading framed text="Curated For The Discerning Palate." />
             </h2>
 
-            <p className="mt-5 text-base sm:text-lg text-[#ede4dc]/90 font-sans leading-relaxed">
-              Every harvest is sourced directly through our channels in Jammu & Kashmir. Slow-cured in traditional earthen cellars, unadulterated, and packed fresh for true nutritional vitality.
+            <p className="mt-5 sm:mt-6 text-base sm:text-xl font-serif text-[#ede4dc]/90 leading-relaxed">
+              Every harvest is sourced directly through our channels in Jammu &amp; Kashmir. Slow-cured in traditional earthen cellars, unadulterated, and packed fresh for true nutritional vitality.
             </p>
+
+            {remainingCount > 0 && (
+              <div className="mt-4 inline-flex items-center gap-2 px-3.5 py-1 rounded-full border border-[#38281d] bg-[#150d09]/60 font-mono text-[11px] tracking-[0.14em] text-[#dfc471] uppercase">
+                <span>Signature Gallery</span>
+                <span aria-hidden="true">•</span>
+                <span className="text-[#ede4dc]/80">06 Featured Lots • {products.length}+ Full Catalog</span>
+              </div>
+            )}
           </div>
         </ScrollReveal>
 
@@ -102,20 +111,24 @@ export default function ProductShowcase({
 
         {/* Reassurance banner below collection with ScrollReveal */}
         <ScrollReveal delay={0.2} className="mt-16">
-          <div className="p-6 sm:p-8 rounded-2xl bg-[#150d09]/60 border border-[#38281d] flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="rh-bracket-frame rh-luxury-card p-7 sm:p-9 rounded-2xl bg-[#150d09]/80 border border-[#dfc471]/35 flex flex-col md:flex-row items-center justify-between gap-6 shadow-xl">
             <div>
-              <h4 className="font-serif text-xl text-[#f9f6f2]">
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#dfc471] mb-1.5">
+                Bespoke Ceremonial Commission
+              </div>
+              <h4 className="font-display text-xl sm:text-2xl text-[#f9f6f2] tracking-wide">
                 Looking for Bespoke Gifting or Corporate Hampers ?
               </h4>
-              <p className="mt-1 text-sm text-[#ede4dc]/85">
+              <p className="mt-1.5 text-sm sm:text-base font-serif text-[#ede4dc]/85">
                 Custom velvet boxes, gold foiling, and customized assorted batches curated by Seth And Sons DryFruits.
               </p>
             </div>
             <button
               onClick={() => onRequestPurchase(displayProducts[0]?.id || 'kesar')}
-              className="shrink-0 px-6 py-3 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#251a13] hover:bg-[#dfc471] text-[#ede4dc] hover:text-[#0d0805] border border-[#dfc471]/40 transition-colors cursor-pointer"
+              className="shrink-0 inline-flex items-center gap-2 px-6 py-3.5 rounded-full text-xs font-semibold uppercase tracking-[0.14em] bg-[#251a13] hover:bg-[#dfc471] text-[#ede4dc] hover:text-[#0d0805] border border-[#dfc471]/50 transition-all duration-300 cursor-pointer"
             >
-              Custom Order Inquiries
+              <span>Custom Order Inquiries</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </ScrollReveal>

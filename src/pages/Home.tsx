@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { LifeBuoy, ArrowRight } from 'lucide-react';
+import { motion, useScroll, useSpring } from 'motion/react';
 import HeroVideo from '../components/HeroVideo';
 import ParallaxSection from '../components/ParallaxSection';
 import ProductShowcase from '../components/ProductShowcase';
@@ -44,6 +45,13 @@ export default function Home({ onNavigateToRequest, onNavigateToCatalog }: HomeP
     );
   }, [publicSettings?.website?.promotionalSections]);
 
+  const { scrollYProgress } = useScroll();
+  const scaleX = useSpring(scrollYProgress, {
+    stiffness: 180,
+    damping: 32,
+    restDelta: 0.001,
+  });
+
   const handleScrollToCollection = useCallback(() => {
     const el = document.getElementById('collection');
     if (el) {
@@ -53,22 +61,29 @@ export default function Home({ onNavigateToRequest, onNavigateToCatalog }: HomeP
 
   return (
     <div className="w-full bg-[var(--rh-bg-primary)] text-[var(--rh-text-primary)] selection:bg-[var(--rh-accent-primary)] selection:text-[var(--rh-btn-text)]">
+      {/* Hairline Reading Progress Bar (Respects prefers-reduced-motion via MotionConfig/CSS) */}
+      <motion.div
+        aria-hidden="true"
+        style={{ scaleX }}
+        className="fixed top-0 left-0 right-0 h-[2px] z-50 origin-left bg-[var(--rh-accent-primary)] pointer-events-none"
+      />
+
       {/* 1. Hero Section */}
       <HeroVideo
         onExplore={handleScrollToCollection}
-        onRequestOrder={() => onNavigateToRequest()}
+        onRequestOrder={(productId) => onNavigateToRequest(productId)}
       />
 
       {activePromos.length > 0 && (
-        <section className="bg-[#150d09] border-y border-[#38281d] py-5 px-4 sm:px-6 lg:px-8">
-          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-center gap-4 text-center sm:text-left">
+        <section className="relative bg-[#150d09] border-y border-[#38281d] py-5 px-4 sm:px-6 lg:px-8">
+          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-center gap-5 sm:gap-10 text-center sm:text-left">
             {activePromos.slice(0, 2).map((promo, i) => (
               <div key={i} className="px-4 py-1">
-                <div className="text-xs uppercase tracking-[0.2em] text-[#dfc471] font-semibold">
+                <div className="font-mono text-[11px] uppercase tracking-[0.22em] text-[#dfc471] font-semibold">
                   {promo.title}
                 </div>
                 {promo.subtitle && (
-                  <p className="text-xs text-[#d5c4b4]/85 mt-0.5">{promo.subtitle}</p>
+                  <p className="text-xs sm:text-sm font-serif text-[#d5c4b4]/90 mt-0.5">{promo.subtitle}</p>
                 )}
               </div>
             ))}
@@ -104,27 +119,27 @@ export default function Home({ onNavigateToRequest, onNavigateToCatalog }: HomeP
       <ClientTestimonials />
 
       {/* 8. Customer Service Desk Callout */}
-      <section className="py-16 px-4 sm:px-6 lg:px-8 border-t border-[var(--rh-border)] bg-[var(--rh-bg-secondary)]">
-        <div className="max-w-5xl mx-auto rounded-3xl bg-[#150d09] border border-[#38281d] p-8 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-6 shadow-2xl">
-          <div className="space-y-2 text-center md:text-left">
-            <div className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.22em] text-[#dfc471] font-semibold">
+      <section className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 border-t border-[var(--rh-border)] bg-[var(--rh-bg-secondary)]">
+        <div className="rh-bracket-frame rh-luxury-card max-w-5xl mx-auto rounded-2xl bg-[#150d09] border border-[#dfc471]/35 p-8 sm:p-11 flex flex-col md:flex-row items-center justify-between gap-6 shadow-2xl">
+          <div className="space-y-2.5 text-center md:text-left">
+            <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.24em] text-[#dfc471] font-semibold">
               <LifeBuoy className="w-4 h-4" />
               <span>Jammu Patron Concierge</span>
             </div>
-            <h2 className="font-serif text-2xl sm:text-3xl text-[#f9f6f2]">
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#f9f6f2] tracking-wide">
               Need Help With an Order, Delivery, or Batch Quality?
             </h2>
-            <p className="text-xs sm:text-sm text-[#d5c4b4]/80 max-w-2xl">
+            <p className="text-sm sm:text-base font-serif text-[#d5c4b4]/85 max-w-2xl leading-relaxed">
               Submit complaints, attach PDFs, photos, or supporting documents (up to 5 files, 5 MB each), track live resolution status, and receive direct concierge email updates.
             </p>
           </div>
           <Link
             to="/customer-service"
-            className="shrink-0 inline-flex items-center gap-2.5 px-7 py-4 rounded-full text-xs sm:text-sm font-bold tracking-wider uppercase bg-gradient-to-r from-[#b99225] via-[#dfc471] to-[#b99225] text-[#0d0805] hover:brightness-110 shadow-xl transition-all"
+            className="group shrink-0 inline-flex items-center gap-2.5 px-7 py-4 rounded-full text-xs sm:text-sm font-bold tracking-wider uppercase bg-gradient-to-r from-[#b99225] via-[#dfc471] to-[#b99225] text-[#0d0805] hover:brightness-110 shadow-xl transition-all duration-300"
           >
             <LifeBuoy className="w-4 h-4" />
             <span>Customer Service</span>
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-4 h-4 transition-transform duration-300 group-hover:translate-x-1" />
           </Link>
         </div>
       </section>

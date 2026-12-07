@@ -824,3 +824,161 @@ html .rh-storefront .rh-media-pill:hover :is(span, svg, path) {
 html .rh-storefront .rh-media-scrim {
   background: linear-gradient(to top, rgba(16, 16, 15, 0.78) 0%, rgba(16, 16, 15, 0.25) 45%, transparent 100%);
 }
+
+/* =========================================================
+   HOME PAGE ARCHITECTURAL LUXURY MOTIFS & TRANSITIONS
+   Scoped opt-in classes for architectural gold rules,
+   corner brackets, image settling, and vault ring spin
+   ========================================================= */
+@keyframes rhGoldShimmerSlide {
+  0% {
+    background-position: -180% 0;
+  }
+  100% {
+    background-position: 180% 0;
+  }
+}
+
+@keyframes rhVaultOrbitSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.rh-gold-rule-shimmer {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--rh-accent-primary) 18%, transparent) 0%,
+    var(--rh-accent-primary) 50%,
+    color-mix(in srgb, var(--rh-accent-primary) 18%, transparent) 100%
+  );
+  background-size: 220% 100%;
+  animation: rhGoldShimmerSlide 7s linear infinite;
+}
+
+.rh-vault-ring-spin {
+  animation: rhVaultOrbitSpin 48s linear infinite;
+  will-change: transform;
+}
+
+.rh-bracket-frame {
+  position: relative;
+}
+
+.rh-bracket-frame::before,
+.rh-bracket-frame::after {
+  content: "";
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+  z-index: 2;
+  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 300ms ease;
+}
+
+.rh-bracket-frame::before {
+  top: 0;
+  left: 0;
+  border-top: 1.5px solid var(--rh-accent-primary);
+  border-left: 1.5px solid var(--rh-accent-primary);
+}
+
+.rh-bracket-frame::after {
+  bottom: 0;
+  right: 0;
+  border-bottom: 1.5px solid var(--rh-accent-primary);
+  border-right: 1.5px solid var(--rh-accent-primary);
+}
+
+.rh-bracket-frame:hover::before,
+.rh-bracket-frame:hover::after {
+  width: 30px;
+  height: 30px;
+}
+
+.rh-luxury-card {
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 320ms ease,
+    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rh-luxury-card:hover {
+  transform: translateY(-4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rh-gold-rule-shimmer,
+  .rh-vault-ring-spin {
+    animation: none !important;
+  }
+
+  .rh-luxury-card,
+  .rh-bracket-frame::before,
+  .rh-bracket-frame::after {
+    transition: none !important;
+  }
+
+  .rh-luxury-card:hover {
+    transform: none !important;
+  }
+}
+
+/* =========================================================
+   BOLD SMALL-CAPS TYPOGRAPHY WITH PER-WORD BROWN BORDER GLOW
+   ========================================================= */
+.rh-hollow-heading {
+  display: inline;
+  font-weight: 800;
+  font-variant-caps: small-caps;
+}
+
+.rh-hollow-heading .rh-hollow-word {
+  display: inline-block;
+  font-weight: 800;
+  font-variant-caps: small-caps;
+  color: var(--rh-text-primary);
+  -webkit-text-stroke: 0px transparent;
+  paint-order: stroke fill;
+  cursor: default;
+  transition: color 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    -webkit-text-stroke-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    -webkit-text-stroke-width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rh-hollow-heading .rh-hollow-word:hover {
+  color: #FAF3E3;
+  -webkit-text-stroke-width: 2.2px;
+  -webkit-text-stroke-color: #A65E26;
+  filter: drop-shadow(0 0 8px rgba(184, 107, 43, 0.85))
+    drop-shadow(0 0 20px rgba(139, 69, 19, 0.72));
+  transform: translateY(-2px);
+}
+
+html[data-theme="light"] .rh-storefront .rh-hollow-heading .rh-hollow-word {
+  color: #1F2D21;
+}
+
+html[data-theme="light"] .rh-storefront .rh-hollow-heading .rh-hollow-word:hover {
+  color: #2B1A0E;
+  -webkit-text-stroke-width: 2px;
+  -webkit-text-stroke-color: #8A4517;
+  filter: drop-shadow(0 0 7px rgba(138, 69, 23, 0.72))
+    drop-shadow(0 0 18px rgba(160, 82, 45, 0.52));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rh-hollow-heading .rh-hollow-word {
+    transition: color 180ms ease, -webkit-text-stroke-color 180ms ease, filter 180ms ease;
+  }
+
+  .rh-hollow-heading .rh-hollow-word:hover {
+    transform: none;
+  }
+}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { formatINR } from '../utils/priceCalculator';
@@ -11,7 +12,7 @@ import './HeroVideo.css';
 
 interface HeroVideoProps {
   onExplore: () => void;
-  onRequestOrder: () => void;
+  onRequestOrder: (productId?: string) => void;
 }
 
 const FALLBACK_SHOWCASE: HeroShowcaseProduct = {
@@ -356,13 +357,26 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
       ) : (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 right-0 w-[520px] h-[520px] rounded-full opacity-25"
+          className="pointer-events-none absolute -top-24 right-0 w-[560px] h-[560px] rounded-full opacity-30"
           style={{
             background:
-              'radial-gradient(circle, rgba(198, 161, 91, 0.25) 0%, transparent 70%)',
+              'radial-gradient(circle, rgba(223, 196, 113, 0.24) 0%, rgba(56, 40, 29, 0.16) 45%, transparent 72%)',
           }}
         />
       )}
+
+      {/* Concentric Sovereign Vault Ring Orbit behind the Hero Showcase */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 600 600"
+        className={`rh-vault-ring-spin pointer-events-none hidden lg:block absolute top-1/2 right-[2%] -translate-y-1/2 w-[540px] h-[540px] ${
+          isDark ? 'opacity-[0.12]' : 'opacity-[0.07]'
+        }`}
+      >
+        <circle cx="300" cy="300" r="275" fill="none" stroke="var(--hero-gold)" strokeWidth="0.8" strokeDasharray="6 10" />
+        <circle cx="300" cy="300" r="215" fill="none" stroke="var(--hero-gold)" strokeWidth="0.6" />
+        <circle cx="300" cy="300" r="152" fill="none" stroke="var(--hero-gold)" strokeWidth="0.6" strokeDasharray="2 8" />
+      </svg>
 
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
@@ -370,40 +384,48 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
           <div className="lg:col-span-6 flex flex-col items-center text-center lg:items-start lg:text-left space-y-5 sm:space-y-6">
             {/* Brand Identity Pill */}
             <div
-              className="rh-hero-pill-badge rh-hero-stagger inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 shadow-2xs"
+              className="rh-hero-pill-badge rh-hero-stagger inline-flex items-center gap-2.5 rounded-full border px-4 py-1.5 shadow-2xs"
               style={{ animationDelay: '40ms' }}
             >
               <BloomCrestGlyph className="w-4 h-4 text-[var(--hero-pill-icon)] shrink-0" />
-              <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--hero-charcoal)]">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--hero-charcoal)]">
                 Seth And Sons Dryfruits
+              </span>
+              <span className="hidden sm:inline font-mono text-[10px] tracking-[0.14em] text-[var(--hero-gold-deep)] border-l border-[var(--hero-border)] pl-2.5">
+                JAMMU MANDI
               </span>
             </div>
 
-            {/* Hindi Slogan & Minimal Botanical Divider */}
+            {/* Hindi Slogan, Crown Overline & Minimal Botanical Divider */}
             <div
-              className="rh-hero-stagger w-fit max-w-full mx-auto lg:mx-0 text-center"
+              className="rh-hero-stagger w-fit max-w-full mx-auto lg:mx-0 text-center lg:text-left"
               style={{ animationDelay: '100ms' }}
             >
+              <div className="font-mono text-[10px] sm:text-[11px] uppercase tracking-[0.26em] text-[var(--hero-link)] mb-2 font-semibold">
+                Crown Grade Kashmiri &amp; Himalayan Harvests
+              </div>
               <h1
                 lang="hi"
-                className="rh-hero-hindi-title tracking-normal leading-[1.35] sm:leading-[1.28] text-[1.8rem] sm:text-[2.6rem] lg:text-[2.9rem]"
+                className="rh-hero-hindi-title tracking-normal leading-[1.35] sm:leading-[1.26] text-[1.95rem] sm:text-[2.75rem] lg:text-[3.1rem]"
               >
                 <span className="block">कुदरत का अनमोल उपहार,</span>
                 <span className="block mt-1 text-[0.92em]">आपके अपनों के नाम।</span>
               </h1>
-              <HeroBotanicalDivider withGreenery={!isDark} />
+              <div className="flex justify-center lg:justify-start">
+                <HeroBotanicalDivider withGreenery={!isDark} />
+              </div>
             </div>
 
-            {/* English Brand Description */}
+            {/* English Editorial Description with Brass Left Accent */}
             <p
-              className="rh-hero-stagger text-sm sm:text-[15px] leading-relaxed max-w-[540px] text-[var(--hero-muted)]"
+              className="rh-hero-stagger font-serif text-base sm:text-[19px] leading-[1.6] max-w-[540px] text-[var(--hero-muted)] lg:border-l-2 lg:border-[var(--hero-gold)]/55 lg:pl-4"
               style={{ animationDelay: '160ms' }}
             >
               Discover carefully selected premium dry fruits, authentic saffron, and exceptional
               ingredients, brought to you with a commitment to quality and tradition.
             </p>
 
-            {/* Interactive 7 Product Categories */}
+            {/* Interactive 7 Product Categories with Spring Gliding Indicator */}
             <div
               className="rh-hero-stagger w-full max-w-full"
               style={{ animationDelay: '210ms' }}
@@ -424,13 +446,25 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
                         setSelectedProductId(group.topProduct.productId);
                       }}
                       aria-pressed={isSelected}
-                      className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium border transition-all duration-200 cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-accent-fill)] ${
+                      className={`relative shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors duration-200 cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-accent-fill)] ${
                         isSelected
-                          ? 'bg-[var(--hero-accent-fill)] text-[var(--hero-accent-fill-text)] border-[var(--hero-accent-fill)] shadow-xs'
-                          : 'bg-[var(--hero-surface)] text-[var(--hero-charcoal)] border-[var(--hero-border)] hover:border-[var(--hero-gold)] hover:-translate-y-0.5'
+                          ? 'text-[var(--hero-accent-fill-text)] border-[var(--hero-accent-fill)] shadow-xs'
+                          : 'bg-[var(--hero-surface)]/90 text-[var(--hero-charcoal)] border-[var(--hero-border)] hover:border-[var(--hero-gold)] hover:-translate-y-0.5'
                       }`}
                     >
-                      {group.categoryLabel}
+                      {isSelected && (
+                        <motion.span
+                          layoutId="hero-cat-pill"
+                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          className="absolute inset-0 rounded-full bg-[var(--hero-accent-fill)] -z-0"
+                        />
+                      )}
+                      <span className="relative z-10 inline-flex items-center gap-1.5">
+                        {isSelected && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--hero-gold)]" aria-hidden="true" />
+                        )}
+                        <span>{group.categoryLabel}</span>
+                      </span>
                     </button>
                   );
                 })}
@@ -439,13 +473,13 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
 
             {/* Primary & Secondary Action Buttons */}
             <div
-              className="rh-hero-stagger flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1 w-full"
+              className="rh-hero-stagger flex flex-wrap items-center justify-center lg:justify-start gap-3.5 pt-1 w-full"
               style={{ animationDelay: '260ms' }}
             >
               <button
                 type="button"
                 onClick={onExplore}
-                className="group inline-flex items-center justify-center gap-2 rounded-full px-6 sm:px-7 py-3 text-xs sm:text-sm font-semibold bg-[var(--hero-accent-fill)] text-[var(--hero-accent-fill-text)] hover:bg-[var(--hero-accent-fill-hover)] shadow-sm transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-accent-fill)]"
+                className="rh-hero-cta-sheen group inline-flex items-center justify-center gap-2.5 rounded-full px-7 sm:px-8 py-3.5 text-xs sm:text-sm font-semibold tracking-wide bg-[var(--hero-accent-fill)] text-[var(--hero-accent-fill-text)] hover:bg-[var(--hero-accent-fill-hover)] shadow-md transition-all duration-300 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-accent-fill)]"
               >
                 <span>Explore Collection</span>
                 <ArrowRightGlyph className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
@@ -454,15 +488,15 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
               <button
                 type="button"
                 onClick={handleStoryScroll}
-                className="inline-flex items-center justify-center gap-2 rounded-full px-6 sm:px-7 py-3 text-xs sm:text-sm font-semibold bg-[var(--hero-surface)]/85 text-[var(--hero-charcoal)] border border-[var(--hero-gold)] hover:bg-[var(--hero-surface-soft)] transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-gold)]"
+                className="inline-flex items-center justify-center gap-2 rounded-full px-6 sm:px-7 py-3.5 text-xs sm:text-sm font-semibold tracking-wide bg-[var(--hero-surface)]/90 text-[var(--hero-charcoal)] border border-[var(--hero-gold)] hover:bg-[var(--hero-surface-soft)] transition-all duration-300 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-gold)]"
               >
                 <span>Discover Our Story</span>
               </button>
             </div>
 
-            {/* Brand Trust Indicators */}
+            {/* Engraved Brand Trust Indicators */}
             <div
-              className="rh-hero-stagger pt-3 w-full grid grid-cols-1 sm:grid-cols-3 gap-4 border-t text-left"
+              className="rh-hero-stagger pt-4 w-full grid grid-cols-1 sm:grid-cols-3 gap-4 border-t text-left"
               style={{ animationDelay: '320ms', borderColor: 'var(--hero-trust-divider)' }}
             >
               <div className="flex items-center gap-3 pt-1">
@@ -470,6 +504,9 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
                   <LeafOriginGlyph className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
+                  <div className="font-mono text-[10px] tracking-[0.16em] text-[var(--hero-link)] uppercase">
+                    01 Provenance
+                  </div>
                   <div className="text-xs font-semibold text-[var(--hero-charcoal)]">
                     Single Origin
                   </div>
@@ -487,6 +524,9 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
                   <ShieldSealGlyph className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
+                  <div className="font-mono text-[10px] tracking-[0.16em] text-[var(--hero-link)] uppercase">
+                    02 Purity
+                  </div>
                   <div className="text-xs font-semibold text-[var(--hero-charcoal)]">
                     Sealed Fresh
                   </div>
@@ -504,6 +544,9 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
                   <BloomCrestGlyph className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
+                  <div className="font-mono text-[10px] tracking-[0.16em] text-[var(--hero-link)] uppercase">
+                    03 Heritage
+                  </div>
                   <div className="text-xs font-semibold text-[var(--hero-charcoal)]">
                     Family Legacy
                   </div>
@@ -518,8 +561,8 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
             <div className="rh-hero-stagger pt-0.5" style={{ animationDelay: '360ms' }}>
               <button
                 type="button"
-                onClick={onRequestOrder}
-                className="group inline-flex items-center gap-2 text-xs sm:text-[13px] font-medium text-[var(--hero-link)] hover:text-[var(--hero-link-hover)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-gold)] rounded-lg py-1"
+                onClick={() => onRequestOrder()}
+                className="group inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-[var(--hero-link)] hover:text-[var(--hero-link-hover)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-gold)] rounded-lg py-1"
               >
                 <span className="italic font-serif">
                   Arrange bespoke wedding hampers or bulk supply
@@ -529,63 +572,72 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
             </div>
           </div>
 
-          {/* Right Side — Unified Premium Product Showcase Card */}
+          {/* Right Side — Sculpted Museum Stage Product Showcase Card */}
           <div className="lg:col-span-6">
             <div
-              className="rh-hero-stagger relative max-w-md sm:max-w-lg lg:max-w-[490px] mx-auto lg:ml-auto"
+              className="rh-hero-stagger relative max-w-md sm:max-w-lg lg:max-w-[515px] mx-auto lg:ml-auto"
               style={{ animationDelay: '180ms' }}
             >
-              {/* Soft green botanical halo & sprig strictly in Light Mode */}
+              {/* Soft halo & botanical sprig strictly in Light Mode */}
               {!isDark && (
                 <>
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -inset-4 rounded-[32px] opacity-60 blur-2xl"
+                    className="pointer-events-none absolute -inset-5 rounded-[32px] opacity-65 blur-2xl"
                     style={{
                       background:
-                        'linear-gradient(135deg, rgba(220, 231, 221, 0.75) 0%, rgba(240, 233, 220, 0.35) 55%, rgba(32, 59, 37, 0.14) 100%)',
+                        'linear-gradient(135deg, rgba(220, 231, 221, 0.78) 0%, rgba(240, 233, 220, 0.45) 55%, rgba(196, 154, 69, 0.16) 100%)',
                     }}
                   />
                   <BotanicalSprigAccent className="hidden sm:block pointer-events-none absolute -top-7 -right-6 w-20 rh-hero-leaf-float opacity-75" />
                 </>
               )}
 
-              <div className="rh-hero-card-elevate relative rounded-3xl border p-3.5 sm:p-4">
-                {/* Top Card Price & Category Header */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 px-1">
+              <div className="rh-hero-card-elevate relative overflow-hidden rounded-2xl border p-4 sm:p-5">
+                {/* Crown Gold Shimmer Hairline */}
+                <div aria-hidden="true" className="rh-gold-rule-shimmer absolute top-0 inset-x-0 h-[2px] opacity-85" />
+
+                {/* Top Museum Plate Header */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 px-0.5 border-b border-[var(--hero-border)]/70">
                   <div className="inline-flex items-center gap-2 text-xs sm:text-[13px]">
                     <span className="w-2.5 h-2.5 rounded-full bg-[var(--hero-dot)] shrink-0" />
-                    <span className="font-semibold text-[var(--hero-charcoal)]">
+                    <span className="font-mono uppercase tracking-[0.14em] text-[11px] font-semibold text-[var(--hero-charcoal)]">
                       {activeItem.categoryLabel}
                     </span>
                     <span className="text-[var(--hero-border)]" aria-hidden="true">
                       |
                     </span>
-                    <span className="font-bold text-[var(--hero-accent-text)] tabular-nums">
+                    <span className="font-mono font-bold text-[var(--hero-accent-text)] tabular-nums">
                       {formatINR(activeItem.price)} / {activeItem.unitLabel}
                     </span>
                   </div>
-                  <span className="text-[11px] font-medium text-[var(--hero-muted)]">
-                    {activeItem.name}
+                  <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--hero-link)]">
+                    Signature Harvest
                   </span>
                 </div>
 
-                {/* High-Quality Main Product Image */}
-                <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl bg-[var(--hero-surface-soft)]/65 border border-[var(--hero-border)]/70">
-                  <img
-                    key={activeItem.productId}
-                    src={activeImageSrc}
-                    alt={`${activeItem.name} (${activeItem.categoryLabel})`}
-                    referrerPolicy="no-referrer"
-                    onError={() =>
-                      setImgSrcMap(prev =>
-                        prev[activeItem.productId] === activeItem.fallbackImage
-                          ? prev
-                          : { ...prev, [activeItem.productId]: activeItem.fallbackImage }
-                      )
-                    }
-                    className="rh-hero-img-reveal w-full h-full object-cover"
-                  />
+                {/* Unobstructed High-Quality Main Product Stage (Zero Overlays on Photo) */}
+                <div className="rh-hero-stage-vignette relative mt-3.5 aspect-[4/3] w-full overflow-hidden rounded-xl bg-[var(--hero-surface)] border border-[var(--hero-border)]">
+                  <AnimatePresence mode="wait">
+                    <motion.img
+                      key={activeItem.productId}
+                      src={activeImageSrc}
+                      alt={`${activeItem.name} (${activeItem.categoryLabel})`}
+                      referrerPolicy="no-referrer"
+                      initial={{ opacity: 0.3, scale: 1.035 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0.25 }}
+                      transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+                      onError={() =>
+                        setImgSrcMap(prev =>
+                          prev[activeItem.productId] === activeItem.fallbackImage
+                            ? prev
+                            : { ...prev, [activeItem.productId]: activeItem.fallbackImage }
+                        )
+                      }
+                      className="w-full h-full object-cover"
+                    />
+                  </AnimatePresence>
 
                   {/* Top-Left Category Badge Pill */}
                   <div className="absolute top-3 left-3 z-10">
@@ -598,18 +650,38 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
                   </div>
                 </div>
 
+                {/* Architectural Metadata & Quick Reserve Bar Below Photo */}
+                <div className="mt-3 px-1 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="font-display text-sm sm:text-base font-semibold text-[var(--hero-charcoal)] truncate">
+                      {activeItem.name}
+                    </h2>
+                    <div className="font-mono text-[10px] tracking-[0.12em] text-[var(--hero-muted)] uppercase truncate">
+                      {activeItem.origin || 'Jammu Provenance'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onRequestOrder(activeItem.productId)}
+                    className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider bg-[var(--hero-surface-soft)] text-[var(--hero-charcoal)] border border-[var(--hero-gold)]/60 hover:bg-[var(--hero-accent-fill)] hover:text-[var(--hero-accent-fill-text)] transition-all duration-200 cursor-pointer"
+                  >
+                    <span>Reserve</span>
+                    <ArrowRightGlyph className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
                 {/* Real Category Varieties & Pricing Grid */}
-                <div className="mt-3.5 pt-3 border-t border-[var(--hero-border)]/70">
+                <div className="mt-3 pt-3 border-t border-[var(--hero-border)]/70">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 pb-2.5 text-[11px]">
                     <span className="font-semibold text-[var(--hero-charcoal)]">
                       {activeGroup.categoryLabel} Varieties ({activeGroup.variants.length})
                     </span>
-                    <span className="text-[var(--hero-muted)] font-medium">
+                    <span className="text-[var(--hero-muted)] font-serif italic text-xs">
                       Select a variety to preview
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[260px] overflow-y-auto pr-0.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[250px] overflow-y-auto pr-0.5">
                     {activeGroup.variants.map(variant => {
                       const isActive = activeItem.productId === variant.productId;
                       return (
@@ -621,14 +693,14 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
                           }}
                           aria-pressed={isActive}
                           title={`${variant.name} — ${formatINR(variant.price)} / ${variant.unitLabel}`}
-                          className={`group flex flex-col justify-between rounded-2xl p-2 text-left transition-all duration-200 cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-accent-fill)] ${
+                          className={`group flex flex-col justify-between rounded-xl p-2 text-left transition-all duration-200 cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-accent-fill)] ${
                             isActive
-                              ? 'bg-[var(--hero-active-card-bg)] border border-[var(--hero-accent-fill)] ring-1 ring-[var(--hero-gold)]/45 shadow-xs'
+                              ? 'bg-[var(--hero-active-card-bg)] border border-[var(--hero-accent-fill)] ring-1 ring-[var(--hero-gold)]/55 shadow-xs'
                               : 'bg-[var(--hero-surface)] border border-[var(--hero-border)] hover:border-[var(--hero-gold)] hover:bg-[var(--hero-active-card-bg)]/60'
                           }`}
                         >
                           <div>
-                            <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-[var(--hero-surface-soft)]/50 mb-1.5">
+                            <div className="aspect-[4/3] w-full overflow-hidden rounded-lg bg-[var(--hero-surface)] border border-[var(--hero-border)]/50 mb-1.5">
                               <img
                                 src={imgSrcMap[variant.productId] || variant.image}
                                 alt={variant.name}
@@ -648,7 +720,7 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
                               {variant.name}
                             </span>
                           </div>
-                          <span className="block mt-1 text-[10px] sm:text-[11px] font-bold text-[var(--hero-accent-text)] tabular-nums">
+                          <span className="block mt-1 font-mono text-[10px] sm:text-[11px] font-bold text-[var(--hero-accent-text)] tabular-nums">
                             {formatINR(variant.price)} / {variant.unitLabel}
                           </span>
                         </button>

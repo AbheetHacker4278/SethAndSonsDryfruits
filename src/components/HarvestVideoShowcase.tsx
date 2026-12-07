@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Sparkles, ArrowRight, CheckCircle2, Eye } from 'lucide-react';
 import ScrollReveal from './ScrollReveal';
+import HollowGlowHeading from './HollowGlowHeading';
 import { PRODUCTS, CatalogProduct } from '../data/products';
 import { useAuth } from '../context/AuthContext';
 
@@ -101,30 +103,32 @@ export default function HarvestVideoShowcase({
           <div className="text-center max-w-3xl mx-auto mb-12 sm:mb-16">
             <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#dfc471]/15 border border-[#dfc471]/40 backdrop-blur-sm mb-4 shadow-lg">
               <Sparkles className="w-3.5 h-3.5 text-[#dfc471] animate-pulse" />
-              <span className="text-[11px] sm:text-xs font-semibold tracking-[0.25em] text-[#fae8b2] uppercase">
-                Artisanal Harvest in Motion • 1080p Cinema
+              <span className="font-mono text-[10px] sm:text-xs font-semibold tracking-[0.24em] text-[#fae8b2] uppercase">
+                03 • Artisanal Harvest in Motion • 1080p Cinema
               </span>
             </div>
 
-            <h2 className="font-serif text-3xl sm:text-5xl lg:text-6xl font-normal text-[#f9f6f2] tracking-tight leading-tight">
-              Terroir & Craft:{' '}
-              <span className="italic block font-serif font-light mt-1 bg-gradient-to-r from-[#ffe8a3] via-[#dfc471] to-[#b99225] bg-clip-text text-transparent">
-                Witness The Purity.
-              </span>
+            <h2 className="font-display text-3xl sm:text-5xl font-bold text-[#f9f6f2] tracking-wide leading-tight">
+              <HollowGlowHeading
+                framed
+                text="Terroir & Craft:"
+                subtitleLine="Witness The Purity."
+                subtitleClassName="italic font-serif font-bold"
+              />
             </h2>
 
-            <p className="mt-4 sm:mt-5 text-base sm:text-lg text-[#d5c4b4]/90 font-sans leading-relaxed text-balance">
-              Inspect the authentic hand-cracking, cold virgin oil extraction, and morning dew harvesting of our 6 signature Jammu dry fruits. Zero chemicals, zero bleaching, pure mountain vitality.
+            <p className="mt-5 sm:mt-6 text-base sm:text-xl font-serif text-[#d5c4b4]/90 leading-relaxed text-balance">
+              Inspect the authentic hand-cracking, cold virgin oil extraction, and morning dew harvesting of our signature Jammu dry fruits. Zero chemicals, zero bleaching, pure mountain vitality.
             </p>
           </div>
         </ScrollReveal>
 
         {/* Master Cinema Viewport + Craft Detail Panel */}
-        <ScrollReveal delay={0.2}>
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch bg-[#140e0a]/90 border border-[#38281d] rounded-3xl p-6 sm:p-8 lg:p-10 shadow-[0_20px_50px_rgba(0,0,0,0.9)] backdrop-blur-md">
+        <ScrollReveal delay={0.18}>
+          <div className="rh-bracket-frame grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch bg-[#140e0a]/90 border border-[#38281d] rounded-2xl p-5 sm:p-8 lg:p-10 shadow-[0_20px_50px_rgba(0,0,0,0.9)] backdrop-blur-md">
             {/* Left Column: 1080p Cinema Player */}
             <div className="lg:col-span-7 flex flex-col justify-between">
-              <div className="relative aspect-video w-full rounded-2xl overflow-hidden bg-[#0d0805] border border-[#dfc471]/30 shadow-2xl">
+              <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-[#0d0805] border border-[#dfc471]/35 shadow-2xl">
                 <video
                   ref={videoRef}
                   key={currentProduct.videoUrl}
@@ -159,72 +163,108 @@ export default function HarvestVideoShowcase({
                 </div>
               </div>
 
-              {/* Reel navigation buttons below video */}
-              <div className="mt-4 flex items-center justify-between text-xs text-[#d5c4b4]/70">
-                <span>Natural 1.0x Speed • Authentic Harvest Footage</span>
-                <span className="text-[#dfc471] font-medium">
-                  {selectedIndex + 1} of {videoProducts.length} Signature Batches
-                </span>
+              {/* Reel navigation & interactive selector pills below video */}
+              <div className="mt-4 space-y-3">
+                <div className="flex items-center justify-between text-xs text-[#d5c4b4]/75">
+                  <span className="font-mono text-[11px]">Natural 1.0x Speed • Authentic Harvest Footage</span>
+                  <span className="font-mono text-[#dfc471] font-medium tabular-nums">
+                    0{safeIndex + 1} / 0{videoProducts.length} Signature Batches
+                  </span>
+                </div>
+
+                {videoProducts.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1" role="group" aria-label="Select harvest craft reel">
+                    {videoProducts.map((vp, idx) => {
+                      const active = idx === safeIndex;
+                      return (
+                        <button
+                          key={vp.id}
+                          type="button"
+                          onClick={() => {
+                            setProgress(0);
+                            setSelectedIndex(idx);
+                          }}
+                          aria-pressed={active}
+                          className={`px-3 py-1.5 rounded-full text-[11px] font-mono tracking-wider uppercase border transition-all duration-250 cursor-pointer ${
+                            active
+                              ? 'bg-[#dfc471] text-[#0d0805] border-[#dfc471] font-semibold shadow-sm'
+                              : 'bg-[#1c120c] text-[#ede4dc]/80 border-[#38281d] hover:border-[#dfc471]/60'
+                          }`}
+                        >
+                          0{idx + 1} {vp.name.split(' ')[0]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Right Column: Artisan Craft & Sensory Details */}
+            {/* Right Column: Artisan Craft & Sensory Details with Animated Switch */}
             <div className="lg:col-span-5 flex flex-col justify-between space-y-6">
-              <div>
-                {/* Product Eyebrow & Badges */}
-                <div className="flex flex-wrap items-center gap-2 mb-3">
-                  <span className="text-[11px] font-sans tracking-[0.25em] text-[#dfc471] uppercase font-semibold">
-                    {currentProduct.grade}
-                  </span>
-                  <span className="text-[#38281d]">·</span>
-                  <span className="text-[11px] text-[#faebd0]/75 font-sans">
-                    {currentProduct.origin}
-                  </span>
-                </div>
-
-                {/* Product Title */}
-                <h3 className="font-serif text-2xl sm:text-4xl font-normal text-[#f9f6f2] tracking-tight leading-tight">
-                  {currentProduct.name}{' '}
-                  {currentProduct.hindiName && (
-                    <span className="italic font-serif text-[#dfc471] text-xl sm:text-2xl font-light">
-                      ({currentProduct.hindiName})
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={currentProduct.id}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  {/* Product Eyebrow & Badges */}
+                  <div className="flex flex-wrap items-center gap-2 mb-3">
+                    <span className="font-mono text-[11px] tracking-[0.22em] text-[#dfc471] uppercase font-semibold">
+                      {currentProduct.grade}
                     </span>
-                  )}
-                </h3>
+                    <span className="text-[#38281d]">·</span>
+                    <span className="text-[11px] text-[#faebd0]/75 font-sans">
+                      {currentProduct.origin}
+                    </span>
+                  </div>
 
-                {/* Action Title */}
-                <div className="mt-3 p-3 rounded-xl bg-[#1c120c]/80 border border-[#dfc471]/30">
-                  <span className="text-xs sm:text-sm font-semibold text-[#fcedb3] block font-sans">
-                    🎬 {videoDetails.actionTitle}
-                  </span>
-                </div>
+                  {/* Product Title */}
+                  <h3 className="font-display text-2xl sm:text-3xl font-semibold text-[#f9f6f2] tracking-wide leading-tight">
+                    {currentProduct.name}{' '}
+                    {currentProduct.hindiName && (
+                      <span className="italic font-serif text-[#dfc471] text-xl sm:text-2xl font-normal">
+                        ({currentProduct.hindiName})
+                      </span>
+                    )}
+                  </h3>
 
-                {/* Craft Process */}
-                <div className="mt-5 space-y-2">
-                  <h4 className="text-xs font-sans tracking-wider uppercase text-[#d5c4b4]/60 font-semibold">
-                    The Artisanal Craft
-                  </h4>
-                  <p className="text-sm text-[#ede4dc]/90 font-sans leading-relaxed">
-                    {videoDetails.craftProcess}
-                  </p>
-                </div>
+                  {/* Action Title */}
+                  <div className="mt-3 p-3 rounded-xl bg-[#1c120c]/85 border border-[#dfc471]/35">
+                    <span className="text-xs sm:text-sm font-semibold text-[#fcedb3] block font-sans">
+                      {videoDetails.actionTitle}
+                    </span>
+                  </div>
 
-                {/* Sensory & Texture Notes */}
-                <div className="mt-5 space-y-2">
-                  <h4 className="text-xs font-sans tracking-wider uppercase text-[#d5c4b4]/60 font-semibold">
-                    Sensory & Texture Notes
-                  </h4>
-                  <p className="text-sm text-[#faebd0]/85 font-sans leading-relaxed italic bg-[#0d0805]/40 p-3 rounded-xl border border-[#38281d]">
-                    "{videoDetails.sensoryQuality}"
-                  </p>
-                </div>
+                  {/* Craft Process */}
+                  <div className="mt-5 space-y-2">
+                    <h4 className="font-mono text-[11px] tracking-[0.16em] uppercase text-[#d5c4b4]/65 font-semibold">
+                      The Artisanal Craft
+                    </h4>
+                    <p className="text-sm font-serif text-[#ede4dc]/90 leading-relaxed">
+                      {videoDetails.craftProcess}
+                    </p>
+                  </div>
 
-                {/* Provenance Pillar Highlight */}
-                <div className="mt-4 flex items-start gap-2 text-xs text-[#dfc471]">
-                  <CheckCircle2 className="w-4 h-4 shrink-0 text-[#dfc471] mt-0.5" />
-                  <span>{videoDetails.harvestPillar}</span>
-                </div>
-              </div>
+                  {/* Sensory & Texture Notes */}
+                  <div className="mt-5 space-y-2">
+                    <h4 className="font-mono text-[11px] tracking-[0.16em] uppercase text-[#d5c4b4]/65 font-semibold">
+                      Sensory &amp; Texture Notes
+                    </h4>
+                    <p className="text-sm sm:text-base text-[#faebd0]/85 font-serif leading-relaxed italic bg-[#0d0805]/45 p-3.5 rounded-xl border border-[#38281d]">
+                      "{videoDetails.sensoryQuality}"
+                    </p>
+                  </div>
+
+                  {/* Provenance Pillar Highlight */}
+                  <div className="mt-4 flex items-start gap-2 text-xs text-[#dfc471]">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-[#dfc471] mt-0.5" />
+                    <span>{videoDetails.harvestPillar}</span>
+                  </div>
+                </motion.div>
+              </AnimatePresence>
 
               {/* Action Buttons */}
               <div className="pt-6 border-t border-[#38281d] flex flex-col sm:flex-row items-center gap-3">

@@ -2,6 +2,7 @@ import { useEffect, useRef, useMemo } from 'react';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { Sparkles, ArrowRight } from 'lucide-react';
+import HollowGlowHeading from './HollowGlowHeading';
 import { PRODUCTS, GUEST_HIDDEN_PRODUCT_IDS } from '../data/products';
 import { useAuth } from '../context/AuthContext';
 import { formatINR } from '../utils/priceCalculator';
@@ -24,66 +25,72 @@ export default function ParallaxSection({ onRequestPurchase }: ParallaxSectionPr
   const card3Ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const mm = gsap.matchMedia();
     const ctx = gsap.context(() => {
-      // Large subtle background typography drift
-      if (bgTextRef.current) {
-        gsap.to(bgTextRef.current, {
-          xPercent: -15,
-          ease: 'none',
-          scrollTrigger: {
-            trigger: containerRef.current,
-            start: 'top bottom',
-            end: 'bottom top',
-            scrub: 1.2
-          }
-        });
-      }
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        // Large subtle background typography drift
+        if (bgTextRef.current) {
+          gsap.to(bgTextRef.current, {
+            xPercent: -15,
+            ease: 'none',
+            scrollTrigger: {
+              trigger: containerRef.current,
+              start: 'top bottom',
+              end: 'bottom top',
+              scrub: 1.2
+            }
+          });
+        }
 
-      // Parallax card depth offsets
-      if (card1Ref.current) {
-        gsap.to(card1Ref.current, {
-          y: -50,
-          scale: 1.03,
-          ease: 'none',
-          scrollTrigger: {
-            trigger: containerRef.current,
-            start: 'top bottom',
-            end: 'bottom top',
-            scrub: 1.5
-          }
-        });
-      }
+        // Parallax card depth offsets
+        if (card1Ref.current) {
+          gsap.to(card1Ref.current, {
+            y: -50,
+            scale: 1.03,
+            ease: 'none',
+            scrollTrigger: {
+              trigger: containerRef.current,
+              start: 'top bottom',
+              end: 'bottom top',
+              scrub: 1.5
+            }
+          });
+        }
 
-      if (card2Ref.current) {
-        gsap.to(card2Ref.current, {
-          y: -90,
-          scale: 1.05,
-          ease: 'none',
-          scrollTrigger: {
-            trigger: containerRef.current,
-            start: 'top bottom',
-            end: 'bottom top',
-            scrub: 2
-          }
-        });
-      }
+        if (card2Ref.current) {
+          gsap.to(card2Ref.current, {
+            y: -90,
+            scale: 1.05,
+            ease: 'none',
+            scrollTrigger: {
+              trigger: containerRef.current,
+              start: 'top bottom',
+              end: 'bottom top',
+              scrub: 2
+            }
+          });
+        }
 
-      if (card3Ref.current) {
-        gsap.to(card3Ref.current, {
-          y: -40,
-          scale: 1.02,
-          ease: 'none',
-          scrollTrigger: {
-            trigger: containerRef.current,
-            start: 'top bottom',
-            end: 'bottom top',
-            scrub: 1.1
-          }
-        });
-      }
+        if (card3Ref.current) {
+          gsap.to(card3Ref.current, {
+            y: -40,
+            scale: 1.02,
+            ease: 'none',
+            scrollTrigger: {
+              trigger: containerRef.current,
+              start: 'top bottom',
+              end: 'bottom top',
+              scrub: 1.1
+            }
+          });
+        }
+      });
     }, containerRef);
 
-    return () => ctx.revert();
+    return () => {
+      ctx.revert();
+      mm.revert();
+    };
   }, []);
 
   const { products, user } = useAuth();
@@ -152,29 +159,30 @@ export default function ParallaxSection({ onRequestPurchase }: ParallaxSectionPr
       </div>
 
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center max-w-3xl mx-auto mb-10 sm:mb-20">
-          <div className="inline-flex items-center gap-2 text-xs font-sans font-medium tracking-[0.25em] uppercase text-[#dfc471] mb-3">
+        <div className="text-center max-w-3xl mx-auto mb-12 sm:mb-20">
+          <div className="inline-flex items-center gap-2.5 text-[11px] font-mono font-medium tracking-[0.26em] uppercase text-[#dfc471] mb-3.5">
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Customer Favorites</span>
+            <span>01 • Customer Favorites &amp; Flagship Cellar</span>
           </div>
 
           <h2
             ref={headlineRef}
-            className="font-serif text-2xl sm:text-5xl lg:text-6xl font-normal text-[#f9f6f2] tracking-tight leading-tight"
+            className="font-display text-2xl sm:text-4xl lg:text-5xl font-bold text-[#f9f6f2] tracking-[0.03em] leading-tight"
           >
-            Top Selling Products
+            <HollowGlowHeading framed text="Top Selling Products" />
           </h2>
 
-          <p className="mt-3 sm:mt-4 text-xs sm:text-lg text-[#d5c4b4]/80 font-sans leading-relaxed">
+          <p className="mt-5 sm:mt-6 text-sm sm:text-xl font-serif italic text-[#d5c4b4]/90 leading-relaxed">
             Experience our most celebrated selections, where extraordinary terroir meets artisanal curing.
           </p>
         </div>
 
-        {/* 3 Floating Parallax Cards with staggered depth */}
+        {/* 3 Floating Parallax Cards with staggered architectural museum depth */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-10 pt-4 pb-8 sm:pt-8 sm:pb-12">
           {featured.map((prod, cardIdx) => {
             const cardRef = cardIdx === 0 ? card1Ref : cardIdx === 1 ? card2Ref : card3Ref;
             const isCenter = cardIdx === 1;
+            const lotNumber = `0${cardIdx + 1}`;
             const imgUrl =
               prod.image.startsWith('/assets/') && prod.image.endsWith('.jpg')
                 ? prod.image.replace('.jpg', '.webp')
@@ -184,14 +192,18 @@ export default function ParallaxSection({ onRequestPurchase }: ParallaxSectionPr
               <div
                 key={prod.id}
                 ref={cardRef}
-                className={`relative rounded-2xl overflow-hidden shadow-2xl group transition-all duration-500 will-change-transform ${
+                className={`rh-luxury-card rh-bracket-frame relative rounded-xl overflow-hidden shadow-2xl group will-change-transform ${
                   isCenter
-                    ? 'bg-[#1c120c] border border-[#dfc471]/50 md:-translate-y-6'
-                    : 'bg-[#150d09]/80 border border-[#38281d]'
+                    ? 'bg-[#1c120c] border border-[#dfc471]/60 md:-translate-y-6'
+                    : 'bg-[#150d09]/90 border border-[#38281d] hover:border-[#dfc471]/45'
                 }`}
               >
+                <div className="absolute top-3.5 left-3.5 z-10 px-2.5 py-0.5 bg-[#0d0805]/80 border border-[#dfc471]/35 text-[10px] font-mono tracking-[0.18em] text-[#dfc471] uppercase backdrop-blur-xs">
+                  Lot {lotNumber}
+                </div>
+
                 {isCenter && (
-                  <div className="absolute top-3 right-3 z-10 px-3 py-1 rounded-full bg-[#dfc471] text-[#0d0805] text-[10px] font-bold uppercase tracking-wider">
+                  <div className="absolute top-3.5 right-3.5 z-10 px-3 py-1 rounded-full bg-[#dfc471] text-[#0d0805] text-[10px] font-mono font-bold uppercase tracking-wider shadow-md">
                     Rare Reserve
                   </div>
                 )}
@@ -205,30 +217,35 @@ export default function ParallaxSection({ onRequestPurchase }: ParallaxSectionPr
                     loading="lazy"
                     decoding="async"
                     referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-108 will-change-transform"
+                    className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-108 will-change-transform"
                   />
+                  <div className="rh-media-scrim pointer-events-none absolute inset-x-0 bottom-0 h-16 opacity-60" />
                 </div>
 
                 <div className="p-5 sm:p-6">
-                  <span className="text-[11px] font-sans tracking-wider uppercase text-[#dfc471] block mb-1">
+                  <span className="font-mono text-[10px] tracking-[0.2em] uppercase text-[#dfc471] block mb-1.5">
                     {prod.origin}
                   </span>
-                  <h3 className="font-serif text-xl sm:text-2xl font-medium text-[#f9f6f2]">{prod.name}</h3>
-                  <p className="text-xs text-[#d5c4b4]/80 mt-2 line-clamp-2">{prod.description}</p>
+                  <h3 className="font-display text-lg sm:text-xl font-semibold text-[#f9f6f2] tracking-wide group-hover:text-[#dfc471] transition-colors">
+                    {prod.name}
+                  </h3>
+                  <p className="text-xs sm:text-sm font-serif text-[#d5c4b4]/85 mt-2 line-clamp-2 leading-relaxed">
+                    {prod.description}
+                  </p>
                   <div className="mt-5 flex items-center justify-between pt-4 border-t border-[#38281d]">
-                    <span className="text-base font-bold text-[#dfc471] tabular-nums">
+                    <span className="font-mono text-sm sm:text-base font-bold text-[#dfc471] tabular-nums">
                       {formatINR(prod.price)} / {prod.unit}
                     </span>
                     <button
                       onClick={() => onRequestPurchase(prod.id)}
-                      className={`text-xs uppercase tracking-wider font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                      className={`text-xs uppercase tracking-[0.14em] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-300 ${
                         isCenter
-                          ? 'text-[#0d0805] bg-[#dfc471] hover:bg-[#ecdda7] px-3.5 py-1.5 rounded-full'
+                          ? 'text-[#0d0805] bg-[#dfc471] hover:bg-[#ecdda7] px-4 py-2 rounded-full shadow-md'
                           : 'text-[#ede4dc] hover:text-[#dfc471]'
                       }`}
                     >
                       <span>Request</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      <ArrowRight className="w-3.5 h-3.5 transition-transform duration-300 group-hover:translate-x-1" />
                     </button>
                   </div>
                 </div>
