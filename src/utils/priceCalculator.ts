@@ -24,6 +24,7 @@ import {
   calculateDynamicSellingPrice,
   calculateUniversalSellingPrice,
   calculateProductSellingPrice,
+  resolveTierSellingPrice,
 } from '../data/products';
 
 export {
@@ -48,6 +49,7 @@ export {
   calculateDynamicSellingPrice,
   calculateUniversalSellingPrice,
   calculateProductSellingPrice,
+  resolveTierSellingPrice,
 };
 
 /**
@@ -64,14 +66,24 @@ export function adjustProductPricingForMargin<T extends CatalogProduct | Product
 
   const prodWeight = parseWeightGrams(product.weightLabel || (product.unit === 'gram' ? '1g' : '1kg')) || (product.unit === 'gram' ? 1 : 1000);
   const baseCost = getProductBaseCost(product);
-  const adjustedPrice = calculateProductSellingPrice(baseCost, prodWeight, marginPercent);
+  const preserveStored40 =
+    marginPercent === OTHER_CITY_MARGIN_PERCENT &&
+    (!product.appliedProfitMargin || product.appliedProfitMargin === OTHER_CITY_MARGIN_PERCENT);
+  const adjustedPrice = resolveTierSellingPrice({
+    storedSellingPrice: preserveStored40 ? product.price : null,
+    baseCost,
+    marginPercent,
+    weightInGrams: prodWeight,
+  });
   const sourceMargin = typeof product.appliedProfitMargin === 'number' && product.appliedProfitMargin > 0
     ? product.appliedProfitMargin
     : 40;
   const discountMultiplier = 1 + sourceMargin / 100;
   const adjustedDiscount =
     product.discountPrice && product.discountPrice > 0
-      ? calculateProductSellingPrice(Math.round(product.discountPrice / discountMultiplier), prodWeight, marginPercent)
+      ? (preserveStored40
+          ? Number(product.discountPrice)
+          : calculateProductSellingPrice(Math.round(product.discountPrice / discountMultiplier), prodWeight, marginPercent))
       : null;
 
   const adjustedVariants = product.weightVariants?.map(v => {
@@ -87,13 +99,23 @@ export function adjustProductPricingForMargin<T extends CatalogProduct | Product
       ? v.appliedProfitMargin
       : sourceMargin;
     const vDiscountMultiplier = 1 + vSourceMargin / 100;
+    const vPreserveStored40 =
+      marginPercent === OTHER_CITY_MARGIN_PERCENT &&
+      (!v.appliedProfitMargin || v.appliedProfitMargin === OTHER_CITY_MARGIN_PERCENT);
     return {
       ...v,
       appliedProfitMargin: marginPercent,
-      sellingPrice: calculateProductSellingPrice(vBaseCost, vWeight, marginPercent),
+      sellingPrice: resolveTierSellingPrice({
+        storedSellingPrice: vPreserveStored40 ? v.sellingPrice : null,
+        baseCost: vBaseCost,
+        marginPercent,
+        weightInGrams: vWeight,
+      }),
       discountPrice:
         v.discountPrice && v.discountPrice > 0
-          ? calculateProductSellingPrice(Math.round(v.discountPrice / vDiscountMultiplier), vWeight, marginPercent)
+          ? (vPreserveStored40
+              ? Number(v.discountPrice)
+              : calculateProductSellingPrice(Math.round(v.discountPrice / vDiscountMultiplier), vWeight, marginPercent))
           : null,
     };
   });

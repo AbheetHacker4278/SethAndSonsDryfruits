@@ -9,6 +9,7 @@ import {
   getVariantStockUnits,
   OTHER_CITY_MARGIN_PERCENT,
   parseWeightGrams,
+  resolveTierSellingPrice,
 } from '../../shared/catalogSeed.ts';
 import {
   AVAILABILITY_MODES,
@@ -439,7 +440,12 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
       const itemBaseCost = matchedVariant
         ? getVariantBaseCost(matchedVariant) || Number(((prodBaseCost / prodWeight) * itemWeightGrams).toFixed(2))
         : Number(((prodBaseCost / prodWeight) * itemWeightGrams).toFixed(2));
-      const unitPrice = calculateDynamicSellingPrice(itemBaseCost, OTHER_CITY_MARGIN_PERCENT, itemWeightGrams);
+      const unitPrice = resolveTierSellingPrice({
+        storedSellingPrice: matchedVariant ? matchedVariant.sellingPrice : prod.price,
+        baseCost: itemBaseCost,
+        marginPercent: OTHER_CITY_MARGIN_PERCENT,
+        weightInGrams: itemWeightGrams,
+      });
       const lineSub = Number((unitPrice * item.quantity).toFixed(2));
       subtotal += lineSub;
 

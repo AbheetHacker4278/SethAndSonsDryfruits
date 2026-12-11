@@ -26,6 +26,7 @@ export {
   calculateUniversalSellingPrice,
   calculateProductSellingPrice,
   calculateCustomWeightPrice,
+  resolveTierSellingPrice,
   type CatalogProduct,
   type HealthPillar,
   type NutritionInfo,

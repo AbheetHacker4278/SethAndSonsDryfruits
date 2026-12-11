@@ -410,6 +410,25 @@ export function calculateDynamicSellingPrice(
 }
 
 /**
+ * Resolve exact storefront & order selling price matching the Admin Product Section:
+ * - For 40% Non-Surat tier: honor configured storedSellingPrice (Product.price / Variant.sellingPrice) when present,
+ *   falling back to calculateDynamicSellingPrice(..., 40, weightInGrams) only if unset.
+ * - For 25% Surat & Guest default tier: compute calculateDynamicSellingPrice(baseCost, 25, weightInGrams).
+ */
+export function resolveTierSellingPrice(params: {
+  storedSellingPrice?: number | null;
+  baseCost: number;
+  marginPercent: number;
+  weightInGrams?: number | string | null;
+}): number {
+  const safeStored = Number(params.storedSellingPrice || 0);
+  if (params.marginPercent === OTHER_CITY_MARGIN_PERCENT && Number.isFinite(safeStored) && safeStored > 0) {
+    return safeStored;
+  }
+  return calculateDynamicSellingPrice(params.baseCost, params.marginPercent, params.weightInGrams);
+}
+
+/**
  * Calculate proportional unit selling price, base cost, and weight label for arbitrary weight in grams.
  * Allows admins to price custom pack sizes (e.g. 150g, 350g, 750g, 1200g) proportionally based on product rates.
  */

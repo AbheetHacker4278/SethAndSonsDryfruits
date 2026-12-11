@@ -9,6 +9,7 @@ import {
   isSuratCity,
   OTHER_CITY_MARGIN_PERCENT,
   parseWeightGrams,
+  resolveTierSellingPrice,
   SURAT_MARGIN_PERCENT,
 } from '../../shared/catalogSeed.ts';
 import { MongoDatabase } from '../db/mongo.ts';
@@ -118,11 +119,11 @@ export async function syncCartSession(
     return { synced: true, cleared: true, cart: null };
   }
 
+  const shippingCity = params.user?.shippingAddress?.city?.trim() || '';
   const appliedMargin = isCustomer
-    ? (params.user!.profitMargin ??
-        (params.user!.shippingAddress?.city && !isSuratCity(params.user!.shippingAddress.city)
-          ? OTHER_CITY_MARGIN_PERCENT
-          : SURAT_MARGIN_PERCENT))
+    ? (shippingCity
+        ? (isSuratCity(shippingCity) ? SURAT_MARGIN_PERCENT : OTHER_CITY_MARGIN_PERCENT)
+        : (params.user!.profitMargin ?? GUEST_MARGIN_PERCENT))
     : GUEST_MARGIN_PERCENT;
 
   const productIds = Array.from(new Set(params.items.map(i => i.productId)));
@@ -142,7 +143,12 @@ export async function syncCartSession(
     const prodWeight =
       parseWeightGrams(String(prod.weightLabel || (prod.unit === 'gram' ? '1g' : '1kg'))) ||
       (prod.unit === 'gram' ? 1 : 1000);
-    let unitPrice = calculateDynamicSellingPrice(prodBaseCost, appliedMargin, prodWeight);
+    let unitPrice = resolveTierSellingPrice({
+      storedSellingPrice: prod.price,
+      baseCost: prodBaseCost,
+      marginPercent: appliedMargin,
+      weightInGrams: prodWeight,
+    });
     let resolvedVariantId: string | null = null;
     let resolvedWeightLabel: string | null = prod.weightLabel ? String(prod.weightLabel) : null;
 
@@ -158,21 +164,34 @@ export async function syncCartSession(
       if ((!varBaseCost || varBaseCost <= 0) && prodBaseCost > 0) {
         varBaseCost = Number(((prodBaseCost / prodWeight) * varWeight).toFixed(2));
       }
-      unitPrice = calculateDynamicSellingPrice(varBaseCost, appliedMargin, varWeight);
+      unitPrice = resolveTierSellingPrice({
+        storedSellingPrice: matchedVar.sellingPrice,
+        baseCost: varBaseCost,
+        marginPercent: appliedMargin,
+        weightInGrams: varWeight,
+      });
       if (
         matchedVar.discountPrice &&
         Number(matchedVar.discountPrice) > 0 &&
         Number(matchedVar.discountPrice) < Number(matchedVar.sellingPrice)
       ) {
-        const discBase = Math.round(Number(matchedVar.discountPrice) / 1.4);
-        unitPrice = calculateDynamicSellingPrice(discBase, appliedMargin, varWeight);
+        if (appliedMargin === OTHER_CITY_MARGIN_PERCENT) {
+          unitPrice = Number(matchedVar.discountPrice);
+        } else {
+          const discBase = Math.round(Number(matchedVar.discountPrice) / 1.4);
+          unitPrice = calculateDynamicSellingPrice(discBase, appliedMargin, varWeight);
+        }
       }
     } else if (prod.discountPrice && Number(prod.discountPrice) > 0 && Number(prod.discountPrice) < Number(prod.price)) {
-      const discBase = Math.round(Number(prod.discountPrice) / 1.4);
-      const stockRatio = resolvedWeightLabel
-        ? getVariantStockUnits(resolvedWeightLabel, prod.unit as any)
-        : 1;
-      unitPrice = calculateDynamicSellingPrice(Number((discBase * stockRatio).toFixed(2)), appliedMargin, prodWeight);
+      if (appliedMargin === OTHER_CITY_MARGIN_PERCENT) {
+        unitPrice = Number(prod.discountPrice);
+      } else {
+        const discBase = Math.round(Number(prod.discountPrice) / 1.4);
+        const stockRatio = resolvedWeightLabel
+          ? getVariantStockUnits(resolvedWeightLabel, prod.unit as any)
+          : 1;
+        unitPrice = calculateDynamicSellingPrice(Number((discBase * stockRatio).toFixed(2)), appliedMargin, prodWeight);
+      }
     }
 
     const cleanQty = Math.max(0.25, Math.min(999, Number(qty)));

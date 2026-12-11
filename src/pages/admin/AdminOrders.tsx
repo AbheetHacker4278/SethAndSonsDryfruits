@@ -71,6 +71,7 @@ import {
   getProductBaseCost,
   getVariantBaseCost,
   calculateDynamicSellingPrice,
+  resolveTierSellingPrice,
   parseWeightGrams,
 } from '../../utils/priceCalculator';
 import { calculateOrderShippingCharge, calculateCustomWeightPrice, getVariantStockUnits, isSuratCity } from '../../../shared/catalogSeed';
@@ -339,14 +340,24 @@ export default function AdminOrders() {
     const margin = getTierMargin(tier);
     const baseCost = getProductBaseCost(prod);
     const weight = parseWeightGrams(prod.weightLabel || (prod.unit === 'gram' ? '1g' : '1kg')) || (prod.unit === 'gram' ? 1 : 1000);
-    return calculateDynamicSellingPrice(baseCost, margin, weight);
+    return resolveTierSellingPrice({
+      storedSellingPrice: prod.price,
+      baseCost,
+      marginPercent: margin,
+      weightInGrams: weight,
+    });
   };
 
   const getVariantTierPrice = (variant: any, tier: 'surat' | 'non_surat') => {
     const margin = getTierMargin(tier);
     const baseCost = getVariantBaseCost(variant);
     const weight = parseWeightGrams(variant.weightLabel) || 1000;
-    return calculateDynamicSellingPrice(baseCost, margin, weight);
+    return resolveTierSellingPrice({
+      storedSellingPrice: variant.sellingPrice,
+      baseCost,
+      marginPercent: margin,
+      weightInGrams: weight,
+    });
   };
 
   const getCustomTierPrice = (prod: any, grams: number, tier: 'surat' | 'non_surat') => {

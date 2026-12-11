@@ -430,4 +430,134 @@ describe('Admin Products Availability, Purchases Pool Breakdown, Procurement Edi
     expect(notifAfterClear.body.unreadCount).toBe(0);
     expect(notifAfterClear.body.stockAlerts.clearedAt).toBeTruthy();
   });
+
+  it('serves exact Admin Product Section 25% (Guest/Surat) and 40% (Non-Surat) prices across Catalog and Orders', async () => {
+    const { getCsrf } = await getAdminAgent();
+    const { agent, csrf } = await getCsrf(instance.app);
+    await loginAdminViaOtp(agent, csrf, spyTransport.sent);
+
+    const createRes = await agent
+      .post('/api/admin/erp/products')
+      .set('x-csrf-token', csrf)
+      .send({
+        name: 'Pecans Kernels (Test Fancy Halves)',
+        subtitle: 'Mammoth Reserve',
+        sku: 'AS-PCK-PARITY',
+        purchasePrice: 2396,
+        price: 3443,
+        gstRate: 5,
+        stock: 20,
+        minStockAlert: 3,
+        unit: 'kg',
+        weightLabel: '1kg',
+        categoryId: 'cat_almonds',
+        image: '/assets/products/badam.webp',
+        description: 'Parity check product.',
+        origin: 'Jammu',
+        grade: 'Fancy',
+        storageInstructions: 'Cool & dry',
+        featured: false,
+        status: 'published',
+        weightVariants: [
+          { weightLabel: '250g', sku: 'AS-PCK-PARITY-250G', purchasePrice: 615, sellingPrice: 861, stock: 20, active: true },
+          { weightLabel: '500g', sku: 'AS-PCK-PARITY-500G', purchasePrice: 1230, sellingPrice: 1722, stock: 20, active: true },
+          { weightLabel: '1kg', sku: 'AS-PCK-PARITY-1KG', purchasePrice: 2459, sellingPrice: 3527, stock: 20, active: true },
+        ],
+      });
+    expect(createRes.status).toBe(201);
+    const prodId = createRes.body.id;
+
+    // 1. Guest / First-time visitor -> Default 25% prices matching Admin View Modal
+    const guestCatalog = await request(instance.app).get('/api/products');
+    expect(guestCatalog.status).toBe(200);
+    const guestProd = guestCatalog.body.products.find((p: any) => p.id === prodId);
+    expect(guestProd.price).toBe(3070);
+    expect(guestProd.weightVariants.find((v: any) => v.weightLabel === '250g').sellingPrice).toBe(787.5);
+    expect(guestProd.weightVariants.find((v: any) => v.weightLabel === '500g').sellingPrice).toBe(1575);
+    expect(guestProd.weightVariants.find((v: any) => v.weightLabel === '1kg').sellingPrice).toBe(3148.75);
+
+    // 2. Surat logged-in patron -> 25% prices matching Admin View Modal
+    const { agent: suratAgent, csrf: suratCsrf0 } = await getCsrf(instance.app);
+    const regSurat = await suratAgent
+      .post('/api/auth/register')
+      .set('x-csrf-token', suratCsrf0)
+      .send({
+        fullName: 'Surat Parity Patron',
+        email: 'surat.parity@example.com',
+        mobileNumber: '9825001122',
+        password: 'RoyalPassword@99',
+        confirmPassword: 'RoyalPassword@99',
+        houseFlat: 'B-201',
+        streetArea: 'Vesu',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '395007',
+        country: 'India',
+        acceptTerms: true,
+      });
+    expect(regSurat.status).toBe(201);
+    const suratCatalog = await suratAgent.get('/api/products');
+    expect(suratCatalog.status).toBe(200);
+    const suratProd = suratCatalog.body.products.find((p: any) => p.id === prodId);
+    expect(suratProd.price).toBe(3070);
+    expect(suratProd.weightVariants.find((v: any) => v.weightLabel === '250g').sellingPrice).toBe(787.5);
+    expect(suratProd.weightVariants.find((v: any) => v.weightLabel === '500g').sellingPrice).toBe(1575);
+    expect(suratProd.weightVariants.find((v: any) => v.weightLabel === '1kg').sellingPrice).toBe(3148.75);
+
+    // 3. Non-Surat logged-in patron -> exact 40% prices matching Admin View Modal (3443, 861, 1722, 3527)
+    const { agent: nonSuratAgent, csrf: nsCsrf0 } = await getCsrf(instance.app);
+    const regNs = await nonSuratAgent
+      .post('/api/auth/register')
+      .set('x-csrf-token', nsCsrf0)
+      .send({
+        fullName: 'Mumbai Patron',
+        email: 'mumbai.parity@example.com',
+        mobileNumber: '9822001122',
+        password: 'RoyalPassword@99',
+        confirmPassword: 'RoyalPassword@99',
+        houseFlat: '101 Sea View',
+        streetArea: 'Marine Drive',
+        city: 'Mumbai',
+        state: 'Maharashtra',
+        pincode: '400020',
+        country: 'India',
+        acceptTerms: true,
+      });
+    expect(regNs.status).toBe(201);
+    const nsVerifyMail = [...spyTransport.sent].reverse().find(m => m.to === 'mumbai.parity@example.com');
+    const nsToken = nsVerifyMail!.text.match(/verify-email\?token=([a-f0-9]+)/)![1];
+    const nsCsrf = extractCookieValue(regNs.headers['set-cookie'], 'as_csrf') || nsCsrf0;
+    await nonSuratAgent.post('/api/auth/verify-email').set('x-csrf-token', nsCsrf).send({ token: nsToken });
+
+    const nsCatalog = await nonSuratAgent.get('/api/products');
+    expect(nsCatalog.status).toBe(200);
+    const nsProd = nsCatalog.body.products.find((p: any) => p.id === prodId);
+    expect(nsProd.price).toBe(3443);
+    expect(nsProd.weightVariants.find((v: any) => v.weightLabel === '250g').sellingPrice).toBe(861);
+    expect(nsProd.weightVariants.find((v: any) => v.weightLabel === '500g').sellingPrice).toBe(1722);
+    expect(nsProd.weightVariants.find((v: any) => v.weightLabel === '1kg').sellingPrice).toBe(3527);
+
+    // Order for 250g Non-Surat charges exact ₹861
+    await instance.db.models.Inventory.updateOne(
+      { productId: prodId, inventoryType: 'NON_SURAT' },
+      { $set: { isEnabled: true, availabilityMode: 'READY_STOCK', availableQuantity: 20, stockQuantity: 20 } }
+    );
+    const nsOrderRes = await nonSuratAgent
+      .post('/api/orders')
+      .set('x-csrf-token', nsCsrf)
+      .send({
+        items: [{ productId: prodId, weightLabel: '250g', quantity: 1 }],
+        deliveryAddress: {
+          fullName: 'Mumbai Patron',
+          mobileNumber: '9822001122',
+          deliveryAddress: '101 Sea View, Marine Drive',
+          city: 'Mumbai',
+          state: 'Maharashtra',
+          pincode: '400020',
+        },
+        paymentMethod: 'upi',
+      });
+    expect(nsOrderRes.status).toBe(201);
+    expect(nsOrderRes.body.order.subtotal).toBe(861);
+  });
 });

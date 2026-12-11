@@ -11,6 +11,7 @@ import {
   getProductBaseCost,
   getVariantBaseCost,
   calculateDynamicSellingPrice,
+  resolveTierSellingPrice,
 } from '../../shared/catalogSeed.ts';
 import { AppConfig } from '../config.ts';
 import { getWebsiteSettingsDoc, getBusinessSettingsDoc, MongoDatabase } from '../db/mongo.ts';
@@ -237,8 +238,11 @@ export function createPublicRouter(
 
   router.get('/products', async (req, res) => {
     res.setHeader('Vary', 'Cookie');
+    const shippingCity = req.user?.shippingAddress?.city?.trim() || '';
     const userMargin = req.user
-      ? (req.user.profitMargin ?? (req.user.shippingAddress?.city && !isSuratCity(req.user.shippingAddress.city) ? OTHER_CITY_MARGIN_PERCENT : SURAT_MARGIN_PERCENT))
+      ? (shippingCity
+          ? (isSuratCity(shippingCity) ? SURAT_MARGIN_PERCENT : OTHER_CITY_MARGIN_PERCENT)
+          : (req.user.profitMargin ?? GUEST_MARGIN_PERCENT))
       : GUEST_MARGIN_PERCENT;
 
     const [rows, variantsAll, categories, nonSuratInvRows, suratInvRows] = await Promise.all([
@@ -320,10 +324,17 @@ export function createPublicRouter(
 
       const baseCost = getProductBaseCost(base);
       const prodWeight = parseWeightGrams(base.weightLabel || (base.unit === 'gram' ? '1g' : '1kg')) || (base.unit === 'gram' ? 1 : 1000);
-      const dynamicPrice = calculateDynamicSellingPrice(baseCost, userMargin, prodWeight);
+      const dynamicPrice = resolveTierSellingPrice({
+        storedSellingPrice: base.price,
+        baseCost,
+        marginPercent: userMargin,
+        weightInGrams: prodWeight,
+      });
       const dynamicDiscountPrice =
         base.discountPrice && base.discountPrice > 0
-          ? calculateDynamicSellingPrice(Math.round(base.discountPrice / 1.40), userMargin, prodWeight)
+          ? (userMargin === OTHER_CITY_MARGIN_PERCENT
+              ? Number(base.discountPrice)
+              : calculateDynamicSellingPrice(Math.round(base.discountPrice / 1.40), userMargin, prodWeight))
           : null;
 
       const prodBaseUnit = (r.unit === 'gram' || r.unit === 'ml' || r.unit === 'piece' ? r.unit : 'kg') as
@@ -346,10 +357,17 @@ export function createPublicRouter(
           if ((!vBaseCost || vBaseCost <= 0) && baseCost > 0) {
             vBaseCost = Number(((baseCost / prodWeight) * vWeight).toFixed(2));
           }
-          const vDynamicPrice = calculateDynamicSellingPrice(vBaseCost, userMargin, vWeight);
+          const vDynamicPrice = resolveTierSellingPrice({
+            storedSellingPrice: v.sellingPrice,
+            baseCost: vBaseCost,
+            marginPercent: userMargin,
+            weightInGrams: vWeight,
+          });
           const vDynamicDiscount =
             v.discountPrice && Number(v.discountPrice) > 0
-              ? calculateDynamicSellingPrice(Math.round(Number(v.discountPrice) / 1.40), userMargin, vWeight)
+              ? (userMargin === OTHER_CITY_MARGIN_PERCENT
+                  ? Number(v.discountPrice)
+                  : calculateDynamicSellingPrice(Math.round(Number(v.discountPrice) / 1.40), userMargin, vWeight))
               : null;
           let vStock = 999;
           let vActive = true;

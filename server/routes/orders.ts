@@ -14,6 +14,7 @@ import {
   getProductBaseCost,
   getVariantBaseCost,
   calculateDynamicSellingPrice,
+  resolveTierSellingPrice,
 } from '../../shared/catalogSeed.ts';
 import { getBusinessSettingsDoc, MongoDatabase, syncInventoryRecord } from '../db/mongo.ts';
 import {
@@ -419,7 +420,12 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         const prodWeight = parseWeightGrams(prod.weightLabel || (prod.unit === 'gram' ? '1g' : '1kg')) || (prod.unit === 'gram' ? 1 : 1000);
         let itemBaseCost = prodBaseCost;
         let itemWeightGrams = prodWeight;
-        let effectivePrice = calculateDynamicSellingPrice(prodBaseCost, appliedProfitMargin, prodWeight);
+        let effectivePrice = resolveTierSellingPrice({
+          storedSellingPrice: prod.price,
+          baseCost: prodBaseCost,
+          marginPercent: appliedProfitMargin,
+          weightInGrams: prodWeight,
+        });
         let effectiveCost = prodBaseCost;
         let resolvedVariantId: string | null = null;
         let resolvedWeightLabel: string | null = null;
@@ -436,15 +442,24 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           }
           itemBaseCost = variantBaseCost;
           effectiveCost = variantBaseCost;
-          effectivePrice = calculateDynamicSellingPrice(variantBaseCost, appliedProfitMargin, itemWeightGrams);
+          effectivePrice = resolveTierSellingPrice({
+            storedSellingPrice: matchedVariant.sellingPrice,
+            baseCost: variantBaseCost,
+            marginPercent: appliedProfitMargin,
+            weightInGrams: itemWeightGrams,
+          });
 
           if (
             matchedVariant.discountPrice &&
             matchedVariant.discountPrice > 0 &&
             matchedVariant.discountPrice < matchedVariant.sellingPrice
           ) {
-            const discountBaseCost = Math.round(Number(matchedVariant.discountPrice) / 1.40);
-            effectivePrice = calculateDynamicSellingPrice(discountBaseCost, appliedProfitMargin, itemWeightGrams);
+            if (appliedProfitMargin === OTHER_CITY_MARGIN_PERCENT) {
+              effectivePrice = Number(matchedVariant.discountPrice);
+            } else {
+              const discountBaseCost = Math.round(Number(matchedVariant.discountPrice) / 1.40);
+              effectivePrice = calculateDynamicSellingPrice(discountBaseCost, appliedProfitMargin, itemWeightGrams);
+            }
           }
 
           stockUnitsPerPack = getVariantStockUnits(resolvedWeightLabel, prodBaseUnit);
@@ -456,16 +471,27 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           const priceRatio = stockUnitsPerPack / basePackUnits;
           itemBaseCost = Number((prodBaseCost * priceRatio).toFixed(2));
           effectiveCost = itemBaseCost;
-          effectivePrice = calculateDynamicSellingPrice(itemBaseCost, appliedProfitMargin, itemWeightGrams);
+          effectivePrice =
+            appliedProfitMargin === OTHER_CITY_MARGIN_PERCENT && Number(prod.price) > 0
+              ? Number((Number(prod.price) * priceRatio).toFixed(2))
+              : calculateDynamicSellingPrice(itemBaseCost, appliedProfitMargin, itemWeightGrams);
 
           if (prod.discountPrice && prod.discountPrice > 0 && prod.discountPrice < prod.price) {
-            const discountBaseCost = Math.round(Number(prod.discountPrice) / 1.40);
-            effectivePrice = calculateDynamicSellingPrice(Number((discountBaseCost * priceRatio).toFixed(2)), appliedProfitMargin, itemWeightGrams);
+            if (appliedProfitMargin === OTHER_CITY_MARGIN_PERCENT) {
+              effectivePrice = Number((Number(prod.discountPrice) * priceRatio).toFixed(2));
+            } else {
+              const discountBaseCost = Math.round(Number(prod.discountPrice) / 1.40);
+              effectivePrice = calculateDynamicSellingPrice(Number((discountBaseCost * priceRatio).toFixed(2)), appliedProfitMargin, itemWeightGrams);
+            }
           }
         } else {
           if (prod.discountPrice && prod.discountPrice > 0 && prod.discountPrice < prod.price) {
-            const discountBaseCost = Math.round(Number(prod.discountPrice) / 1.40);
-            effectivePrice = calculateDynamicSellingPrice(discountBaseCost, appliedProfitMargin, prodWeight);
+            if (appliedProfitMargin === OTHER_CITY_MARGIN_PERCENT) {
+              effectivePrice = Number(prod.discountPrice);
+            } else {
+              const discountBaseCost = Math.round(Number(prod.discountPrice) / 1.40);
+              effectivePrice = calculateDynamicSellingPrice(discountBaseCost, appliedProfitMargin, prodWeight);
+            }
           }
         }
 

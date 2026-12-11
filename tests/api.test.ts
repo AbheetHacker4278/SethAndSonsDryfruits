@@ -322,7 +322,7 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
       });
     expect(orderRes.status).toBe(201);
     expect(orderRes.body.order.orderNumber).toMatch(/^AS-ORD-/);
-    expect(orderRes.body.order.discountAmount).toBe(291); // 10% of 2912 (2kg kaju @ 1456 with 40% margin and universal shipping formula)
+    expect(orderRes.body.order.discountAmount).toBe(274); // 10% of 2744 (2kg kaju @ 1372 exact Admin 40% selling price)
     expect(
       spyTransport.sent.some(
         m => m.subject === 'Your Order Has Been Received! – Seth And Sons DryFruits'
@@ -1343,7 +1343,7 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
 
     const beforeSuratStock = Number((await instance.db.models.Product.findOne({ id: 'akhrot-best' }).lean())!.stock);
 
-    // Order 2 × 250g pack of akhrot-best for non-Surat customer (40% margin applies: (150 + 15) * 1.40 = 231 -> 2 * 231 = 462 subtotal, deduct 0.5 kg from NON_SURAT only)
+    // Order 2 × 250g pack of akhrot-best for non-Surat customer (exact Admin 40% variant sellingPrice = 210 -> 2 * 210 = 420 subtotal, deduct 0.5 kg from NON_SURAT only)
     const orderRes = await agent
       .post('/api/orders')
       .set('X-CSRF-Token', csrf)
@@ -1359,9 +1359,9 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
         },
       });
     expect(orderRes.status).toBe(201);
-    expect(orderRes.body.order.subtotal).toBe(462);
+    expect(orderRes.body.order.subtotal).toBe(420);
     expect(orderRes.body.order.items[0].weightLabel).toBe('250g');
-    expect(orderRes.body.order.items[0].unitPrice).toBe(231);
+    expect(orderRes.body.order.items[0].unitPrice).toBe(210);
     expect(orderRes.body.order.items[0].quantity).toBe(2);
 
     const afterSuratStock = Number((await instance.db.models.Product.findOne({ id: 'akhrot-best' }).lean())!.stock);
@@ -1391,7 +1391,8 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
         },
       });
     expect(oilOrderRes.status).toBe(201);
-    expect(oilOrderRes.body.order.subtotal).toBe(714);
+    expect(oilOrderRes.status).toBe(201);
+    expect(oilOrderRes.body.order.subtotal).toBe(698); // 2 * ₹349 exact Admin 40% variant sellingPrice
     expect(oilOrderRes.body.order.items[0].weightLabel).toBe('100ml');
     const afterNsOil = await instance.db.models.Inventory.findOne({ productId: 'oil-almond-100ml', inventoryType: 'NON_SURAT' }).lean();
     expect(Number(afterNsOil!.availableQuantity)).toBe(800);
@@ -1501,8 +1502,8 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
     // 1kg Kaju -> weight 1000g -> ceil(1000/500)*30 = 60
     expect(outstationOrderRes.body.order.shippingCharge).toBe(60);
     expect(outstationOrderRes.body.order.appliedProfitMargin).toBe(40);
-    // Kaju base cost = 980, weight = 1000g. Shipping = 60. Total cost = 1040. At 40% margin = 1040 * 1.40 = 1456
-    expect(outstationOrderRes.body.order.subtotal).toBe(1456);
+    // Kaju exact Admin 40% catalog price = 1372
+    expect(outstationOrderRes.body.order.subtotal).toBe(1372);
 
     // 2b. Non-Surat order with cart value above ₹5,000 -> Free shipping (₹0)
     const outstationFreeShipOrderRes = await agent
@@ -1521,7 +1522,7 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
       });
     expect(outstationFreeShipOrderRes.status).toBe(201);
     expect(outstationFreeShipOrderRes.body.order.shippingCharge).toBe(0);
-    expect(outstationFreeShipOrderRes.body.order.subtotal).toBe(1456 * 4); // 5824 > 5000
+    expect(outstationFreeShipOrderRes.body.order.subtotal).toBe(1372 * 4); // 5488 > 5000
 
     // 2c. Non-Surat order with Oil products -> Excluded from weight calculation (₹0 shipping)
     const outstationOilOrderRes = await agent
