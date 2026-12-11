@@ -43,6 +43,7 @@ import {
   PersistedOrder,
 } from '../services/api';
 import ScrollReveal from '../components/ScrollReveal';
+import PageHeaderMountainBackdrop from '../components/PageHeaderMountainBackdrop';
 import confetti from 'canvas-confetti';
 import {
   Search,
@@ -1056,7 +1057,7 @@ export default function Catalog({
   );
 
   return (
-    <div className="min-h-screen bg-[#0d0805] text-[#ede4dc] pt-20 sm:pt-28 pb-20 sm:pb-24">
+    <div className="min-h-screen bg-[#0d0805] text-[#ede4dc] pt-20 sm:pt-0 pb-20 sm:pb-24">
       <a
         href="#catalog-products"
         className="sr-only focus:not-sr-only focus:fixed focus:top-20 focus:left-4 focus:z-50 focus:px-4 focus:py-2 focus:rounded-full focus:bg-[#dfc471] focus:text-[#0d0805] focus:font-semibold focus:text-xs"
@@ -1064,20 +1065,23 @@ export default function Catalog({
         Skip to product catalog
       </a>
 
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Top Header Banner - Hidden in Phone view as requested */}
-        <div className="hidden sm:block">
+      {/* Top Header Banner with Full Kashmiri Himalayan Mountains - Hidden in Phone view as requested */}
+      <header className="relative hidden sm:block overflow-hidden pt-24 md:pt-28 pb-8 mb-8 border-b border-[#38281d]">
+        {/* Full-Width Kashmiri Himalayan Mountain Landscape Backdrop */}
+        <PageHeaderMountainBackdrop />
+
+        <div className="relative z-10 max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
           <ScrollReveal>
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 sm:gap-6 mb-8 pb-7 border-b border-[#38281d]">
-              <div>
-                <div className="inline-flex items-center gap-2 text-xs font-sans font-medium tracking-[0.25em] uppercase text-[#dfc471] mb-2 sm:mb-2.5">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 sm:gap-6">
+              <div className="[text-shadow:0_1px_12px_rgba(255,253,248,0.95)] dark:[text-shadow:0_1px_12px_rgba(8,4,2,0.92)]">
+                <div className="inline-flex items-center gap-2 text-xs font-sans font-semibold tracking-[0.25em] uppercase text-[#dfc471] mb-2 sm:mb-2.5">
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Seth And Sons DryFruits • Direct Harvest Selection</span>
                 </div>
                 <h1 className="font-serif text-2xl sm:text-5xl font-normal text-[#f9f6f2] tracking-tight">
                   Authentic Jammu Dry Fruits Catalog
                 </h1>
-                <p className="mt-2 text-xs sm:text-base text-[#d5c4b4] font-sans max-w-2xl leading-relaxed">
+                <p className="mt-2 text-xs sm:text-base font-medium text-[#2A1D12] dark:text-[#ede4dc] font-sans max-w-2xl leading-relaxed">
                   Choose your preferred pack size (250g, 500g, 1kg, or custom Admin packs), filter by category or origin, and order direct from Jammu.
                 </p>
               </div>
@@ -1086,7 +1090,7 @@ export default function Catalog({
                 <button
                   type="button"
                   onClick={() => navigate('/custom-order')}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 sm:py-3 rounded-full text-xs font-semibold tracking-wider uppercase bg-[#251a13] hover:bg-[#38281d] text-[#dfc471] border border-[#dfc471]/40 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471]"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 sm:py-3 rounded-full text-xs font-semibold tracking-wider uppercase bg-[#FFFDF8]/80 hover:bg-[#FFFDF8] dark:bg-[#251a13]/90 dark:hover:bg-[#38281d] backdrop-blur-xs text-[#dfc471] border border-[#dfc471]/50 shadow-sm transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471]"
                 >
                   <Gift className="w-3.5 h-3.5" />
                   <span>Bespoke Custom Demand</span>
@@ -1104,6 +1108,9 @@ export default function Catalog({
             </div>
           </ScrollReveal>
         </div>
+      </header>
+
+      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
 
         {/* Quick Category Jump Strip */}
         <div

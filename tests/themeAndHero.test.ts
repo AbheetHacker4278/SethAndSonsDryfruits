@@ -12,6 +12,7 @@ import HeroVideo from '../src/components/HeroVideo';
 import ProvenanceParallaxBanner from '../src/components/ProvenanceParallaxBanner';
 import AuthMountainBackdrop from '../src/components/AuthMountainBackdrop';
 import Footer from '../src/components/Footer';
+import WhyChooseUs from '../src/components/WhyChooseUs';
 import { PRODUCTS, type CatalogProduct } from '../src/data/products';
 import {
   selectCategoryShowcaseGroups,
@@ -321,5 +322,48 @@ describe('Royal Harvest Theme System, Fade Flow Transitions, Account Contrast & 
     expect(footerHtml).toContain('bg-[#FFFDF8]/15');
     expect(footerHtml).toContain('Signature Harvests');
     expect(footerHtml).toContain('Analytics Preferences');
+  });
+
+  it('renders WhyChooseUs pillar cards with hover saffron pot background reveal in bottom-right corner', () => {
+    const whyUsHtml = renderToStaticMarkup(React.createElement(WhyChooseUs));
+    expect(whyUsHtml).toContain('Premium Quality');
+    expect(whyUsHtml).toContain('/assets/saffron-bowl-cutout.png');
+    expect(whyUsHtml).toContain('-right-4 -bottom-4');
+  });
+
+  it('wires full Kashmiri mountain backdrop into Catalog and OrderHistory top header banners', () => {
+    const backdropSrc = readFileSync(
+      resolve(process.cwd(), 'src/components/PageHeaderMountainBackdrop.tsx'),
+      'utf8'
+    );
+    const catalogSrc = readFileSync(resolve(process.cwd(), 'src/pages/Catalog.tsx'), 'utf8');
+    const ordersSrc = readFileSync(resolve(process.cwd(), 'src/pages/OrderHistory.tsx'), 'utf8');
+    expect(backdropSrc).toContain('/assets/auth-kashmir-mountains.jpg');
+    expect(catalogSrc).toContain('PageHeaderMountainBackdrop');
+    expect(catalogSrc).toContain('Authentic Jammu Dry Fruits Catalog');
+    expect(ordersSrc).toContain('PageHeaderMountainBackdrop');
+    expect(ordersSrc).toContain('Orders &amp; Shipment History');
+  });
+
+  it('renders mirrored opposite-direction mountain layer on the right side of HeroVideo without birds and with transparent borderless cards', () => {
+    const heroSrc = readFileSync(resolve(process.cwd(), 'src/components/HeroVideo.tsx'), 'utf8');
+    expect(heroSrc).toContain('linear-gradient(270deg');
+    expect(heroSrc).toContain('-scale-x-100');
+    expect(heroSrc).not.toContain('farBirdsX');
+    expect(heroSrc).toContain('rounded-2xl border-0 bg-transparent');
+  });
+
+  it('keeps Navbar top header clean without background image while preserving mobile drawer prop', () => {
+    const navbarSrc = readFileSync(resolve(process.cwd(), 'src/components/Navbar.tsx'), 'utf8');
+    expect(navbarSrc).not.toContain('/assets/navbar-kashmir-botanical.jpg');
+    expect(navbarSrc).not.toContain('/assets/auth-kashmir-mountains.jpg');
+    expect(navbarSrc).toContain('/assets/saffron-bowl-cutout.png');
+  });
+
+  it('integrates PageHeaderMountainBackdrop and botanical silk backdrop cleanly across Account.tsx', () => {
+    const accountSrc = readFileSync(resolve(process.cwd(), 'src/pages/Account.tsx'), 'utf8');
+    expect(accountSrc).toContain('PageHeaderMountainBackdrop');
+    expect(accountSrc).toContain('/assets/navbar-kashmir-botanical.jpg');
+    expect(accountSrc).toContain('Patron Account Sanctuary');
   });
 });

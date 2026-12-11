@@ -6,6 +6,7 @@ import { apiRequest, ApiError, type NonSuratOrderRequest, PersistedOrder } from 
 import { formatINR } from '../utils/priceCalculator';
 import { generateWhatsAppUrl } from '../utils/whatsapp';
 import ScrollReveal from '../components/ScrollReveal';
+import PageHeaderMountainBackdrop from '../components/PageHeaderMountainBackdrop';
 
 interface OrderHistoryProps {
   onReorder: (items: { productId: string; quantity: number; variantId?: string | null }[]) => void;
@@ -119,31 +120,39 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#0d0805] text-[#ede4dc] pt-28 pb-24">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-        <ScrollReveal>
-          <div className="mb-12 pb-6 border-b border-[#38281d] flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div>
-              <span className="text-[11px] font-sans tracking-[0.25em] uppercase text-[#dfc471] font-semibold block mb-2">
-                Seth And Sons DryFruits • Patron Portal
-              </span>
-              <h1 className="font-serif text-3xl sm:text-5xl font-normal text-[#f9f6f2] tracking-tight">
-                Orders &amp; Shipment History
-              </h1>
-              <p className="mt-2 text-sm text-[#d5c4b4]/80 font-sans">
-                Track live dispatch stages, inspect receipts, and re-order signature Jammu harvests.
-              </p>
-            </div>
+    <div className="min-h-screen bg-[#0d0805] text-[#ede4dc] pb-24">
+      {/* Top Header Banner with Full Kashmiri Himalayan Mountains */}
+      <header className="relative overflow-hidden pt-24 sm:pt-28 pb-8 mb-10 border-b border-[#38281d]">
+        <PageHeaderMountainBackdrop />
 
-            <Link
-              to="/catalog"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#251a13] hover:bg-[#dfc471] text-[#ede4dc] hover:text-[#0d0805] border border-[#dfc471]/30 transition-colors self-start md:self-auto"
-            >
-              <span>Explore Catalog</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-        </ScrollReveal>
+        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <ScrollReveal>
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div className="[text-shadow:0_1px_12px_rgba(255,253,248,0.95)] dark:[text-shadow:0_1px_12px_rgba(8,4,2,0.92)]">
+                <span className="text-[11px] font-sans tracking-[0.25em] uppercase text-[#dfc471] font-semibold block mb-2">
+                  Seth And Sons DryFruits • Patron Portal
+                </span>
+                <h1 className="font-serif text-3xl sm:text-5xl font-normal text-[#f9f6f2] tracking-tight">
+                  Orders &amp; Shipment History
+                </h1>
+                <p className="mt-2 text-sm font-medium text-[#2A1D12] dark:text-[#ede4dc]/90 font-sans">
+                  Track live dispatch stages, inspect receipts, and re-order signature Jammu harvests.
+                </p>
+              </div>
+
+              <Link
+                to="/catalog"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#FFFDF8]/80 hover:bg-[#dfc471] dark:bg-[#251a13]/90 text-[#18100A] dark:text-[#ede4dc] hover:text-[#0d0805] backdrop-blur-xs border border-[#dfc471]/45 shadow-sm transition-colors self-start md:self-auto"
+              >
+                <span>Explore Catalog</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+          </ScrollReveal>
+        </div>
+      </header>
+
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
 
         {!user ? (
           <div className="text-center py-20 px-6 bg-[#150d09] border border-[#38281d] rounded-3xl max-w-lg mx-auto space-y-4">

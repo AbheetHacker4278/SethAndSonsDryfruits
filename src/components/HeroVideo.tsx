@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AnimatePresence, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ArrowRight, Gift, Headphones, Leaf, MapPin, PackageCheck, ShieldCheck, Sparkles, Star, Truck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -110,33 +110,6 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
   const { isDark } = useTheme();
   const shouldReduceMotion = useReducedMotion();
 
-  const rawMouseX = useMotionValue(0);
-  const rawMouseY = useMotionValue(0);
-  const smoothMouseX = useSpring(rawMouseX, { stiffness: 85, damping: 20, mass: 0.6 });
-  const smoothMouseY = useSpring(rawMouseY, { stiffness: 85, damping: 20, mass: 0.6 });
-
-  const farBirdsX = useTransform(smoothMouseX, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-14, 14]);
-  const farBirdsY = useTransform(smoothMouseY, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-9, 9]);
-  const midBirdsX = useTransform(smoothMouseX, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-28, 28]);
-  const midBirdsY = useTransform(smoothMouseY, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-16, 16]);
-  const midBirdsRotate = useTransform(smoothMouseX, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-2.2, 2.2]);
-  const nearBirdsX = useTransform(smoothMouseX, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-42, 42]);
-  const nearBirdsY = useTransform(smoothMouseY, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-24, 24]);
-  const nearBirdsRotate = useTransform(smoothMouseX, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-3.5, 3.5]);
-
-  const handleHeroMouseMove = (e: MouseEvent<HTMLElement>) => {
-    if (shouldReduceMotion) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    rawMouseX.set((e.clientX - rect.left) / rect.width - 0.5);
-    rawMouseY.set((e.clientY - rect.top) / rect.height - 0.5);
-  };
-
-  const handleHeroMouseLeave = () => {
-    rawMouseX.set(0);
-    rawMouseY.set(0);
-  };
-
   const website = publicSettings?.website;
   const eyebrowText = (website?.welcomeEyebrow || '').trim() || 'NEW LAUNCH • ROYAL HARVEST RESERVE';
   const headlineText = (website?.welcomeTitle || '').trim() || 'Welcome to Seth And Sons DryFruits';
@@ -218,8 +191,6 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
   return (
     <section
       id="hero"
-      onMouseMove={handleHeroMouseMove}
-      onMouseLeave={handleHeroMouseLeave}
       className={`relative overflow-hidden transition-colors duration-300 ${isDark ? 'rh-hero-dark bg-[#10100F] text-[#F5F0E7]' : 'rh-hero-light bg-[#FAF7F0] text-[#21201C]'
         }`}
     >
@@ -265,55 +236,25 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
         />
       </div>
 
-      {/* Mouse-Reactive Background Birds on the Right Sky Canvas */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden z-[5]">
-        {/* Distant Upper-Right Sky Flock (Clear below fixed navbar on phone & desktop) */}
-        <motion.div
-          style={{ x: farBirdsX, y: farBirdsY }}
-          className="absolute right-3 sm:right-[5%] lg:right-[8%] top-[76px] sm:top-14 w-36 sm:w-72 will-change-transform"
-        >
-          <svg
-            viewBox="0 0 320 140"
-            fill="none"
-            className={`w-full h-auto ${isDark ? 'opacity-35 text-[#DFC471]' : 'opacity-55 text-[#465448]'}`}
-          >
-            <path d="M24 38 C32 30, 42 30, 50 38 C58 30, 68 30, 76 38 C67 34, 58 35, 50 41 C42 35, 33 34, 24 38 Z" fill="currentColor" />
-            <path d="M108 22 C114 16, 121 16, 127 22 C133 16, 140 16, 146 22 C139 19, 133 20, 127 25 C121 20, 115 19, 108 22 Z" fill="currentColor" opacity="0.82" />
-            <path d="M188 46 C193 41, 199 41, 204 46 C209 41, 215 41, 220 46 C214 43.5, 209 44, 204 48 C199 44, 194 43.5, 188 46 Z" fill="currentColor" opacity="0.8" />
-            <path d="M248 26 C252 22, 257 22, 261 26 C265 22, 270 22, 274 26 C269 24, 265 24.5, 261 27.5 C257 24.5, 253 24, 248 26 Z" fill="currentColor" opacity="0.65" />
-          </svg>
-        </motion.div>
-
-        {/* Mid-Plane Outer-Right Sky Soaring Flock */}
-        <motion.div
-          style={{ x: midBirdsX, y: midBirdsY, rotate: midBirdsRotate }}
-          className="hidden md:block absolute right-0 xl:right-2 top-32 sm:top-36 w-20 lg:w-24 xl:w-32 will-change-transform"
-        >
-          <svg
-            viewBox="0 0 120 220"
-            fill="none"
-            className={`w-full h-auto ${isDark ? 'opacity-45 text-[#C6A15B]' : 'opacity-65 text-[#2E4233]'}`}
-          >
-            <path d="M26 40 C36 29, 48 29, 57 38 C66 29, 78 29, 88 40 C76 34, 66 36, 57 44 C48 36, 38 34, 26 40 Z" fill="currentColor" />
-            <path d="M44 106 C52 98, 62 98, 69 105 C76 98, 86 98, 94 106 C84 101, 76 103, 69 109 C62 103, 54 101, 44 106 Z" fill="currentColor" opacity="0.88" />
-            <path d="M32 164 C38 158, 46 158, 52 163 C58 158, 66 158, 72 164 C65 160, 58 161, 52 166 C46 161, 39 160, 32 164 Z" fill="currentColor" opacity="0.72" />
-          </svg>
-        </motion.div>
-
-        {/* Near Lower-Right Open Horizon Glide Pair */}
-        <motion.div
-          style={{ x: nearBirdsX, y: nearBirdsY, rotate: nearBirdsRotate }}
-          className="hidden sm:block absolute right-4 lg:right-8 bottom-24 sm:bottom-28 w-28 sm:w-36 will-change-transform"
-        >
-          <svg
-            viewBox="0 0 180 120"
-            fill="none"
-            className={`w-full h-auto ${isDark ? 'opacity-55 text-[#DFC471]' : 'opacity-75 text-[#203B25]'}`}
-          >
-            <path d="M44 48 C59 31, 78 32, 91 45 C104 32, 123 31, 138 48 C121 40, 105 42, 91 53 C77 42, 61 40, 44 48 Z" fill="currentColor" />
-            <path d="M110 78 C119 68, 130 68, 138 76 C146 68, 157 68, 166 78 C156 73, 146 74, 138 81 C130 74, 120 73, 110 78 Z" fill="#8C6422" opacity="0.82" />
-          </svg>
-        </motion.div>
+      {/* Mirrored Opposite-Direction Kashmir Mountain Layer balancing the Right Hero Canvas */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none hidden sm:block absolute inset-0 overflow-hidden"
+        style={{
+          WebkitMaskImage:
+            'linear-gradient(270deg, rgba(0,0,0,0.90) 0%, rgba(0,0,0,0.72) 15%, rgba(0,0,0,0.22) 28%, rgba(0,0,0,0) 44%)',
+          maskImage:
+            'linear-gradient(270deg, rgba(0,0,0,0.90) 0%, rgba(0,0,0,0.72) 15%, rgba(0,0,0,0.22) 28%, rgba(0,0,0,0) 44%)',
+        }}
+      >
+        <img
+          src="/assets/hero-kashmir-mountain.jpg"
+          alt=""
+          decoding="async"
+          className={`absolute top-0 right-0 h-full w-auto max-w-none object-contain object-left -scale-x-100 select-none transition-opacity duration-500 ${
+            isDark ? 'opacity-20 invert mix-blend-screen' : 'opacity-76 mix-blend-multiply'
+          }`}
+        />
       </div>
 
       {/* Main Content Container */}
@@ -427,15 +368,12 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
             transition={{ duration: 0.6, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
             className="lg:col-span-6 space-y-4"
           >
-            {/* Auto-Rotating 5-Product Spotlight Card (4s transitions, full image, no price shown) */}
+            {/* Auto-Rotating 5-Product Spotlight Card (4s transitions, full image, transparent without border) */}
             {activeProduct && (
               <div
                 onMouseEnter={() => setIsSpotlightPaused(true)}
                 onMouseLeave={() => setIsSpotlightPaused(false)}
-                className={`relative rounded-2xl border p-4 sm:p-5 transition-all ${isDark
-                    ? 'bg-[#191815]/95 border-[#342F25] shadow-[0_24px_48px_-20px_rgba(0,0,0,0.65)]'
-                    : 'bg-white/95 border-[#E6DDC9] shadow-[0_24px_48px_-20px_rgba(32,59,37,0.16)]'
-                  }`}
+                className="relative rounded-2xl border-0 bg-transparent p-2 sm:p-3 transition-all [text-shadow:0_1px_10px_rgba(250,247,240,0.92)] dark:[text-shadow:0_1px_10px_rgba(16,16,15,0.9)]"
               >
                 {/* Top Row: Slide Counter + Origin (Fixed single-line height, zero Newly Launched badge) */}
                 <div className="h-7 flex items-center justify-between gap-2 mb-4">
@@ -465,7 +403,7 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
                   {/* Left: Full-Bleed Square Product Image with Smooth Transition */}
                   <div className="sm:col-span-6">
                     <div
-                      className={`relative aspect-square w-full rounded-2xl overflow-hidden border ${isDark ? 'border-[#332E24] bg-[#22201B]' : 'border-[#EAE1CF] bg-white'
+                      className={`relative aspect-square w-full rounded-2xl overflow-hidden border-0 shadow-[0_14px_32px_-12px_rgba(32,59,37,0.18)] ${isDark ? 'bg-[#22201B]' : 'bg-white'
                         }`}
                     >
                       <AnimatePresence mode="wait">
@@ -616,13 +554,8 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
               </div>
             )}
 
-            {/* Verified Customer Social Proof & 4.8/5 Rating Strip */}
-            <div
-              className={`rounded-2xl border px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isDark
-                  ? 'bg-[#191815]/92 border-[#312C22]'
-                  : 'bg-[#FFFDF8]/95 border-[#E6DDC9] shadow-[0_8px_24px_-12px_rgba(32,59,37,0.12)]'
-                }`}
-            >
+            {/* Verified Customer Social Proof & 4.8/5 Rating Strip (transparent without border) */}
+            <div className="rounded-2xl border-0 bg-transparent px-2 sm:px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 [text-shadow:0_1px_10px_rgba(250,247,240,0.92)] dark:[text-shadow:0_1px_10px_rgba(16,16,15,0.9)]">
               <div className="flex items-start gap-2.5 max-w-xs">
                 <span
                   aria-hidden="true"

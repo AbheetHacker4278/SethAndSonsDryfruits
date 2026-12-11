@@ -41,6 +41,7 @@ import {
 } from '../services/api';
 import { formatINR } from '../utils/priceCalculator';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
+import PageHeaderMountainBackdrop from '../components/PageHeaderMountainBackdrop';
 import { evaluatePasswordStrength } from '../utils/passwordStrength';
 
 type AccountTab =
@@ -471,7 +472,47 @@ export default function Account({ onReorder }: AccountProps) {
   ];
 
   return (
-    <div className="min-h-screen bg-[#0d0805] text-[#ede4dc] pt-20 sm:pt-28 pb-16 sm:pb-24 px-3 sm:px-6 lg:px-8">
+    <div className="relative min-h-screen bg-[#0d0805] text-[#ede4dc] pb-16 sm:pb-24 overflow-hidden">
+      {/* Top Patron Account Sanctuary Banner with Full Kashmiri Himalayan Mountains */}
+      <header className="relative z-10 overflow-hidden pt-24 sm:pt-28 pb-7 mb-7 sm:mb-8 border-b border-[#38281d]">
+        <PageHeaderMountainBackdrop />
+
+        <div className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="[text-shadow:0_1px_12px_rgba(255,253,248,0.95)] dark:[text-shadow:0_1px_12px_rgba(8,4,2,0.92)]">
+              <div className="inline-flex items-center gap-2 text-[11px] font-sans tracking-[0.24em] uppercase text-[#dfc471] font-semibold mb-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Seth And Sons DryFruits • Patron Account Sanctuary</span>
+              </div>
+              <h1 data-clarity-mask="true" className="font-serif text-2xl sm:text-4xl font-normal text-[#f9f6f2] tracking-tight">
+                Welcome back, {user.name.split(' ')[0]}
+              </h1>
+              <p className="mt-1.5 text-xs sm:text-sm font-medium text-[#2A1D12] dark:text-[#ede4dc]/90 font-sans max-w-2xl">
+                Manage your Jammu harvest deliveries, courier tracking, saved addresses, and member allocations.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
+              <Link
+                to="/catalog"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#FFFDF8]/82 hover:bg-[#dfc471] dark:bg-[#251a13]/90 text-[#18100A] dark:text-[#ede4dc] hover:text-[#0d0805] backdrop-blur-xs border border-[#dfc471]/45 shadow-xs transition-colors"
+              >
+                <span>Catalog</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+              <Link
+                to="/orders"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#FFFDF8]/82 hover:bg-[#dfc471] dark:bg-[#251a13]/90 text-[#18100A] dark:text-[#ede4dc] hover:text-[#0d0805] backdrop-blur-xs border border-[#dfc471]/45 shadow-xs transition-colors"
+              >
+                <Package className="w-3.5 h-3.5 text-[#dfc471]" />
+                <span>Orders</span>
+              </Link>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div className="relative z-10 px-3 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
         {/* Mobile Quick Tab Carousel */}
         <div className="lg:hidden flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
@@ -484,7 +525,7 @@ export default function Account({ onReorder }: AccountProps) {
                 onClick={() => switchTab(item.id)}
                 className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${active
                   ? 'bg-[#064e3b] text-[#dfc471] border border-[#dfc471]/40 shadow-sm'
-                  : 'bg-[#150d09] text-[#d5c4b4] border border-[#38281d]'
+                  : 'bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm text-[#d5c4b4] border border-[#C6A15B]/30 dark:border-[#38281d]'
                   }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -501,19 +542,33 @@ export default function Account({ onReorder }: AccountProps) {
 
         {/* Sidebar */}
         <aside className="lg:col-span-3 space-y-4">
-          <div className="bg-[#150d09] border border-[#38281d] rounded-2xl sm:rounded-3xl p-5 sm:p-6 text-center space-y-3">
-            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full mx-auto overflow-hidden bg-[#251a13] border-2 border-[#dfc471]/60 flex items-center justify-center text-[#dfc471] text-xl sm:text-2xl font-serif">
+          <div className="relative overflow-hidden bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] rounded-2xl sm:rounded-3xl p-5 sm:p-6 text-center space-y-3 shadow-[0_12px_32px_rgba(32,20,10,0.06)]">
+            {/* Botanical Silk Header Crest on Patron Avatar Card */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-24 overflow-hidden select-none"
+            >
+              <img
+                src="/assets/navbar-kashmir-botanical.jpg"
+                alt=""
+                decoding="async"
+                className="w-full h-full object-cover object-top opacity-80 dark:opacity-25 contrast-[1.03]"
+              />
+              <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#FFFDF8]/45 to-[#FFFDF8] dark:via-[#150E0A]/65 dark:to-[#150E0A]" />
+            </div>
+
+            <div className="relative z-10 w-16 h-16 sm:w-20 sm:h-20 rounded-full mx-auto overflow-hidden bg-[#251a13] border-2 border-[#dfc471]/70 shadow-md flex items-center justify-center text-[#dfc471] text-xl sm:text-2xl font-serif">
               {user.profilePicture ? (
                 <img src={user.profilePicture} alt={user.name} className="w-full h-full object-cover" />
               ) : (
                 user.name.charAt(0).toUpperCase()
               )}
             </div>
-            <div data-clarity-mask="true">
+            <div data-clarity-mask="true" className="relative z-10">
               <h2 className="font-serif text-lg sm:text-xl text-[#f9f6f2]">{user.name}</h2>
               <p className="text-xs text-[#d5c4b4]/70 break-all">{user.email}</p>
             </div>
-            <div className="flex justify-center">
+            <div className="relative z-10 flex justify-center">
               {user.emailVerified ? (
                 <span className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-full bg-emerald-950/70 border border-emerald-500/40 text-emerald-300">
                   <CheckCircle2 className="w-3 h-3" />
@@ -549,7 +604,7 @@ export default function Account({ onReorder }: AccountProps) {
             </div>
           </div>
 
-          <nav className="hidden lg:block bg-[#150d09] border border-[#38281d] rounded-3xl p-3 space-y-1">
+          <nav className="hidden lg:block bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-3 space-y-1">
             {navItems.map(item => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -625,25 +680,25 @@ export default function Account({ onReorder }: AccountProps) {
           {activeTab === 'overview' && (
             <div className="space-y-6">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <div className="bg-[#150d09] border border-[#38281d] rounded-2xl p-5">
+                <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-2xl p-5">
                   <div className="text-[11px] uppercase tracking-wider text-[#d5c4b4]/60">Total Orders</div>
                   <div className="text-3xl font-bold text-[#dfc471] mt-1">{overviewStats.totalOrders}</div>
                 </div>
-                <div className="bg-[#150d09] border border-[#38281d] rounded-2xl p-5">
+                <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-2xl p-5">
                   <div className="text-[11px] uppercase tracking-wider text-[#d5c4b4]/60">Loyalty Points</div>
                   <div className="text-3xl font-bold text-emerald-400 mt-1">{overviewStats.loyaltyPoints}</div>
                 </div>
-                <div className="bg-[#150d09] border border-[#38281d] rounded-2xl p-5">
+                <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-2xl p-5">
                   <div className="text-[11px] uppercase tracking-wider text-[#d5c4b4]/60">Available Coupons</div>
                   <div className="text-3xl font-bold text-[#f9f6f2] mt-1">{overviewStats.availableCouponsCount}</div>
                 </div>
-                <div className="bg-[#150d09] border border-[#38281d] rounded-2xl p-5">
+                <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-2xl p-5">
                   <div className="text-[11px] uppercase tracking-wider text-[#d5c4b4]/60">Mobile</div>
                   <div className="text-sm font-semibold text-[#ede4dc] mt-2">{user.phone || 'Not set'}</div>
                 </div>
               </div>
 
-              <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-4">
+              <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-4">
                 <div className="flex items-center justify-between">
                   <h3 className="font-serif text-2xl text-[#f9f6f2]">Recent Orders</h3>
                   <button
@@ -689,7 +744,7 @@ export default function Account({ onReorder }: AccountProps) {
           {/* 2. MY PROFILE */}
           {activeTab === 'profile' && (
             <div className="space-y-6">
-              <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-6">
+              <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-6">
                 <h2 className="font-serif text-2xl text-[#f9f6f2]">Personal Details &amp; Avatar</h2>
 
                 <div className="flex items-center gap-4">
@@ -739,7 +794,7 @@ export default function Account({ onReorder }: AccountProps) {
                 </form>
               </div>
 
-              <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-4">
+              <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-4">
                 <h3 className="font-serif text-xl text-[#f9f6f2]">Change Email Address</h3>
                 <p data-clarity-mask="true" className="text-xs text-[#d5c4b4]/75">
                   Current Email: <strong className="text-[#f9f6f2]">{user.email}</strong>
@@ -779,7 +834,7 @@ export default function Account({ onReorder }: AccountProps) {
 
           {/* 3. MY ORDERS */}
           {activeTab === 'orders' && (
-            <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-5">
+            <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="font-serif text-2xl text-[#f9f6f2]">My Orders</h2>
                 <div className="flex items-center gap-3">
@@ -893,7 +948,7 @@ export default function Account({ onReorder }: AccountProps) {
 
           {/* 4. TRACK MY ORDER */}
           {activeTab === 'track' && (
-            <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-5">
+            <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-5">
               <h2 className="font-serif text-2xl text-[#f9f6f2]">Track My Order</h2>
               <form
                 data-clarity-mask="true"
@@ -957,7 +1012,7 @@ export default function Account({ onReorder }: AccountProps) {
                 </div>
               )}
 
-              <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-4">
+              <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-4">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <h2 className="font-serif text-2xl text-[#f9f6f2]">Saved Shipping Addresses</h2>
                   <span className="text-xs text-[#d5c4b4]/60">Manage your saved delivery destinations</span>
@@ -1028,7 +1083,7 @@ export default function Account({ onReorder }: AccountProps) {
 
               {/* Single Address Policy: Show Add Form only when no address exists; otherwise show policy card */}
               {addresses.length === 0 ? (
-                <form data-clarity-mask="true" onSubmit={handleSaveAddress} className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-4">
+                <form data-clarity-mask="true" onSubmit={handleSaveAddress} className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-4">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <h3 className="font-serif text-xl text-[#f9f6f2] flex items-center gap-2">
                       <Plus className="w-4 h-4 text-[#dfc471]" />
@@ -1165,7 +1220,7 @@ export default function Account({ onReorder }: AccountProps) {
                   </div>
                 </form>
               ) : (
-                <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-4">
+                <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-4">
                   <div className="flex items-center gap-3">
                     <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[#dfc471]">
                       <ShieldCheck className="w-5 h-5" />
@@ -1206,7 +1261,7 @@ export default function Account({ onReorder }: AccountProps) {
 
           {/* 6. WISHLIST */}
           {activeTab === 'wishlist' && (
-            <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-5">
+            <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-5">
               <h2 className="font-serif text-2xl text-[#f9f6f2]">Saved Wishlist</h2>
               {wishlist.length === 0 ? (
                 <p className="text-sm text-[#d5c4b4]/70">
@@ -1246,7 +1301,7 @@ export default function Account({ onReorder }: AccountProps) {
 
           {/* 7. NOTIFICATIONS */}
           {activeTab === 'notifications' && (
-            <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-5">
+            <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-5">
               <div className="flex items-center justify-between">
                 <h2 className="font-serif text-2xl text-[#f9f6f2]">Notifications</h2>
                 <button
@@ -1293,7 +1348,7 @@ export default function Account({ onReorder }: AccountProps) {
 
           {/* 8. EMAIL PREFERENCES (Part 9) */}
           {activeTab === 'preferences' && (
-            <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-6">
+            <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-6">
               <div>
                 <h2 className="font-serif text-2xl text-[#f9f6f2]">Email Communication Preferences</h2>
                 <p className="text-xs text-[#d5c4b4]/75 mt-1">
@@ -1362,7 +1417,7 @@ export default function Account({ onReorder }: AccountProps) {
 
           {/* 9. COUPONS */}
           {activeTab === 'coupons' && (
-            <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-5">
+            <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-5">
               <h2 className="font-serif text-2xl text-[#f9f6f2]">Available Coupons &amp; Offers</h2>
               {coupons.length === 0 ? (
                 <p className="text-sm text-[#d5c4b4]/70">No active coupons right now.</p>
@@ -1399,7 +1454,7 @@ export default function Account({ onReorder }: AccountProps) {
 
           {/* 10. CHANGE PASSWORD */}
           {activeTab === 'password' && (
-            <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 space-y-5">
+            <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-5">
               <h2 className="font-serif text-2xl text-[#f9f6f2]">Change Account Password</h2>
               <form data-clarity-mask="true" onSubmit={handleChangePassword} className="space-y-4 max-w-md">
                 <div>
@@ -1449,6 +1504,7 @@ export default function Account({ onReorder }: AccountProps) {
             </div>
           )}
         </main>
+      </div>
       </div>
     </div>
   );
