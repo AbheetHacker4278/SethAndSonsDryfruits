@@ -118,6 +118,12 @@ export const DEFAULT_WEBSITE_SETTINGS = {
   tagline: 'A Legacy of Quality & Taste',
   heroBanners: BRAND_CONFIG.heroVideos,
   featuredProductIds: ['kaju', 'badam', 'kesar'],
+  welcomeEnabled: true,
+  welcomeEyebrow: 'New Launch • Royal Harvest Reserve',
+  welcomeTitle: 'Welcome to Seth And Sons DryFruits',
+  welcomeSubtitle: 'Discover our latest hand-graded Jammu & Kashmir harvest, curated fresh for discerning tables.',
+  welcomeCtaLabel: 'Enter Website',
+  newlyLaunchedProductIds: [] as string[],
   navbarItems: DEFAULT_NAVBAR_ITEMS,
   promotionalSections: [
     {
@@ -1655,6 +1661,29 @@ function normalizeWebsiteSettings(raw?: Record<string, any>): typeof DEFAULT_WEB
     featuredProductIds: Array.isArray(src.featuredProductIds)
       ? src.featuredProductIds.map(String)
       : [...DEFAULT_WEBSITE_SETTINGS.featuredProductIds],
+    welcomeEnabled:
+      typeof src.welcomeEnabled === 'boolean'
+        ? src.welcomeEnabled
+        : DEFAULT_WEBSITE_SETTINGS.welcomeEnabled,
+    welcomeEyebrow:
+      typeof src.welcomeEyebrow === 'string'
+        ? src.welcomeEyebrow
+        : DEFAULT_WEBSITE_SETTINGS.welcomeEyebrow,
+    welcomeTitle:
+      typeof src.welcomeTitle === 'string' && src.welcomeTitle.trim()
+        ? src.welcomeTitle
+        : DEFAULT_WEBSITE_SETTINGS.welcomeTitle,
+    welcomeSubtitle:
+      typeof src.welcomeSubtitle === 'string'
+        ? src.welcomeSubtitle
+        : DEFAULT_WEBSITE_SETTINGS.welcomeSubtitle,
+    welcomeCtaLabel:
+      typeof src.welcomeCtaLabel === 'string' && src.welcomeCtaLabel.trim()
+        ? src.welcomeCtaLabel
+        : DEFAULT_WEBSITE_SETTINGS.welcomeCtaLabel,
+    newlyLaunchedProductIds: Array.isArray(src.newlyLaunchedProductIds)
+      ? src.newlyLaunchedProductIds.map(String).filter(Boolean)
+      : [...DEFAULT_WEBSITE_SETTINGS.newlyLaunchedProductIds],
     navbarItems: Array.isArray(src.navbarItems)
       ? normalizeNavbarItems(src.navbarItems)
       : DEFAULT_WEBSITE_SETTINGS.navbarItems.map(item => ({ ...item })),

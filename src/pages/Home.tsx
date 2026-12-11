@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { LifeBuoy, ArrowRight } from 'lucide-react';
 import { motion, useScroll, useSpring } from 'motion/react';
 import HeroVideo from '../components/HeroVideo';
+import ProvenanceParallaxBanner from '../components/ProvenanceParallaxBanner';
 import ParallaxSection from '../components/ParallaxSection';
 import ProductShowcase from '../components/ProductShowcase';
 import HarvestVideoShowcase from '../components/HarvestVideoShowcase';
@@ -74,22 +75,7 @@ export default function Home({ onNavigateToRequest, onNavigateToCatalog }: HomeP
         onRequestOrder={(productId) => onNavigateToRequest(productId)}
       />
 
-      {activePromos.length > 0 && (
-        <section className="relative bg-[#150d09] border-y border-[#38281d] py-5 px-4 sm:px-6 lg:px-8">
-          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-center gap-5 sm:gap-10 text-center sm:text-left">
-            {activePromos.slice(0, 2).map((promo, i) => (
-              <div key={i} className="px-4 py-1">
-                <div className="font-mono text-[11px] uppercase tracking-[0.22em] text-[#dfc471] font-semibold">
-                  {promo.title}
-                </div>
-                {promo.subtitle && (
-                  <p className="text-xs sm:text-sm font-serif text-[#d5c4b4]/90 mt-0.5">{promo.subtitle}</p>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+      <ProvenanceParallaxBanner promos={activePromos} />
 
       {/* 2. Parallax Depth Feature Showcase with GSAP: Top Selling Product */}
       <ParallaxSection

@@ -365,25 +365,16 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
         </div>
       </div>
 
-      {/* MOBILE DROPDOWN MENU AS PER IMAGE 2 */}
+      {/* MOBILE DROPDOWN MENU WITH SAFFRON BRASS BOWL BACKGROUND PROP */}
       {isMobileMenuOpen && (
-        <div className="lg:hidden relative min-h-[calc(100dvh-60px)] bg-[var(--rh-bg-primary)]/98 backdrop-blur-md border-b border-[var(--rh-border)] px-4 pt-4 pb-8 space-y-2.5 shadow-2xl overflow-y-auto rh-motion-transform">
-          {/* Subtle Ambient Gold Bottom Glow Curves matching Image 2 */}
+        <div className="lg:hidden relative min-h-[calc(100dvh-60px)] flex flex-col justify-between bg-[var(--rh-bg-primary)]/98 backdrop-blur-md border-b border-[var(--rh-border)] px-4 pt-4 pb-6 shadow-2xl overflow-x-hidden overflow-y-auto rh-motion-transform">
+          {/* Subtle Ambient Gold Bottom Glow */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -bottom-16 -right-16 w-64 h-64 bg-[radial-gradient(ellipse_at_center,rgba(223,196,113,0.12)_0%,transparent_70%)] blur-2xl"
+            className="pointer-events-none absolute -bottom-14 -right-14 w-64 h-64 bg-[radial-gradient(ellipse_at_center,rgba(223,196,113,0.16)_0%,transparent_70%)] blur-2xl"
           />
-          <svg
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-0 right-0 w-48 h-32 opacity-25 text-[#dfc471]"
-            viewBox="0 0 200 120"
-            fill="none"
-            stroke="currentColor"
-          >
-            <path d="M0 120 C60 100 120 70 200 10" strokeWidth="1" />
-            <path d="M40 120 C90 105 140 85 200 40" strokeWidth="0.75" />
-          </svg>
 
+          <div className="relative z-10 space-y-2.5">
           {/* 1. View Cart Large Pill Card */}
           <button
             type="button"
@@ -515,6 +506,34 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
               <span className="text-sm sm:text-base font-medium tracking-wide">Login / Register</span>
             </Link>
           )}
+          </div>
+
+          {/* Softly Faded Background Saffron Brass Bowl & Crocus Prop in lower mobile drawer space */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none select-none relative z-0 mt-5 pt-2 flex items-end justify-between"
+          >
+            <div className="pb-2 pr-2 max-w-[145px] opacity-75">
+              <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#8C6422] dark:text-[#DFC471]/85">
+                Kashmir Reserve
+              </p>
+              <p className="font-serif italic text-xs text-[var(--rh-text-secondary)]/85 mt-0.5 leading-snug">
+                Pure hand-graded harvests.
+              </p>
+            </div>
+            <img
+              src="/assets/saffron-bowl-cutout.png"
+              alt=""
+              decoding="async"
+              style={{
+                WebkitMaskImage:
+                  'linear-gradient(135deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.62) 45%, rgba(0,0,0,0.92) 100%)',
+                maskImage:
+                  'linear-gradient(135deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.62) 45%, rgba(0,0,0,0.92) 100%)',
+              }}
+              className="w-48 sm:w-56 h-auto -mr-2 -mb-2 opacity-[0.28] dark:opacity-[0.22] mix-blend-multiply dark:mix-blend-normal"
+            />
+          </div>
         </div>
       )}
     </header>

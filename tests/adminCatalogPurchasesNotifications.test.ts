@@ -560,4 +560,38 @@ describe('Admin Products Availability, Purchases Pool Breakdown, Procurement Edi
     expect(nsOrderRes.status).toBe(201);
     expect(nsOrderRes.body.order.subtotal).toBe(861);
   });
+
+  it('persists Welcome Page & Newly Launched product selection in Website Settings and reflects it in public settings', async () => {
+    const defaultPub = await request(instance.app).get('/api/settings/public');
+    expect(defaultPub.status).toBe(200);
+    expect(defaultPub.body.website.welcomeEnabled).toBe(true);
+    expect(Array.isArray(defaultPub.body.website.newlyLaunchedProductIds)).toBe(true);
+
+    const { getCsrf } = await getAdminAgent();
+    const { agent, csrf } = await getCsrf(instance.app);
+    await loginAdminViaOtp(agent, csrf, spyTransport.sent);
+
+    const updateRes = await agent
+      .put('/api/admin/settings/website')
+      .set('x-csrf-token', csrf)
+      .send({
+        welcomeEnabled: true,
+        welcomeEyebrow: 'Winter Reserve Launch',
+        welcomeTitle: 'Welcome to Seth And Sons Harvest Launch',
+        welcomeSubtitle: 'Fresh Jammu Mamara almonds just arrived.',
+        welcomeCtaLabel: 'Enter Store',
+        newlyLaunchedProductIds: ['badam', 'kesar'],
+      });
+    expect(updateRes.status).toBe(200);
+    expect(updateRes.body.settings.welcomeEnabled).toBe(true);
+    expect(updateRes.body.settings.welcomeEyebrow).toBe('Winter Reserve Launch');
+    expect(updateRes.body.settings.newlyLaunchedProductIds).toEqual(['badam', 'kesar']);
+
+    const afterPub = await request(instance.app).get('/api/settings/public');
+    expect(afterPub.status).toBe(200);
+    expect(afterPub.body.website.welcomeEnabled).toBe(true);
+    expect(afterPub.body.website.welcomeEyebrow).toBe('Winter Reserve Launch');
+    expect(afterPub.body.website.welcomeTitle).toBe('Welcome to Seth And Sons Harvest Launch');
+    expect(afterPub.body.website.newlyLaunchedProductIds).toEqual(['badam', 'kesar']);
+  });
 });

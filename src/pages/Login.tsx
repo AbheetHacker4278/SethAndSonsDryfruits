@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import ScrollReveal from '../components/ScrollReveal';
+import AuthMountainBackdrop from '../components/AuthMountainBackdrop';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest, ApiError, AuthUser, toApiUrl } from '../services/api';
 
@@ -77,21 +78,13 @@ export default function Login() {
   };
 
   return (
-    <div className="relative min-h-screen bg-[#0c0704] text-[#ede4dc] pt-28 pb-24 flex items-center justify-center px-4 sm:px-6 overflow-hidden">
-      {/* Ambient Luxury Lighting Orbs */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-48 left-1/2 -translate-x-1/2 w-[650px] h-[380px] bg-[radial-gradient(ellipse_at_center,rgba(223,196,113,0.14)_0%,transparent_70%)] blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute bottom-12 -left-24 w-[450px] h-[350px] bg-[radial-gradient(ellipse_at_center,rgba(185,146,37,0.08)_0%,transparent_70%)] blur-2xl"
-      />
+    <div className="relative min-h-screen bg-[#FAF6EE] dark:bg-[#0c0704] text-[#ede4dc] pt-28 pb-24 flex items-center justify-center px-4 sm:px-6 overflow-hidden">
+      <AuthMountainBackdrop />
 
       <div className="w-full max-w-lg relative z-10">
         <ScrollReveal>
           {/* Grand Luxury Glassmorphic Card */}
-          <div className="relative bg-gradient-to-b from-[#180f0a] via-[#140d09] to-[#110a07] border-2 border-[#dfc471]/35 rounded-3xl p-6 sm:p-10 shadow-[0_25px_70px_rgba(0,0,0,0.85),0_0_40px_rgba(212,175,55,0.08)] overflow-hidden">
+          <div className="relative bg-[#FFFDF8]/56 dark:bg-[#140C08]/58 backdrop-blur-md border-2 border-[#dfc471]/45 rounded-3xl p-6 sm:p-10 shadow-[0_24px_65px_rgba(32,20,10,0.16)] dark:shadow-[0_25px_70px_rgba(0,0,0,0.85),0_0_40px_rgba(212,175,55,0.08)] overflow-hidden">
             {/* Top Gold Foil Accent Bar */}
             <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#dfc471] to-transparent" />
 
@@ -132,7 +125,7 @@ export default function Login() {
                     value={email}
                     onChange={e => setEmail(e.target.value)}
                     placeholder="you@domain.com"
-                    className="w-full pl-11 pr-4 py-3.5 rounded-xl bg-[#231710] border-2 border-[#543d2c] hover:border-[#dfc471]/60 focus:border-[#dfc471] focus:ring-4 focus:ring-[#dfc471]/20 focus:bg-[#2a1a13] text-sm sm:text-base text-white placeholder:text-[#a89584] placeholder:font-normal focus:outline-none transition-all shadow-inner"
+                    className="w-full pl-11 pr-4 py-3.5 rounded-xl bg-[#FFFDF8]/52 dark:bg-[#21150E]/58 backdrop-blur-xs border-2 border-[#543d2c] hover:border-[#dfc471]/60 focus:border-[#dfc471] focus:ring-4 focus:ring-[#dfc471]/20 focus:bg-[#FFFDF8]/72 dark:focus:bg-[#281A12]/72 text-sm sm:text-base text-white placeholder:text-[#a89584] placeholder:font-normal focus:outline-none transition-all shadow-inner"
                   />
                 </div>
               </div>
@@ -159,7 +152,7 @@ export default function Login() {
                     value={password}
                     onChange={e => setPassword(e.target.value)}
                     placeholder="Enter your password"
-                    className="w-full pl-11 pr-12 py-3.5 rounded-xl bg-[#231710] border-2 border-[#543d2c] hover:border-[#dfc471]/60 focus:border-[#dfc471] focus:ring-4 focus:ring-[#dfc471]/20 focus:bg-[#2a1a13] text-sm sm:text-base text-white placeholder:text-[#a89584] placeholder:font-normal focus:outline-none transition-all shadow-inner"
+                    className="w-full pl-11 pr-12 py-3.5 rounded-xl bg-[#FFFDF8]/52 dark:bg-[#21150E]/58 backdrop-blur-xs border-2 border-[#543d2c] hover:border-[#dfc471]/60 focus:border-[#dfc471] focus:ring-4 focus:ring-[#dfc471]/20 focus:bg-[#FFFDF8]/72 dark:focus:bg-[#281A12]/72 text-sm sm:text-base text-white placeholder:text-[#a89584] placeholder:font-normal focus:outline-none transition-all shadow-inner"
                   />
                   <button
                     type="button"
@@ -174,7 +167,7 @@ export default function Login() {
 
               {/* Remember Me */}
               <div className="pt-1">
-                <label className="flex items-center gap-3 p-2.5 rounded-xl bg-[#170e0a]/60 border border-[#38281d] hover:border-[#dfc471]/40 transition-colors cursor-pointer text-xs sm:text-sm text-[#ede4dc]">
+                <label className="flex items-center gap-3 p-2.5 rounded-xl bg-[#FFFDF8]/45 dark:bg-[#160D09]/48 backdrop-blur-xs border border-[#38281d] hover:border-[#dfc471]/40 transition-colors cursor-pointer text-xs sm:text-sm text-[#ede4dc]">
                   <input
                     type="checkbox"
                     checked={rememberMe}
@@ -202,14 +195,14 @@ export default function Login() {
               <div className="mt-6">
                 <div className="relative flex items-center justify-center my-5">
                   <div className="border-t border-[#3d2a1d] w-full" />
-                  <span className="bg-[#140d09] px-3.5 text-[11px] uppercase tracking-[0.2em] text-[#d5c4b4]/70 font-semibold shrink-0">
+                  <span className="bg-[#FFFDF8]/68 dark:bg-[#140C08]/68 rounded-full px-3.5 text-[11px] uppercase tracking-[0.2em] text-[#d5c4b4]/70 font-semibold shrink-0">
                     Or Continue With
                   </span>
                   <div className="border-t border-[#3d2a1d] w-full" />
                 </div>
                 <a
                   href={toApiUrl('/api/auth/google')}
-                  className="w-full py-3.5 px-6 rounded-full text-xs font-bold tracking-wider uppercase bg-[#231710] hover:bg-[#2b1c13] text-[#faf6f0] border-2 border-[#543d2c] hover:border-[#dfc471]/70 transition-all flex items-center justify-center gap-3 shadow-sm hover:shadow-[0_0_20px_rgba(223,196,113,0.15)]"
+                  className="w-full py-3.5 px-6 rounded-full text-xs font-bold tracking-wider uppercase bg-[#FFFDF8]/58 hover:bg-[#FFFDF8]/78 dark:bg-[#21150E]/62 dark:hover:bg-[#281A12]/78 backdrop-blur-xs text-[#faf6f0] border-2 border-[#543d2c] hover:border-[#dfc471]/70 transition-all flex items-center justify-center gap-3 shadow-sm hover:shadow-[0_0_20px_rgba(223,196,113,0.15)]"
                 >
                   <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                     <path

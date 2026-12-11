@@ -678,6 +678,12 @@ export interface PublicWebsiteSettings {
   tagline: string;
   heroBanners: string[];
   featuredProductIds: string[];
+  welcomeEnabled?: boolean;
+  welcomeEyebrow?: string;
+  welcomeTitle?: string;
+  welcomeSubtitle?: string;
+  welcomeCtaLabel?: string;
+  newlyLaunchedProductIds?: string[];
   navbarItems?: NavbarItemConfig[];
   promotionalSections: Array<{ title: string; subtitle: string; active: boolean }>;
   footerAbout: string;

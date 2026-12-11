@@ -32,17 +32,47 @@ export default function Footer() {
   };
 
   return (
-    <footer className="relative bg-[#0d0805] text-[#d5c4b4] border-t border-[#38281d] pt-20 pb-12 overflow-hidden">
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-48 h-px bg-gradient-to-r from-transparent via-[#dfc471] to-transparent" />
+    <footer className="relative bg-[#FAF6EE] dark:bg-[#0B0604] text-[#d5c4b4] border-t border-[#38281d] pt-14 sm:pt-16 pb-10 overflow-hidden">
+      {/* Full-Width Kashmiri Himalayan Mountain Landscape Backdrop */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none"
+      >
+        <img
+          src="/assets/auth-kashmir-mountains.jpg"
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="w-full h-full object-cover object-[center_36%] opacity-95 dark:opacity-50 contrast-[1.03] saturate-[1.04] dark:brightness-[0.7] transition-opacity duration-500"
+        />
+        {/* Top seam feather + gentle Light Mode contrast veil preserving full mountain clarity */}
+        <div
+          className="absolute inset-0 dark:hidden"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(250, 248, 243, 0.84) 0%, rgba(250, 248, 243, 0.28) 26%, rgba(250, 248, 243, 0.20) 74%, rgba(250, 248, 243, 0.46) 100%)',
+          }}
+        />
+        <div
+          className="hidden dark:block absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(13, 8, 5, 0.86) 0%, rgba(13, 8, 5, 0.36) 34%, rgba(13, 8, 5, 0.62) 100%)',
+          }}
+        />
+      </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 lg:gap-12 pb-16 border-b border-[#251a13]">
+      <div className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 z-10 w-48 h-px bg-gradient-to-r from-transparent via-[#dfc471] to-transparent" />
+
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 [text-shadow:0_1px_10px_rgba(255,253,248,0.95)] dark:[text-shadow:0_1px_10px_rgba(8,4,2,0.92)]">
+        {/* Transparent Pavilion Container letting the crisp mountains shine right behind the columns */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-8 lg:gap-10 rounded-3xl bg-[#FFFDF8]/15 dark:bg-[#140C08]/24 border border-[#C6A15B]/30 dark:border-[#dfc471]/25 px-6 py-8 sm:px-9 sm:py-10">
           <div className="lg:col-span-4">
             <Link to="/" onClick={smoothScrollTop}>
               <AnimatedLogo size="lg" showSubtitle={true} />
             </Link>
 
-            <p className="mt-5 text-sm text-[#d5c4b4]/80 leading-relaxed font-sans pr-4">
+            <p className="mt-5 text-sm font-medium text-[#2A1D12] dark:text-[#ede4dc]/92 leading-relaxed font-sans pr-4">
               {footerAbout}
             </p>
 
@@ -63,7 +93,7 @@ export default function Footer() {
             <h4 className="font-serif text-base text-[#f9f6f2] font-semibold tracking-wide uppercase mb-4 text-[13px]">
               Explore
             </h4>
-            <ul className="space-y-2.5 text-sm">
+            <ul className="space-y-2.5 text-sm font-medium text-[#2A1D12] dark:text-[#ede4dc]/90">
               <li><Link to="/" onClick={smoothScrollTop} className="hover:text-[#dfc471] transition-colors">Home</Link></li>
               <li>
                 <Link
@@ -117,7 +147,7 @@ export default function Footer() {
             <h4 className="font-serif text-base text-[#f9f6f2] font-semibold tracking-wide uppercase mb-4 text-[13px]">
               Signature Harvests
             </h4>
-            <ul className="space-y-2.5 text-sm">
+            <ul className="space-y-2.5 text-sm font-medium text-[#2A1D12] dark:text-[#ede4dc]/90">
               {products.slice(0, 6).map(product => (
                 <li key={product.id}>
                   <button
@@ -129,7 +159,7 @@ export default function Footer() {
                     className="hover:text-[#dfc471] transition-colors cursor-pointer text-left flex items-center justify-between w-full pr-4"
                   >
                     <span>{product.name}</span>
-                    <span className="text-xs text-[#dfc471]/70 font-sans tabular-nums">
+                    <span className="text-xs text-[#745218] dark:text-[#dfc471] font-bold font-sans tabular-nums">
                       ₹{product.price}/{product.weightLabel || (product.unit === 'gram' ? 'g' : product.unit === 'ml' ? '100ml' : product.unit === 'piece' ? 'piece' : 'kg')}
                     </span>
                   </button>
@@ -142,7 +172,7 @@ export default function Footer() {
             <h4 className="font-serif text-base text-[#f9f6f2] font-semibold tracking-wide uppercase mb-4 text-[13px]">
               Concierge
             </h4>
-            <div className="space-y-3 text-sm text-[#d5c4b4]/85">
+            <div className="space-y-3 text-sm font-medium text-[#2A1D12] dark:text-[#ede4dc]/92">
               <div className="flex items-start gap-2.5">
                 <MapPin className="w-4 h-4 text-[#dfc471] shrink-0 mt-0.5" />
                 <span>{dispatchLocation}</span>
@@ -190,7 +220,7 @@ export default function Footer() {
           </div>
         </div>
 
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#d5c4b4]/60">
+        <div className="mt-6 rounded-2xl bg-[#FFFDF8]/22 dark:bg-[#140C08]/28 border border-[#C6A15B]/28 dark:border-[#38281d]/75 px-5 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 text-xs font-semibold text-[#1E140B] dark:text-[#ede4dc]/90">
           <p>© {currentYear} {brandName}. All rights reserved.</p>
           <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6">
             <span>Pure Mountain Harvest</span>

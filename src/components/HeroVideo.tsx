@@ -1,734 +1,740 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'motion/react';
+import { ArrowRight, Gift, Headphones, Leaf, MapPin, PackageCheck, ShieldCheck, Sparkles, Star, Truck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { formatINR } from '../utils/priceCalculator';
-import {
-  selectCategoryShowcaseGroups,
-  type HeroCategoryGroup,
-  type HeroShowcaseProduct,
-} from '../utils/heroShowcase';
+import type { CatalogProduct } from '../data/products';
 import './HeroVideo.css';
+
+const HERO_SPOTLIGHT_COUNT = 5;
+const HERO_ROTATE_INTERVAL_MS = 4000;
+const PREFERRED_SPOTLIGHT_IDS = [
+  'kesar',
+  'badam',
+  'kaju',
+  'pista',
+  'akhrot',
+  'anjeer-jammu',
+  'kishmish-green',
+];
 
 interface HeroVideoProps {
   onExplore: () => void;
   onRequestOrder: (productId?: string) => void;
 }
 
-const FALLBACK_SHOWCASE: HeroShowcaseProduct = {
-  productId: 'kesar',
-  name: 'Kesar (Saffron)',
-  categoryKey: 'kesar',
-  categoryLabel: 'Kesar',
-  origin: 'Pampore Kashmiri Fields',
-  caption: 'Pure A++ Kashmiri Mongra crimson threads graded by hand',
-  price: 357,
-  unitLabel: 'g',
-  comparisonCost: 357000,
-  image: '/assets/products/kesar.webp',
-  fallbackImage: '/assets/products/kesar.jpg',
-};
+const HERITAGE_PILLARS = [
+  {
+    key: 'graded',
+    title: 'Hand-Graded',
+    subtitle: 'in Jammu',
+    icon: 'leaf',
+  },
+  {
+    key: 'fresh',
+    title: 'Vacuum-Sealed',
+    subtitle: 'Freshness',
+    icon: 'seal',
+  },
+  {
+    key: 'farms',
+    title: 'From Trusted',
+    subtitle: 'Kashmir Farms',
+    icon: 'mountain',
+  },
+  {
+    key: 'authentic',
+    title: '100% Authentic',
+    subtitle: 'Premium Quality',
+    icon: 'shield',
+  },
+] as const;
 
-const FALLBACK_GROUP: HeroCategoryGroup = {
-  categoryKey: 'kesar',
-  categoryLabel: 'Kesar',
-  topProduct: FALLBACK_SHOWCASE,
-  variants: [FALLBACK_SHOWCASE],
-};
-
-function ArrowRightGlyph({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M5 12h14" />
-      <path d="m13 6 6 6-6 6" />
-    </svg>
-  );
+function splitHeroTitle(rawTitle: string): { lead: string; brand: string; accent: string } {
+  const cleaned = rawTitle.trim() || 'Welcome to Seth And Sons DryFruits';
+  const match = cleaned.match(/^(Welcome\s+to)\s+(.+?)\s+(Dry\s*Fruits?)$/i);
+  if (match) {
+    return {
+      lead: match[1],
+      brand: match[2],
+      accent: match[3],
+    };
+  }
+  const words = cleaned.split(/\s+/);
+  if (words.length >= 4) {
+    return {
+      lead: words.slice(0, 2).join(' '),
+      brand: words.slice(2, -1).join(' '),
+      accent: words[words.length - 1],
+    };
+  }
+  if (words.length >= 2) {
+    return {
+      lead: words.slice(0, -1).join(' '),
+      brand: '',
+      accent: words[words.length - 1],
+    };
+  }
+  return { lead: cleaned, brand: '', accent: '' };
 }
 
-function LeafOriginGlyph({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M19 5c-7 0-12 4.5-12 11.5 0 .8.1 1.7.3 2.5C14.5 19 19 14 19 5Z" />
-      <path d="M5 19c2.5-3 6-6 10-8" />
-    </svg>
-  );
+function PillarIcon({ icon, isDark }: { icon: (typeof HERITAGE_PILLARS)[number]['icon']; isDark: boolean }) {
+  const stroke = isDark ? '#DFC471' : '#8D6928';
+  switch (icon) {
+    case 'leaf':
+      return <Leaf className="w-4 h-4" strokeWidth={1.7} style={{ color: stroke }} />;
+    case 'seal':
+      return (
+        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="7" />
+          <circle cx="12" cy="12" r="2.5" />
+          <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+        </svg>
+      );
+    case 'mountain':
+      return (
+        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3 19l6-11 4.5 7 3-4.5L21 19H3z" />
+          <path d="M8.5 11.5L10.5 13l2-2" />
+        </svg>
+      );
+    case 'shield':
+      return <ShieldCheck className="w-4 h-4" strokeWidth={1.7} style={{ color: stroke }} />;
+  }
 }
 
-function ShieldSealGlyph({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M12 3 4.5 6.2v5.4c0 4.6 3.1 8.6 7.5 9.9 4.4-1.3 7.5-5.3 7.5-9.9V6.2L12 3Z" />
-      <path d="m9 12 2 2 4-4" />
-    </svg>
-  );
-}
-
-function BloomCrestGlyph({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M12 3c1.8 2.4 2.7 5 2.7 7.5 0 2.5-1.2 4.5-2.7 4.5s-2.7-2-2.7-4.5C9.3 8 10.2 5.4 12 3Z" />
-      <path d="M5 9.5c2.6.5 4.9 1.9 6.2 4.2-.8 2.2-2.8 3.6-4.7 3.2-1.8-.4-2.5-3.4-1.5-7.4Z" />
-      <path d="M19 9.5c-2.6.5-4.9 1.9-6.2 4.2.8 2.2 2.8 3.6 4.7 3.2 1.8-.4 2.5-3.4 1.5-7.4Z" />
-      <path d="M7 20.5h10" />
-    </svg>
-  );
-}
-
-/** Light-mode-only floating sage & forest green botanical leaves */
-function FloatingBotanicalLeaf({
-  className = '',
-  idSuffix = '1',
-}: {
-  className?: string;
-  idSuffix?: string;
-}) {
-  const gradId = `rh-leaf-grad-${idSuffix}`;
-  return (
-    <svg viewBox="0 0 56 36" fill="none" className={className} aria-hidden="true">
-      <defs>
-        <linearGradient id={gradId} x1="0%" y1="100%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="var(--hero-sage-light)" stopOpacity="0.48" />
-          <stop offset="55%" stopColor="var(--hero-sage)" stopOpacity="0.58" />
-          <stop offset="100%" stopColor="var(--hero-forest)" stopOpacity="0.65" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M5 26C15 10 34 4 50 7C43 23 25 32 5 26Z"
-        fill={`url(#${gradId})`}
-      />
-      <path
-        d="M8 25C21 19 34 13 47 8"
-        stroke="var(--hero-forest)"
-        strokeOpacity="0.34"
-        strokeWidth="1.15"
-        strokeLinecap="round"
-      />
-      <path
-        d="M21 19L18 14M31 15L28 10.5M26 17L30 20.5M36 13L39 16"
-        stroke="var(--hero-forest)"
-        strokeOpacity="0.22"
-        strokeWidth="0.9"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function BotanicalSprigAccent({ className = '' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 84 64" fill="none" className={className} aria-hidden="true">
-      <path
-        d="M10 54C24 41 42 26 70 12"
-        stroke="var(--hero-sage)"
-        strokeOpacity="0.38"
-        strokeWidth="1.2"
-        strokeLinecap="round"
-      />
-      <path
-        d="M28 40C25 30 30 22 39 19C41 28 36 37 28 40Z"
-        fill="var(--hero-sage-light)"
-        fillOpacity="0.35"
-      />
-      <path
-        d="M36 35C44 37 51 42 54 49C45 50 38 44 36 35Z"
-        fill="var(--hero-sage)"
-        fillOpacity="0.28"
-      />
-      <path
-        d="M52 21C50 13 55 7 63 5C65 13 60 19 52 21Z"
-        fill="var(--hero-forest)"
-        fillOpacity="0.24"
-      />
-    </svg>
-  );
-}
-
-function HeroBotanicalDivider({ withGreenery }: { withGreenery: boolean }) {
-  return (
-    <svg
-      viewBox="0 0 380 28"
-      fill="none"
-      className="w-full max-w-[300px] sm:max-w-[360px] h-auto mx-auto mt-2.5 select-none"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="rh-hero-divider-gold" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor={withGreenery ? 'var(--hero-sage)' : 'var(--hero-gold)'} stopOpacity="0" />
-          <stop offset="22%" stopColor={withGreenery ? 'var(--hero-sage)' : 'var(--hero-gold)'} stopOpacity={withGreenery ? '0.45' : '0.65'} />
-          <stop offset="38%" stopColor="var(--hero-gold)" stopOpacity="0.85" />
-          <stop offset="50%" stopColor="var(--hero-gold-deep)" stopOpacity="0.95" />
-          <stop offset="62%" stopColor="var(--hero-gold)" stopOpacity="0.85" />
-          <stop offset="78%" stopColor={withGreenery ? 'var(--hero-sage)' : 'var(--hero-gold)'} stopOpacity={withGreenery ? '0.45' : '0.65'} />
-          <stop offset="100%" stopColor={withGreenery ? 'var(--hero-sage)' : 'var(--hero-gold)'} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <line x1="12" y1="16" x2="152" y2="16" stroke="url(#rh-hero-divider-gold)" strokeWidth="1" />
-      <line x1="228" y1="16" x2="368" y2="16" stroke="url(#rh-hero-divider-gold)" strokeWidth="1" />
-
-      {withGreenery && (
-        <>
-          <path d="M161 15C165 11.5 169 11.5 172 15C168.5 17.5 164.5 17.5 161 15Z" fill="var(--hero-sage)" fillOpacity="0.72" />
-          <path d="M219 15C215 11.5 211 11.5 208 15C211.5 17.5 215.5 17.5 219 15Z" fill="var(--hero-sage)" fillOpacity="0.72" />
-        </>
-      )}
-
-      <path d="M190 3C192.6 7.4 193 11.4 190 16.5C187 11.4 187.4 7.4 190 3Z" fill="var(--hero-gold)" />
-      <path d="M180.5 7.5C184.5 9 187 12.2 187.8 16.8C183.4 15.6 180.6 12.2 180.5 7.5Z" fill="var(--hero-gold)" fillOpacity="0.88" />
-      <path d="M199.5 7.5C195.5 9 193 12.2 192.2 16.8C196.6 15.6 199.4 12.2 199.5 7.5Z" fill="var(--hero-gold)" fillOpacity="0.88" />
-      <path
-        d="M173.5 13.5C178.2 13 182.2 15.2 185 18.8C180 19.2 175.8 17.2 173.5 13.5Z"
-        fill={withGreenery ? 'var(--hero-sage)' : 'var(--hero-gold)'}
-        fillOpacity="0.7"
-      />
-      <path
-        d="M206.5 13.5C201.8 13 197.8 15.2 195 18.8C200 19.2 204.2 17.2 206.5 13.5Z"
-        fill={withGreenery ? 'var(--hero-sage)' : 'var(--hero-gold)'}
-        fillOpacity="0.7"
-      />
-      <circle
-        cx="190"
-        cy="22.5"
-        r="1.6"
-        fill={withGreenery ? 'var(--hero-forest)' : 'var(--hero-gold-deep)'}
-        fillOpacity={withGreenery ? '0.75' : '0.95'}
-      />
-    </svg>
-  );
-}
-
-export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps) {
-  const { products, categories } = useAuth();
+export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoProps) {
+  const navigate = useNavigate();
+  const { products, publicSettings } = useAuth();
   const { isDark } = useTheme();
+  const shouldReduceMotion = useReducedMotion();
 
-  const categoryGroups = useMemo(() => {
-    const groups = selectCategoryShowcaseGroups(products, categories, 7);
-    return groups.length > 0 ? groups : [FALLBACK_GROUP];
-  }, [products, categories]);
+  const rawMouseX = useMotionValue(0);
+  const rawMouseY = useMotionValue(0);
+  const smoothMouseX = useSpring(rawMouseX, { stiffness: 85, damping: 20, mass: 0.6 });
+  const smoothMouseY = useSpring(rawMouseY, { stiffness: 85, damping: 20, mass: 0.6 });
 
-  const [selectedCategoryKey, setSelectedCategoryKey] = useState<string>(
-    categoryGroups[0].categoryKey
-  );
-  const [selectedProductId, setSelectedProductId] = useState<string>(
-    categoryGroups[0].topProduct.productId
-  );
-  const [imgSrcMap, setImgSrcMap] = useState<Record<string, string>>({});
+  const farBirdsX = useTransform(smoothMouseX, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-14, 14]);
+  const farBirdsY = useTransform(smoothMouseY, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-9, 9]);
+  const midBirdsX = useTransform(smoothMouseX, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-28, 28]);
+  const midBirdsY = useTransform(smoothMouseY, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-16, 16]);
+  const midBirdsRotate = useTransform(smoothMouseX, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-2.2, 2.2]);
+  const nearBirdsX = useTransform(smoothMouseX, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-42, 42]);
+  const nearBirdsY = useTransform(smoothMouseY, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-24, 24]);
+  const nearBirdsRotate = useTransform(smoothMouseX, [-0.5, 0.5], shouldReduceMotion ? [0, 0] : [-3.5, 3.5]);
 
-  // Sync active category & product whenever API products resolve
+  const handleHeroMouseMove = (e: MouseEvent<HTMLElement>) => {
+    if (shouldReduceMotion) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    rawMouseX.set((e.clientX - rect.left) / rect.width - 0.5);
+    rawMouseY.set((e.clientY - rect.top) / rect.height - 0.5);
+  };
+
+  const handleHeroMouseLeave = () => {
+    rawMouseX.set(0);
+    rawMouseY.set(0);
+  };
+
+  const website = publicSettings?.website;
+  const eyebrowText = (website?.welcomeEyebrow || '').trim() || 'NEW LAUNCH • ROYAL HARVEST RESERVE';
+  const headlineText = (website?.welcomeTitle || '').trim() || 'Welcome to Seth And Sons DryFruits';
+  const subtitleText =
+    (website?.welcomeSubtitle || '').trim() ||
+    "Handpicked with care. Graded with precision. Bringing you nature's most treasured gifts.";
+
+  const titleParts = useMemo(() => splitHeroTitle(headlineText), [headlineText]);
+
+  const spotlightProducts = useMemo<CatalogProduct[]>(() => {
+    const selectedIds = Array.isArray(website?.newlyLaunchedProductIds)
+      ? website.newlyLaunchedProductIds.filter(Boolean)
+      : [];
+
+    const picked: CatalogProduct[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (prod: CatalogProduct | undefined) => {
+      if (!prod || seen.has(prod.id)) return;
+      seen.add(prod.id);
+      picked.push(prod);
+    };
+
+    for (const id of selectedIds) {
+      pushUnique(products.find((p) => p.id === id));
+      if (picked.length >= HERO_SPOTLIGHT_COUNT) return picked;
+    }
+
+    const eligiblePool = products.filter(
+      (p) =>
+        p.status !== 'draft' &&
+        !/shilajit|soap|oil|rogan|attar|cream/i.test(p.name) &&
+        Boolean(p.image || p.fallbackImage)
+    );
+
+    for (const prefId of PREFERRED_SPOTLIGHT_IDS) {
+      pushUnique(
+        eligiblePool.find((p) => p.id === prefId) ||
+          eligiblePool.find((p) => p.id.startsWith(prefId))
+      );
+      if (picked.length >= HERO_SPOTLIGHT_COUNT) return picked;
+    }
+
+    for (const candidate of eligiblePool) {
+      pushUnique(candidate);
+      if (picked.length >= HERO_SPOTLIGHT_COUNT) return picked;
+    }
+
+    return picked;
+  }, [products, website?.newlyLaunchedProductIds]);
+
+  const [activeLaunchIdx, setActiveLaunchIdx] = useState(0);
+  const [isSpotlightPaused, setIsSpotlightPaused] = useState(false);
+
   useEffect(() => {
-    const matchedGroup =
-      categoryGroups.find(g => g.categoryKey === selectedCategoryKey) ?? categoryGroups[0];
-    if (matchedGroup.categoryKey !== selectedCategoryKey) {
-      setSelectedCategoryKey(matchedGroup.categoryKey);
+    if (activeLaunchIdx >= spotlightProducts.length) {
+      setActiveLaunchIdx(0);
     }
-    if (!matchedGroup.variants.some(v => v.productId === selectedProductId)) {
-      setSelectedProductId(matchedGroup.topProduct.productId);
+  }, [activeLaunchIdx, spotlightProducts.length]);
+
+  // Smooth 4-second auto-rotation across the 5 spotlight products
+  useEffect(() => {
+    if (spotlightProducts.length <= 1 || isSpotlightPaused) return;
+    const timer = window.setInterval(() => {
+      setActiveLaunchIdx((prev) => (prev + 1) % spotlightProducts.length);
+    }, HERO_ROTATE_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [spotlightProducts.length, isSpotlightPaused, activeLaunchIdx]);
+
+  const activeProduct = spotlightProducts[activeLaunchIdx] || spotlightProducts[0] || null;
+
+  const handleOpenInCatalog = () => {
+    if (activeProduct) {
+      navigate(`/catalog?product=${encodeURIComponent(activeProduct.id)}`);
+    } else {
+      navigate('/catalog');
     }
-  }, [categoryGroups, selectedCategoryKey, selectedProductId]);
-
-  const activeGroup =
-    categoryGroups.find(g => g.categoryKey === selectedCategoryKey) ?? categoryGroups[0];
-
-  const activeItem =
-    activeGroup.variants.find(item => item.productId === selectedProductId) ??
-    activeGroup.topProduct;
-
-  const activeImageSrc = imgSrcMap[activeItem.productId] || activeItem.image;
-
-  const handleStoryScroll = () => {
-    const storyEl = document.getElementById('story');
-    if (storyEl) {
-      storyEl.scrollIntoView({ behavior: 'smooth' });
-      return;
-    }
-    onExplore();
   };
 
   return (
     <section
       id="hero"
-      aria-label="Seth And Sons DryFruits Featured Showcase"
-      className={`${
-        isDark ? 'rh-hero-dark' : 'rh-hero-light'
-      } relative w-full overflow-x-clip overflow-y-hidden pt-24 pb-14 sm:pt-28 sm:pb-20 lg:pt-32 lg:pb-24`}
-    >
-      {/* Background atmospheric glow: Sage/Forest greenery strictly in Light Mode, warm gold/obsidian in Dark Mode */}
-      {!isDark ? (
-        <>
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-28 -left-24 w-[520px] h-[520px] rounded-full opacity-80"
-            style={{
-              background:
-                'radial-gradient(circle, var(--hero-sage-soft) 0%, var(--hero-surface-soft) 38%, transparent 72%)',
-            }}
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none hidden sm:block absolute top-16 right-[6%] w-[420px] h-[420px] rounded-full opacity-55"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(110, 143, 116, 0.20) 0%, rgba(32, 59, 37, 0.06) 45%, transparent 72%)',
-            }}
-          />
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 640 520"
-            fill="none"
-            className="pointer-events-none absolute bottom-0 right-0 w-[340px] sm:w-[480px] lg:w-[620px] h-auto opacity-85"
-          >
-            <defs>
-              <linearGradient id="rh-hero-sage-wave" x1="0%" y1="100%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="var(--hero-sage-soft)" stopOpacity="0.7" />
-                <stop offset="55%" stopColor="var(--hero-surface-soft)" stopOpacity="0.6" />
-                <stop offset="100%" stopColor="var(--hero-sage)" stopOpacity="0.18" />
-              </linearGradient>
-            </defs>
-            <path
-              d="M640 72C488 90 388 188 362 318C338 438 228 498 85 520H640V72Z"
-              fill="url(#rh-hero-sage-wave)"
-            />
-            <path
-              d="M640 165C520 185 450 265 430 370C412 465 340 505 235 520H640V165Z"
-              fill="var(--hero-forest)"
-              fillOpacity="0.065"
-            />
-            <path
-              d="M640 245C548 265 495 330 478 415C466 475 415 505 340 520H640V245Z"
-              fill="var(--hero-gold)"
-              fillOpacity="0.08"
-            />
-          </svg>
-
-          {/* Delicate floating sage & forest green botanical leaves (Light Mode Only) */}
-          <FloatingBotanicalLeaf
-            idSuffix="tl"
-            className="hidden md:block pointer-events-none absolute top-28 left-4 lg:left-7 w-11 rh-hero-leaf-float opacity-85"
-          />
-          <BotanicalSprigAccent className="hidden lg:block pointer-events-none absolute bottom-10 left-4 w-20 rh-hero-leaf-sway opacity-75" />
-          <FloatingBotanicalLeaf
-            idSuffix="mid"
-            className="hidden lg:block pointer-events-none absolute bottom-24 left-[44%] w-9 rh-hero-leaf-float-delay -rotate-18 opacity-75"
-          />
-          <FloatingBotanicalLeaf
-            idSuffix="tr"
-            className="hidden md:block pointer-events-none absolute top-32 right-4 lg:right-8 w-12 rh-hero-leaf-sway rotate-12 opacity-80"
-          />
-          <FloatingBotanicalLeaf
-            idSuffix="br"
-            className="hidden xl:block pointer-events-none absolute bottom-16 right-8 w-10 rh-hero-leaf-float -rotate-12 opacity-70"
-          />
-        </>
-      ) : (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 right-0 w-[560px] h-[560px] rounded-full opacity-30"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(223, 196, 113, 0.24) 0%, rgba(56, 40, 29, 0.16) 45%, transparent 72%)',
-          }}
-        />
-      )}
-
-      {/* Concentric Sovereign Vault Ring Orbit behind the Hero Showcase */}
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 600 600"
-        className={`rh-vault-ring-spin pointer-events-none hidden lg:block absolute top-1/2 right-[2%] -translate-y-1/2 w-[540px] h-[540px] ${
-          isDark ? 'opacity-[0.12]' : 'opacity-[0.07]'
+      onMouseMove={handleHeroMouseMove}
+      onMouseLeave={handleHeroMouseLeave}
+      className={`relative overflow-hidden transition-colors duration-300 ${isDark ? 'rh-hero-dark bg-[#10100F] text-[#F5F0E7]' : 'rh-hero-light bg-[#FAF7F0] text-[#21201C]'
         }`}
+    >
+      {/* Phone-View Crisp Kashmir Alpine Peak Sky Layer (Visible cleanly behind upper hero with full text legibility) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none block sm:hidden absolute top-14 inset-x-0 h-[440px] overflow-hidden"
+        style={{
+          WebkitMaskImage:
+            'linear-gradient(180deg, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.82) 55%, rgba(0,0,0,0.22) 85%, rgba(0,0,0,0) 100%)',
+          maskImage:
+            'linear-gradient(180deg, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.82) 55%, rgba(0,0,0,0.22) 85%, rgba(0,0,0,0) 100%)',
+        }}
       >
-        <circle cx="300" cy="300" r="275" fill="none" stroke="var(--hero-gold)" strokeWidth="0.8" strokeDasharray="6 10" />
-        <circle cx="300" cy="300" r="215" fill="none" stroke="var(--hero-gold)" strokeWidth="0.6" />
-        <circle cx="300" cy="300" r="152" fill="none" stroke="var(--hero-gold)" strokeWidth="0.6" strokeDasharray="2 8" />
-      </svg>
+        <img
+          src="/assets/hero-kashmir-mountain.jpg"
+          alt=""
+          decoding="async"
+          className={`w-[840px] max-w-none h-auto -ml-4 -mt-2 select-none transition-opacity duration-500 ${
+            isDark ? 'opacity-[0.16] invert mix-blend-screen' : 'opacity-[0.35] mix-blend-multiply'
+          }`}
+        />
+      </div>
 
-      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-          {/* Left Side — Brand Introduction, Categories, CTAs & Trust Indicators */}
-          <div className="lg:col-span-6 flex flex-col items-center text-center lg:items-start lg:text-left space-y-5 sm:space-y-6">
-            {/* Brand Identity Pill */}
+      {/* Seamless Mountain-Only Alpine Layer infused smoothly across the unified desktop/tablet Hero canvas */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none hidden sm:block absolute inset-0 overflow-hidden"
+        style={{
+          WebkitMaskImage:
+            'linear-gradient(90deg, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.75) 16%, rgba(0,0,0,0.24) 30%, rgba(0,0,0,0) 46%)',
+          maskImage:
+            'linear-gradient(90deg, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.75) 16%, rgba(0,0,0,0.24) 30%, rgba(0,0,0,0) 46%)',
+        }}
+      >
+        <img
+          src="/assets/hero-kashmir-mountain.jpg"
+          alt=""
+          decoding="async"
+          className={`h-full w-auto max-w-none object-contain object-left select-none transition-opacity duration-500 ${
+            isDark ? 'opacity-20 invert mix-blend-screen' : 'opacity-78 mix-blend-multiply'
+          }`}
+        />
+      </div>
+
+      {/* Mouse-Reactive Background Birds on the Right Sky Canvas */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden z-[5]">
+        {/* Distant Upper-Right Sky Flock (Clear below fixed navbar on phone & desktop) */}
+        <motion.div
+          style={{ x: farBirdsX, y: farBirdsY }}
+          className="absolute right-3 sm:right-[5%] lg:right-[8%] top-[76px] sm:top-14 w-36 sm:w-72 will-change-transform"
+        >
+          <svg
+            viewBox="0 0 320 140"
+            fill="none"
+            className={`w-full h-auto ${isDark ? 'opacity-35 text-[#DFC471]' : 'opacity-55 text-[#465448]'}`}
+          >
+            <path d="M24 38 C32 30, 42 30, 50 38 C58 30, 68 30, 76 38 C67 34, 58 35, 50 41 C42 35, 33 34, 24 38 Z" fill="currentColor" />
+            <path d="M108 22 C114 16, 121 16, 127 22 C133 16, 140 16, 146 22 C139 19, 133 20, 127 25 C121 20, 115 19, 108 22 Z" fill="currentColor" opacity="0.82" />
+            <path d="M188 46 C193 41, 199 41, 204 46 C209 41, 215 41, 220 46 C214 43.5, 209 44, 204 48 C199 44, 194 43.5, 188 46 Z" fill="currentColor" opacity="0.8" />
+            <path d="M248 26 C252 22, 257 22, 261 26 C265 22, 270 22, 274 26 C269 24, 265 24.5, 261 27.5 C257 24.5, 253 24, 248 26 Z" fill="currentColor" opacity="0.65" />
+          </svg>
+        </motion.div>
+
+        {/* Mid-Plane Outer-Right Sky Soaring Flock */}
+        <motion.div
+          style={{ x: midBirdsX, y: midBirdsY, rotate: midBirdsRotate }}
+          className="hidden md:block absolute right-0 xl:right-2 top-32 sm:top-36 w-20 lg:w-24 xl:w-32 will-change-transform"
+        >
+          <svg
+            viewBox="0 0 120 220"
+            fill="none"
+            className={`w-full h-auto ${isDark ? 'opacity-45 text-[#C6A15B]' : 'opacity-65 text-[#2E4233]'}`}
+          >
+            <path d="M26 40 C36 29, 48 29, 57 38 C66 29, 78 29, 88 40 C76 34, 66 36, 57 44 C48 36, 38 34, 26 40 Z" fill="currentColor" />
+            <path d="M44 106 C52 98, 62 98, 69 105 C76 98, 86 98, 94 106 C84 101, 76 103, 69 109 C62 103, 54 101, 44 106 Z" fill="currentColor" opacity="0.88" />
+            <path d="M32 164 C38 158, 46 158, 52 163 C58 158, 66 158, 72 164 C65 160, 58 161, 52 166 C46 161, 39 160, 32 164 Z" fill="currentColor" opacity="0.72" />
+          </svg>
+        </motion.div>
+
+        {/* Near Lower-Right Open Horizon Glide Pair */}
+        <motion.div
+          style={{ x: nearBirdsX, y: nearBirdsY, rotate: nearBirdsRotate }}
+          className="hidden sm:block absolute right-4 lg:right-8 bottom-24 sm:bottom-28 w-28 sm:w-36 will-change-transform"
+        >
+          <svg
+            viewBox="0 0 180 120"
+            fill="none"
+            className={`w-full h-auto ${isDark ? 'opacity-55 text-[#DFC471]' : 'opacity-75 text-[#203B25]'}`}
+          >
+            <path d="M44 48 C59 31, 78 32, 91 45 C104 32, 123 31, 138 48 C121 40, 105 42, 91 53 C77 42, 61 40, 44 48 Z" fill="currentColor" />
+            <path d="M110 78 C119 68, 130 68, 138 76 C146 68, 157 68, 166 78 C156 73, 146 74, 138 81 C130 74, 120 73, 110 78 Z" fill="#8C6422" opacity="0.82" />
+          </svg>
+        </motion.div>
+      </div>
+
+      {/* Main Content Container */}
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-24 sm:pt-28 pb-7 sm:pb-9">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-8 items-center">
+          {/* LEFT EDITORIAL COLUMN (Infused smoothly beside serene mountain slopes) */}
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+            className="lg:col-span-6 lg:pl-16 xl:pl-24 space-y-5"
+          >
+            {/* Eyebrow Reserve Pill */}
             <div
-              className="rh-hero-pill-badge rh-hero-stagger inline-flex items-center gap-2.5 rounded-full border px-4 py-1.5 shadow-2xs"
-              style={{ animationDelay: '40ms' }}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-[10px] sm:text-[11px] font-semibold tracking-[0.14em] uppercase shadow-xs ${isDark
+                  ? 'bg-[#1D1B17]/90 border-[#C6A15B]/40 text-[#DFC471]'
+                  : 'bg-[#FFFDF8]/95 border-[#D8C59B] text-[#8E6A29]'
+                }`}
             >
-              <BloomCrestGlyph className="w-4 h-4 text-[var(--hero-pill-icon)] shrink-0" />
-              <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--hero-charcoal)]">
-                Seth And Sons Dryfruits
-              </span>
-              <span className="hidden sm:inline font-mono text-[10px] tracking-[0.14em] text-[var(--hero-gold-deep)] border-l border-[var(--hero-border)] pl-2.5">
-                JAMMU MANDI
-              </span>
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>{eyebrowText}</span>
             </div>
 
-            {/* Hindi Slogan, Crown Overline & Minimal Botanical Divider */}
-            <div
-              className="rh-hero-stagger w-fit max-w-full mx-auto lg:mx-0 text-center lg:text-left"
-              style={{ animationDelay: '100ms' }}
-            >
-              <div className="font-mono text-[10px] sm:text-[11px] uppercase tracking-[0.26em] text-[var(--hero-link)] mb-2 font-semibold">
-                Crown Grade Kashmiri &amp; Himalayan Harvests
-              </div>
-              <h1
-                lang="hi"
-                className="rh-hero-hindi-title tracking-normal leading-[1.35] sm:leading-[1.26] text-[1.95rem] sm:text-[2.75rem] lg:text-[3.1rem]"
+            {/* Editorial Serif Headline */}
+            <h1 className="font-serif font-medium tracking-[-0.02em] leading-[1.06] text-4xl sm:text-5xl xl:text-[3.5rem]">
+              <span className="block">{titleParts.lead}</span>
+              {titleParts.brand && <span className="block">{titleParts.brand}</span>}
+              {titleParts.accent && (
+                <span className={isDark ? 'block text-[#DFC471]' : 'block text-[#203B25]'}>
+                  {titleParts.accent}
+                </span>
+              )}
+            </h1>
+
+            {/* Heritage Sub-line with Rule & Botanical Motif */}
+            <div className="flex items-center gap-3 max-w-md pt-0.5">
+              <span className={`h-px w-10 shrink-0 ${isDark ? 'bg-[#C6A15B]/60' : 'bg-[#B9944F]'}`} />
+              <p
+                className={`font-serif italic text-base sm:text-lg leading-snug ${isDark ? 'text-[#DFC471]' : 'text-[#8C6422]'
+                  }`}
               >
-                <span className="block">कुदरत का अनमोल उपहार,</span>
-                <span className="block mt-1 text-[0.92em]">आपके अपनों के नाम।</span>
-              </h1>
-              <div className="flex justify-center lg:justify-start">
-                <HeroBotanicalDivider withGreenery={!isDark} />
-              </div>
+                Bringing you the finest harvests of Jammu &amp; Kashmir
+              </p>
             </div>
 
-            {/* English Editorial Description with Brass Left Accent */}
+            {/* Concise Editorial Subtitle */}
             <p
-              className="rh-hero-stagger font-serif text-base sm:text-[19px] leading-[1.6] max-w-[540px] text-[var(--hero-muted)] lg:border-l-2 lg:border-[var(--hero-gold)]/55 lg:pl-4"
-              style={{ animationDelay: '160ms' }}
+              className={`text-sm sm:text-[15px] leading-relaxed max-w-lg ${isDark ? 'text-[#C9C1B2]' : 'text-[#4D473C]'
+                }`}
             >
-              Discover carefully selected premium dry fruits, authentic saffron, and exceptional
-              ingredients, brought to you with a commitment to quality and tradition.
+              {subtitleText}
             </p>
 
-            {/* Interactive 7 Product Categories with Spring Gliding Indicator */}
-            <div
-              className="rh-hero-stagger w-full max-w-full"
-              style={{ animationDelay: '210ms' }}
-            >
-              <div
-                className="rh-hero-pills-scroll flex items-center justify-start gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:justify-center lg:justify-start sm:overflow-visible sm:pb-0"
-                role="group"
-                aria-label="Top value product categories"
-              >
-                {categoryGroups.map(group => {
-                  const isSelected = activeGroup.categoryKey === group.categoryKey;
-                  return (
-                    <button
-                      key={group.categoryKey}
-                      type="button"
-                      onClick={() => {
-                        setSelectedCategoryKey(group.categoryKey);
-                        setSelectedProductId(group.topProduct.productId);
-                      }}
-                      aria-pressed={isSelected}
-                      className={`relative shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors duration-200 cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-accent-fill)] ${
-                        isSelected
-                          ? 'text-[var(--hero-accent-fill-text)] border-[var(--hero-accent-fill)] shadow-xs'
-                          : 'bg-[var(--hero-surface)]/90 text-[var(--hero-charcoal)] border-[var(--hero-border)] hover:border-[var(--hero-gold)] hover:-translate-y-0.5'
+            {/* 4 Heritage Trust Pillars */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+              {HERITAGE_PILLARS.map((pillar) => (
+                <div
+                  key={pillar.key}
+                  className={`flex flex-col items-center text-center px-2.5 py-3 rounded-xl border transition-colors ${isDark
+                      ? 'bg-[#191815]/90 border-[#2F2B23]'
+                      : 'bg-[#FFFDF8]/90 border-[#E9DFC9] shadow-[0_2px_10px_-4px_rgba(32,59,37,0.08)]'
+                    }`}
+                >
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center mb-2 border ${isDark ? 'bg-[#24211B] border-[#383226]' : 'bg-[#FAF5E9] border-[#E7DAC0]'
                       }`}
-                    >
-                      {isSelected && (
-                        <motion.span
-                          layoutId="hero-cat-pill"
-                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                          className="absolute inset-0 rounded-full bg-[var(--hero-accent-fill)] -z-0"
-                        />
-                      )}
-                      <span className="relative z-10 inline-flex items-center gap-1.5">
-                        {isSelected && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--hero-gold)]" aria-hidden="true" />
-                        )}
-                        <span>{group.categoryLabel}</span>
+                  >
+                    <PillarIcon icon={pillar.icon} isDark={isDark} />
+                  </div>
+                  <p className="text-[11px] font-semibold leading-tight">{pillar.title}</p>
+                  <p className={`text-[10px] leading-tight mt-0.5 ${isDark ? 'text-[#AEA696]' : 'text-[#6A6356]'}`}>
+                    {pillar.subtitle}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {/* Primary Catalog Action Button (Single-line, zero wrap) */}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={handleOpenInCatalog}
+                className={`inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-full text-xs sm:text-[13px] font-semibold uppercase tracking-[0.09em] whitespace-nowrap transition-all cursor-pointer shadow-sm ${isDark
+                    ? 'bg-[#C6A15B] text-[#14130F] hover:bg-[#D5B26E]'
+                    : 'bg-[#203B25] text-white hover:bg-[#172B1B]'
+                  }`}
+              >
+                <span>View Launch in Catalog</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            </div>
+
+            {/* Bespoke Gifting & Wholesale Link */}
+            <div>
+              <button
+                type="button"
+                onClick={() => onRequestOrder(activeProduct?.id)}
+                className={`inline-flex items-center gap-2 text-xs font-medium underline-offset-4 hover:underline transition-colors cursor-pointer ${isDark ? 'text-[#D8D0C2] hover:text-[#DFC471]' : 'text-[#5A5143] hover:text-[#203B25]'
+                  }`}
+              >
+                <Gift className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-[#DFC471]' : 'text-[#8C6422]'}`} />
+                <span>Bespoke gifting &amp; wholesale harvests available</span>
+              </button>
+            </div>
+          </motion.div>
+
+          {/* RIGHT SPOTLIGHT & REVIEW COLUMN */}
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+            className="lg:col-span-6 space-y-4"
+          >
+            {/* Auto-Rotating 5-Product Spotlight Card (4s transitions, full image, no price shown) */}
+            {activeProduct && (
+              <div
+                onMouseEnter={() => setIsSpotlightPaused(true)}
+                onMouseLeave={() => setIsSpotlightPaused(false)}
+                className={`relative rounded-2xl border p-4 sm:p-5 transition-all ${isDark
+                    ? 'bg-[#191815]/95 border-[#342F25] shadow-[0_24px_48px_-20px_rgba(0,0,0,0.65)]'
+                    : 'bg-white/95 border-[#E6DDC9] shadow-[0_24px_48px_-20px_rgba(32,59,37,0.16)]'
+                  }`}
+              >
+                {/* Top Row: Slide Counter + Origin (Fixed single-line height, zero Newly Launched badge) */}
+                <div className="h-7 flex items-center justify-between gap-2 mb-4">
+                  <div className="flex items-center gap-2 shrink-0">
+                    {spotlightProducts.length > 1 && (
+                      <span
+                        className={`px-2.5 py-1 rounded-full border text-[10px] font-semibold tabular-nums tracking-[0.12em] ${isDark
+                            ? 'bg-[#22201B] border-[#383226] text-[#DFC471]'
+                            : 'bg-[#FAF6EC] border-[#E5DABF] text-[#7B5D23]'
+                          }`}
+                      >
+                        {`${String(activeLaunchIdx + 1).padStart(2, '0')} / ${String(spotlightProducts.length).padStart(2, '0')}`}
                       </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                    )}
+                  </div>
 
-            {/* Primary & Secondary Action Buttons */}
+                  <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.09em] min-w-0">
+                    <MapPin className={`w-3 h-3 shrink-0 ${isDark ? 'text-[#DFC471]' : 'text-[#8C6422]'}`} />
+                    <span className={`truncate max-w-[240px] sm:max-w-[300px] ${isDark ? 'text-[#C9C1B2]' : 'text-[#5C5549]'}`}>
+                      {activeProduct.origin || 'Jammu & Kashmir Harvest'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Product Showcase Grid: Fixed height across all 5 products */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+                  {/* Left: Full-Bleed Square Product Image with Smooth Transition */}
+                  <div className="sm:col-span-6">
+                    <div
+                      className={`relative aspect-square w-full rounded-2xl overflow-hidden border ${isDark ? 'border-[#332E24] bg-[#22201B]' : 'border-[#EAE1CF] bg-white'
+                        }`}
+                    >
+                      <AnimatePresence mode="wait">
+                        <motion.img
+                          key={activeProduct.id}
+                          src={activeProduct.image || activeProduct.fallbackImage || '/assets/hero-kashmir-mountain.jpg'}
+                          alt={activeProduct.name}
+                          initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, scale: 0.96 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 1.03 }}
+                          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                          onError={(e) => {
+                            const target = e.currentTarget;
+                            if (activeProduct.fallbackImage && target.src !== activeProduct.fallbackImage) {
+                              target.src = activeProduct.fallbackImage;
+                            } else {
+                              target.src = '/assets/hero-kashmir-mountain.jpg';
+                            }
+                          }}
+                          className="w-full h-full object-cover object-center select-none"
+                        />
+                      </AnimatePresence>
+                    </div>
+                  </div>
+
+                  {/* Right: Fixed-Height Identity + 5-Slide Thumbnail Switcher + Direct Catalog Button */}
+                  <div className="sm:col-span-6 flex flex-col justify-between gap-3">
+                    <div className="h-[154px] sm:h-[160px] overflow-hidden">
+                      <AnimatePresence mode="wait">
+                        <motion.div
+                          key={activeProduct.id}
+                          initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                        >
+                          <div className="h-6 flex items-center justify-between gap-2 overflow-hidden">
+                            <p
+                              className={`text-xs font-medium truncate ${isDark ? 'text-[#DFC471]' : 'text-[#A27423]'}`}
+                            >
+                              {activeProduct.hindiName || '\u00A0'}
+                            </p>
+                            {activeProduct.grade && (
+                              <span
+                                className={`shrink-0 max-w-[195px] truncate px-2 py-0.5 rounded-md border text-[9.5px] font-semibold uppercase tracking-[0.08em] ${isDark
+                                    ? 'bg-[#25221C] border-[#3A3428] text-[#DFC471]'
+                                    : 'bg-[#F6EFE0] border-[#E5D7B8] text-[#755823]'
+                                  }`}
+                              >
+                                {activeProduct.grade}
+                              </span>
+                            )}
+                          </div>
+                          <h2 className="font-serif text-xl sm:text-[1.42rem] font-medium leading-[1.2] h-[3.05rem] line-clamp-2 overflow-hidden mt-1">
+                            {activeProduct.name}
+                          </h2>
+                          <p
+                            className={`text-xs sm:text-[13px] leading-[1.42] h-[3.55rem] line-clamp-3 overflow-hidden mt-1.5 ${isDark ? 'text-[#C2B9A8]' : 'text-[#5A5448]'
+                              }`}
+                          >
+                            {activeProduct.description || activeProduct.subtitle}
+                          </p>
+                        </motion.div>
+                      </AnimatePresence>
+                    </div>
+
+                    {/* 5 Auto-Rotating Product Mini-Thumbnails + 4-Second Dwell Progress Bar */}
+                    {spotlightProducts.length > 1 && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.09em]">
+                          <span className={isDark ? 'text-[#AEA696]' : 'text-[#736C5E]'}>
+                            {spotlightProducts.length} Reserve Highlights
+                          </span>
+                          <span className={isDark ? 'text-[#DFC471]' : 'text-[#8C6422]'}>
+                            {isSpotlightPaused ? 'Paused' : 'Auto 4s'}
+                          </span>
+                        </div>
+
+                        {/* Smooth 4s Progress Track */}
+                        <div
+                          className={`h-1 w-full rounded-full overflow-hidden ${isDark ? 'bg-[#2B271F]' : 'bg-[#EAE0CA]'}`}
+                        >
+                          <motion.div
+                            key={`${activeLaunchIdx}-${isSpotlightPaused ? 'paused' : 'run'}`}
+                            initial={{ width: '0%' }}
+                            animate={{ width: isSpotlightPaused || shouldReduceMotion ? '100%' : '100%' }}
+                            transition={
+                              isSpotlightPaused || shouldReduceMotion
+                                ? { duration: 0.2 }
+                                : { duration: HERO_ROTATE_INTERVAL_MS / 1000, ease: 'linear' }
+                            }
+                            className={`h-full rounded-full ${isDark ? 'bg-[#C6A15B]' : 'bg-[#183321]'}`}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-5 gap-1.5 sm:gap-2 pt-0.5">
+                          {spotlightProducts.map((item, idx) => {
+                            const active = idx === activeLaunchIdx;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                aria-label={`Show ${item.name}`}
+                                aria-pressed={active}
+                                onClick={() => setActiveLaunchIdx(idx)}
+                                className={`aspect-square rounded-lg overflow-hidden transition-all cursor-pointer border ${active
+                                    ? isDark
+                                      ? 'border-2 border-[#C6A15B] bg-[#24211A] shadow-xs opacity-100'
+                                      : 'border-2 border-[#183321] bg-white shadow-xs opacity-100'
+                                    : isDark
+                                      ? 'border-[#332E24] bg-[#201E19] opacity-65 hover:opacity-100'
+                                      : 'border-[#E5DAC2] bg-white opacity-75 hover:opacity-100'
+                                  }`}
+                              >
+                                <img
+                                  src={item.image || item.fallbackImage || '/assets/hero-kashmir-mountain.jpg'}
+                                  alt={item.name}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-full h-full object-cover object-center"
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Direct Catalog Action Button */}
+                    <div
+                      className={`pt-3 border-t flex items-center gap-2.5 ${isDark ? 'border-[#2E2A21]' : 'border-[#EDE5D4]'
+                        }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={handleOpenInCatalog}
+                        className={`w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold uppercase tracking-[0.09em] whitespace-nowrap transition-colors cursor-pointer shadow-xs ${isDark
+                            ? 'bg-[#C6A15B] text-[#14130F] hover:bg-[#D5B26E]'
+                            : 'bg-[#183321] text-white hover:bg-[#122619]'
+                          }`}
+                      >
+                        <span>Open in Catalog</span>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Verified Customer Social Proof & 4.8/5 Rating Strip */}
             <div
-              className="rh-hero-stagger flex flex-wrap items-center justify-center lg:justify-start gap-3.5 pt-1 w-full"
-              style={{ animationDelay: '260ms' }}
+              className={`rounded-2xl border px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isDark
+                  ? 'bg-[#191815]/92 border-[#312C22]'
+                  : 'bg-[#FFFDF8]/95 border-[#E6DDC9] shadow-[0_8px_24px_-12px_rgba(32,59,37,0.12)]'
+                }`}
             >
-              <button
-                type="button"
-                onClick={onExplore}
-                className="rh-hero-cta-sheen group inline-flex items-center justify-center gap-2.5 rounded-full px-7 sm:px-8 py-3.5 text-xs sm:text-sm font-semibold tracking-wide bg-[var(--hero-accent-fill)] text-[var(--hero-accent-fill-text)] hover:bg-[var(--hero-accent-fill-hover)] shadow-md transition-all duration-300 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-accent-fill)]"
-              >
-                <span>Explore Collection</span>
-                <ArrowRightGlyph className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
-              </button>
-
-              <button
-                type="button"
-                onClick={handleStoryScroll}
-                className="inline-flex items-center justify-center gap-2 rounded-full px-6 sm:px-7 py-3.5 text-xs sm:text-sm font-semibold tracking-wide bg-[var(--hero-surface)]/90 text-[var(--hero-charcoal)] border border-[var(--hero-gold)] hover:bg-[var(--hero-surface-soft)] transition-all duration-300 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-gold)]"
-              >
-                <span>Discover Our Story</span>
-              </button>
-            </div>
-
-            {/* Engraved Brand Trust Indicators */}
-            <div
-              className="rh-hero-stagger pt-4 w-full grid grid-cols-1 sm:grid-cols-3 gap-4 border-t text-left"
-              style={{ animationDelay: '320ms', borderColor: 'var(--hero-trust-divider)' }}
-            >
-              <div className="flex items-center gap-3 pt-1">
-                <span className="rh-hero-medallion w-9 h-9 rounded-full border flex items-center justify-center shrink-0">
-                  <LeafOriginGlyph className="w-4 h-4" />
+              <div className="flex items-start gap-2.5 max-w-xs">
+                <span
+                  aria-hidden="true"
+                  className={`font-serif text-2xl leading-none pt-0.5 ${isDark ? 'text-[#DFC471]' : 'text-[#C49A45]'}`}
+                >
+                  “
                 </span>
-                <div className="min-w-0">
-                  <div className="font-mono text-[10px] tracking-[0.16em] text-[var(--hero-link)] uppercase">
-                    01 Provenance
-                  </div>
-                  <div className="text-xs font-semibold text-[var(--hero-charcoal)]">
-                    Single Origin
-                  </div>
-                  <div className="text-[11px] text-[var(--hero-muted)]">
-                    Selected harvest lots
-                  </div>
+                <div>
+                  <p className={`font-serif italic text-xs sm:text-[13px] leading-snug ${isDark ? 'text-[#E5DDD0]' : 'text-[#3B362D]'}`}>
+                    Exceptional quality and aroma. Truly the finest saffron we&apos;ve ever used.
+                  </p>
+                  <p className={`text-[10px] font-medium mt-1 ${isDark ? 'text-[#AFA798]' : 'text-[#6D6659]'}`}>
+                    — Verified Customer
+                  </p>
                 </div>
               </div>
 
-              <div
-                className="flex items-center gap-3 pt-1 sm:border-l sm:pl-3"
-                style={{ borderColor: 'var(--hero-trust-divider)' }}
-              >
-                <span className="rh-hero-medallion w-9 h-9 rounded-full border flex items-center justify-center shrink-0">
-                  <ShieldSealGlyph className="w-4 h-4" />
-                </span>
-                <div className="min-w-0">
-                  <div className="font-mono text-[10px] tracking-[0.16em] text-[var(--hero-link)] uppercase">
-                    02 Purity
-                  </div>
-                  <div className="text-xs font-semibold text-[var(--hero-charcoal)]">
-                    Sealed Fresh
-                  </div>
-                  <div className="text-[11px] text-[var(--hero-muted)]">
-                    Graded prior to pack
-                  </div>
+              <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1.5 shrink-0">
+                <div className="flex -space-x-2">
+                  {['RS', 'AK', 'PM', 'VG'].map((initials) => (
+                    <span
+                      key={initials}
+                      aria-hidden="true"
+                      className={`w-7 h-7 rounded-full border-2 flex items-center justify-center text-[10px] font-semibold ${isDark
+                          ? 'bg-[#2A261E] border-[#191815] text-[#DFC471]'
+                          : 'bg-[#203B25] border-white text-white'
+                        }`}
+                    >
+                      {initials}
+                    </span>
+                  ))}
                 </div>
-              </div>
-
-              <div
-                className="flex items-center gap-3 pt-1 sm:border-l sm:pl-3"
-                style={{ borderColor: 'var(--hero-trust-divider)' }}
-              >
-                <span className="rh-hero-medallion w-9 h-9 rounded-full border flex items-center justify-center shrink-0">
-                  <BloomCrestGlyph className="w-4 h-4" />
-                </span>
-                <div className="min-w-0">
-                  <div className="font-mono text-[10px] tracking-[0.16em] text-[var(--hero-link)] uppercase">
-                    03 Heritage
+                <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-0.5 text-[#D19B26]" aria-label="4.8 out of 5 stars">
+                    {Array.from({ length: 5 }).map((_, i) => (
+                      <Star key={i} className="w-3 h-3 fill-current" />
+                    ))}
                   </div>
-                  <div className="text-xs font-semibold text-[var(--hero-charcoal)]">
-                    Family Legacy
-                  </div>
-                  <div className="text-[11px] text-[var(--hero-muted)]">
-                    Jammu Dry Fruit Mandi
-                  </div>
+                  <span className="text-xs font-bold tabular-nums">4.8/5</span>
+                  <span className={`text-[10px] ${isDark ? 'text-[#AFA798]' : 'text-[#6A6356]'}`}>
+                    from 2500+ reviews
+                  </span>
                 </div>
               </div>
             </div>
+          </motion.div>
+        </div>
 
-            {/* Bespoke Wedding Hampers / Bulk Supply Link */}
-            <div className="rh-hero-stagger pt-0.5" style={{ animationDelay: '360ms' }}>
-              <button
-                type="button"
-                onClick={() => onRequestOrder()}
-                className="group inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-[var(--hero-link)] hover:text-[var(--hero-link-hover)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-gold)] rounded-lg py-1"
-              >
-                <span className="italic font-serif">
-                  Arrange bespoke wedding hampers or bulk supply
-                </span>
-                <ArrowRightGlyph className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
-              </button>
+        {/* Centered Elevated Cream Assurance Pill Card bridging smoothly over the Provenance Band */}
+        <div
+          className={`relative z-20 mt-8 sm:mt-9 max-w-5xl mx-auto rounded-2xl border px-4 sm:px-6 py-3.5 sm:py-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-0 lg:divide-x transition-colors ${isDark
+              ? 'bg-[#191815]/95 border-[#332E24] divide-[#2E2A21] shadow-[0_18px_40px_-14px_rgba(0,0,0,0.65)]'
+              : 'bg-[#FCF8EF]/98 border-[#E6DBC4] divide-[#EAE0CA] shadow-[0_18px_40px_-14px_rgba(18,38,26,0.16)]'
+            }`}
+        >
+          <div className="flex items-center lg:justify-center gap-3 lg:px-3">
+            <span
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${isDark ? 'bg-[#24211A] border-[#3B3529]' : 'bg-[#F4EAD2] border-[#E5D4AD]'
+                }`}
+            >
+              <PackageCheck className={`w-4 h-4 ${isDark ? 'text-[#DFC471]' : 'text-[#8C6422]'}`} />
+            </span>
+            <div>
+              <p className="text-xs font-semibold leading-snug">Secure &amp; Hygienic</p>
+              <p className={`text-[11px] leading-tight ${isDark ? 'text-[#B6AE9F]' : 'text-[#665E4F]'}`}>
+                Packaging
+              </p>
             </div>
           </div>
 
-          {/* Right Side — Sculpted Museum Stage Product Showcase Card */}
-          <div className="lg:col-span-6">
-            <div
-              className="rh-hero-stagger relative max-w-md sm:max-w-lg lg:max-w-[515px] mx-auto lg:ml-auto"
-              style={{ animationDelay: '180ms' }}
+          <div className="flex items-center lg:justify-center gap-3 lg:px-3">
+            <span
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${isDark ? 'bg-[#24211A] border-[#3B3529]' : 'bg-[#F4EAD2] border-[#E5D4AD]'
+                }`}
             >
-              {/* Soft halo & botanical sprig strictly in Light Mode */}
-              {!isDark && (
-                <>
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -inset-5 rounded-[32px] opacity-65 blur-2xl"
-                    style={{
-                      background:
-                        'linear-gradient(135deg, rgba(220, 231, 221, 0.78) 0%, rgba(240, 233, 220, 0.45) 55%, rgba(196, 154, 69, 0.16) 100%)',
-                    }}
-                  />
-                  <BotanicalSprigAccent className="hidden sm:block pointer-events-none absolute -top-7 -right-6 w-20 rh-hero-leaf-float opacity-75" />
-                </>
-              )}
+              <Truck className={`w-4 h-4 ${isDark ? 'text-[#DFC471]' : 'text-[#8C6422]'}`} />
+            </span>
+            <div>
+              <p className="text-xs font-semibold leading-snug">Fast &amp; Reliable</p>
+              <p className={`text-[11px] leading-tight ${isDark ? 'text-[#B6AE9F]' : 'text-[#665E4F]'}`}>
+                Delivery
+              </p>
+            </div>
+          </div>
 
-              <div className="rh-hero-card-elevate relative overflow-hidden rounded-2xl border p-4 sm:p-5">
-                {/* Crown Gold Shimmer Hairline */}
-                <div aria-hidden="true" className="rh-gold-rule-shimmer absolute top-0 inset-x-0 h-[2px] opacity-85" />
+          <div className="flex items-center lg:justify-center gap-3 lg:px-3">
+            <span
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${isDark ? 'bg-[#24211A] border-[#3B3529]' : 'bg-[#F4EAD2] border-[#E5D4AD]'
+                }`}
+            >
+              <Headphones className={`w-4 h-4 ${isDark ? 'text-[#DFC471]' : 'text-[#8C6422]'}`} />
+            </span>
+            <div>
+              <p className="text-xs font-semibold leading-snug">Dedicated</p>
+              <p className={`text-[11px] leading-tight ${isDark ? 'text-[#B6AE9F]' : 'text-[#665E4F]'}`}>
+                Customer Support
+              </p>
+            </div>
+          </div>
 
-                {/* Top Museum Plate Header */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 px-0.5 border-b border-[var(--hero-border)]/70">
-                  <div className="inline-flex items-center gap-2 text-xs sm:text-[13px]">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[var(--hero-dot)] shrink-0" />
-                    <span className="font-mono uppercase tracking-[0.14em] text-[11px] font-semibold text-[var(--hero-charcoal)]">
-                      {activeItem.categoryLabel}
-                    </span>
-                    <span className="text-[var(--hero-border)]" aria-hidden="true">
-                      |
-                    </span>
-                    <span className="font-mono font-bold text-[var(--hero-accent-text)] tabular-nums">
-                      {formatINR(activeItem.price)} / {activeItem.unitLabel}
-                    </span>
-                  </div>
-                  <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--hero-link)]">
-                    Signature Harvest
-                  </span>
-                </div>
-
-                {/* Unobstructed High-Quality Main Product Stage (Zero Overlays on Photo) */}
-                <div className="rh-hero-stage-vignette relative mt-3.5 aspect-[4/3] w-full overflow-hidden rounded-xl bg-[var(--hero-surface)] border border-[var(--hero-border)]">
-                  <AnimatePresence mode="wait">
-                    <motion.img
-                      key={activeItem.productId}
-                      src={activeImageSrc}
-                      alt={`${activeItem.name} (${activeItem.categoryLabel})`}
-                      referrerPolicy="no-referrer"
-                      initial={{ opacity: 0.3, scale: 1.035 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0.25 }}
-                      transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
-                      onError={() =>
-                        setImgSrcMap(prev =>
-                          prev[activeItem.productId] === activeItem.fallbackImage
-                            ? prev
-                            : { ...prev, [activeItem.productId]: activeItem.fallbackImage }
-                        )
-                      }
-                      className="w-full h-full object-cover"
-                    />
-                  </AnimatePresence>
-
-                  {/* Top-Left Category Badge Pill */}
-                  <div className="absolute top-3 left-3 z-10">
-                    <span
-                      className="inline-flex items-center rounded-full px-3 py-1 text-[11px] font-semibold tracking-wide bg-[var(--hero-badge-bg)] text-[var(--hero-badge-text)] shadow-sm"
-                      style={isDark ? { border: '1px solid rgba(198, 161, 91, 0.45)' } : undefined}
-                    >
-                      {activeItem.categoryLabel}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Architectural Metadata & Quick Reserve Bar Below Photo */}
-                <div className="mt-3 px-1 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <h2 className="font-display text-sm sm:text-base font-semibold text-[var(--hero-charcoal)] truncate">
-                      {activeItem.name}
-                    </h2>
-                    <div className="font-mono text-[10px] tracking-[0.12em] text-[var(--hero-muted)] uppercase truncate">
-                      {activeItem.origin || 'Jammu Provenance'}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onRequestOrder(activeItem.productId)}
-                    className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider bg-[var(--hero-surface-soft)] text-[var(--hero-charcoal)] border border-[var(--hero-gold)]/60 hover:bg-[var(--hero-accent-fill)] hover:text-[var(--hero-accent-fill-text)] transition-all duration-200 cursor-pointer"
-                  >
-                    <span>Reserve</span>
-                    <ArrowRightGlyph className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {/* Real Category Varieties & Pricing Grid */}
-                <div className="mt-3 pt-3 border-t border-[var(--hero-border)]/70">
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 pb-2.5 text-[11px]">
-                    <span className="font-semibold text-[var(--hero-charcoal)]">
-                      {activeGroup.categoryLabel} Varieties ({activeGroup.variants.length})
-                    </span>
-                    <span className="text-[var(--hero-muted)] font-serif italic text-xs">
-                      Select a variety to preview
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[250px] overflow-y-auto pr-0.5">
-                    {activeGroup.variants.map(variant => {
-                      const isActive = activeItem.productId === variant.productId;
-                      return (
-                        <button
-                          key={variant.productId}
-                          type="button"
-                          onClick={() => {
-                            setSelectedProductId(variant.productId);
-                          }}
-                          aria-pressed={isActive}
-                          title={`${variant.name} — ${formatINR(variant.price)} / ${variant.unitLabel}`}
-                          className={`group flex flex-col justify-between rounded-xl p-2 text-left transition-all duration-200 cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hero-accent-fill)] ${
-                            isActive
-                              ? 'bg-[var(--hero-active-card-bg)] border border-[var(--hero-accent-fill)] ring-1 ring-[var(--hero-gold)]/55 shadow-xs'
-                              : 'bg-[var(--hero-surface)] border border-[var(--hero-border)] hover:border-[var(--hero-gold)] hover:bg-[var(--hero-active-card-bg)]/60'
-                          }`}
-                        >
-                          <div>
-                            <div className="aspect-[4/3] w-full overflow-hidden rounded-lg bg-[var(--hero-surface)] border border-[var(--hero-border)]/50 mb-1.5">
-                              <img
-                                src={imgSrcMap[variant.productId] || variant.image}
-                                alt={variant.name}
-                                referrerPolicy="no-referrer"
-                                loading="eager"
-                                onError={() =>
-                                  setImgSrcMap(prev =>
-                                    prev[variant.productId] === variant.fallbackImage
-                                      ? prev
-                                      : { ...prev, [variant.productId]: variant.fallbackImage }
-                                  )
-                                }
-                                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                              />
-                            </div>
-                            <span className="block text-[11px] font-semibold leading-snug text-[var(--hero-charcoal)] break-words">
-                              {variant.name}
-                            </span>
-                          </div>
-                          <span className="block mt-1 font-mono text-[10px] sm:text-[11px] font-bold text-[var(--hero-accent-text)] tabular-nums">
-                            {formatINR(variant.price)} / {variant.unitLabel}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
+          <div className="flex items-center lg:justify-center gap-3 lg:px-3">
+            <span
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${isDark ? 'bg-[#24211A] border-[#3B3529]' : 'bg-[#F4EAD2] border-[#E5D4AD]'
+                }`}
+            >
+              <Gift className={`w-4 h-4 ${isDark ? 'text-[#DFC471]' : 'text-[#8C6422]'}`} />
+            </span>
+            <div>
+              <p className="text-xs font-semibold leading-snug">Complimentary Surat Shipping</p>
+              <p className={`text-[11px] font-medium leading-tight ${isDark ? 'text-[#DFC471]' : 'text-[#7B571A]'}`}>
+                Express India Dispatch
+              </p>
             </div>
           </div>
         </div>
@@ -736,3 +742,5 @@ export default function HeroVideo({ onExplore, onRequestOrder }: HeroVideoProps)
     </section>
   );
 }
+
+export default HeroVideo;

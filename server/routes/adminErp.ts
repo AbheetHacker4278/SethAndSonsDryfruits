@@ -7710,6 +7710,12 @@ export function createAdminErpRouter(
       .max(20)
       .optional(),
     featuredProductIds: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
+    welcomeEnabled: z.boolean().optional(),
+    welcomeEyebrow: z.string().trim().max(120).optional(),
+    welcomeTitle: z.string().trim().max(160).optional(),
+    welcomeSubtitle: z.string().trim().max(400).optional(),
+    welcomeCtaLabel: z.string().trim().max(60).optional(),
+    newlyLaunchedProductIds: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
     navbarItems: z
       .array(
         z.object({
@@ -7805,6 +7811,18 @@ export function createAdminErpRouter(
       ...input,
       heroBanners: input.heroBanners ?? current.heroBanners,
       featuredProductIds: input.featuredProductIds ?? current.featuredProductIds,
+      welcomeEnabled: input.welcomeEnabled ?? current.welcomeEnabled,
+      welcomeEyebrow: input.welcomeEyebrow ?? current.welcomeEyebrow,
+      welcomeTitle:
+        typeof input.welcomeTitle === 'string' && input.welcomeTitle.trim()
+          ? input.welcomeTitle.trim()
+          : current.welcomeTitle,
+      welcomeSubtitle: input.welcomeSubtitle ?? current.welcomeSubtitle,
+      welcomeCtaLabel:
+        typeof input.welcomeCtaLabel === 'string' && input.welcomeCtaLabel.trim()
+          ? input.welcomeCtaLabel.trim()
+          : current.welcomeCtaLabel,
+      newlyLaunchedProductIds: input.newlyLaunchedProductIds ?? current.newlyLaunchedProductIds,
       navbarItems:
         input.navbarItems !== undefined
           ? normalizeNavbarItems(input.navbarItems)

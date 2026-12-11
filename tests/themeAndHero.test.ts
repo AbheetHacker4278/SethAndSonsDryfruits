@@ -9,6 +9,9 @@ import { AuthProvider } from '../src/context/AuthContext';
 import { ThemeProvider } from '../src/context/ThemeContext';
 import ThemeToggle from '../src/components/ThemeToggle';
 import HeroVideo from '../src/components/HeroVideo';
+import ProvenanceParallaxBanner from '../src/components/ProvenanceParallaxBanner';
+import AuthMountainBackdrop from '../src/components/AuthMountainBackdrop';
+import Footer from '../src/components/Footer';
 import { PRODUCTS, type CatalogProduct } from '../src/data/products';
 import {
   selectCategoryShowcaseGroups,
@@ -216,7 +219,7 @@ describe('Royal Harvest Theme System, Fade Flow Transitions, Account Contrast & 
     expect(customSelected.find(s => s.categoryLabel === 'Almonds')?.productId).toBe('custom-top-almond');
   });
 
-  it('renders Hero showcase with all 7 requested categories and animated ThemeToggle', () => {
+  it('renders Kombai Hero showcase with Newly Launched spotlight, trust pillars, and animated ThemeToggle', () => {
     const html = renderToStaticMarkup(
       React.createElement(
         MemoryRouter,
@@ -242,18 +245,21 @@ describe('Royal Harvest Theme System, Fade Flow Transitions, Account Contrast & 
     );
 
     expect(html).toContain('role="switch"');
-    expect(html).toContain('कुदरत का अनमोल उपहार,');
-    expect(html).toContain('आपके अपनों के नाम।');
-    expect(html).not.toContain('Elegantly Delivered.');
-    expect(html).toContain('Explore Collection');
-    expect(html).toContain('Discover Our Story');
-    for (const label of ['Almonds', 'Cashew', 'Pista', 'Kishmish', 'Kesar', 'Anjeer', 'Walnuts']) {
-      expect(html).toContain(label);
-    }
-    // Bottom overlay info card must not cover dry-fruit photography
-    expect(html).not.toContain('Seasonal sorting and grading archive reel');
-    expect(html).toContain('Pista Varieties');
-    expect(html).toContain('Roasted &amp; Salted Pistachio');
+    expect(html).toContain('Welcome to');
+    expect(html).toContain('Seth And Sons');
+    expect(html).toContain('DryFruits');
+    expect(html).not.toContain('Newly Launched');
+    expect(html).toContain('01 / 05');
+    expect(html).toContain('Kesar (Saffron)');
+    expect(html).toContain('Open in Catalog');
+    expect(html).toContain('object-cover');
+    expect(html).toContain('View Launch in Catalog');
+    expect(html).not.toContain('Enter Website');
+    expect(html).not.toContain('Explore Collection');
+    expect(html).toContain('Verified Customer');
+    expect(html).toContain('Complimentary Surat Shipping');
+    expect(html).not.toContain('Discount');
+    expect(html).not.toContain('Shilajit');
 
     const groups = selectCategoryShowcaseGroups(PRODUCTS, [], 7);
     const almondGroup = groups.find(g => g.categoryLabel === 'Almonds');
@@ -272,5 +278,48 @@ describe('Royal Harvest Theme System, Fade Flow Transitions, Account Contrast & 
     expect(html).not.toContain('HIMALAYAN SHILAJIT');
     expect(html).not.toContain('Shilajit');
     expect(html).not.toContain('Harvest Film');
+  });
+
+  it('renders deep emerald ProvenanceParallaxBanner with saffron artwork and provenance copy', () => {
+    const provenanceHtml = renderToStaticMarkup(
+      React.createElement(ProvenanceParallaxBanner, {
+        promos: [
+          {
+            title: 'Direct Jammu & Kashmir Provenance',
+            subtitle: 'Hand-graded harvests cured in traditional earthen cellars.',
+            active: true,
+          },
+        ],
+      })
+    );
+
+    expect(provenanceHtml).toContain('Direct Jammu &amp; Kashmir Provenance');
+    expect(provenanceHtml).toContain('Hand-graded harvests cured in traditional earthen cellars.');
+    expect(provenanceHtml).toContain('/assets/saffron-bowl-cutout.png');
+    expect(provenanceHtml).toContain('/assets/provenance-emerald-saffron.jpg');
+  });
+
+  it('renders AuthMountainBackdrop with responsive Kashmir mountain artwork for login and signup', () => {
+    const backdropHtml = renderToStaticMarkup(React.createElement(AuthMountainBackdrop));
+    expect(backdropHtml).toContain('/assets/auth-kashmir-mountains.jpg');
+    expect(backdropHtml).toContain('object-cover');
+  });
+
+  it('renders Footer with Himalayan mountain backdrop and readable frosted glass panels', () => {
+    const footerHtml = renderToStaticMarkup(
+      React.createElement(
+        MemoryRouter,
+        null,
+        React.createElement(
+          ThemeProvider,
+          null,
+          React.createElement(AuthProvider, null, React.createElement(Footer))
+        )
+      )
+    );
+    expect(footerHtml).toContain('/assets/auth-kashmir-mountains.jpg');
+    expect(footerHtml).toContain('bg-[#FFFDF8]/15');
+    expect(footerHtml).toContain('Signature Harvests');
+    expect(footerHtml).toContain('Analytics Preferences');
   });
 });

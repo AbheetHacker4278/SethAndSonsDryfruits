@@ -592,13 +592,10 @@ export default function InteractiveOrderLocationMap({
       // Permanent subtle city label
       const labelIcon = L.divIcon({
         className: 'rh-city-label',
-        html: `<div style="white-space:nowrap;font-size:10px;font-weight:700;color:#183D32;background:rgba(255,255,255,0.92);border:1px solid ${
-          ct.isSurat ? '#C8A96B' : '#E9E4D9'
-        };padding:1px 6px;border-radius:99px;box-shadow:0 1px 4px rgba(0,0,0,0.12);transform:translate(-50%, ${
-          radius + 4
-        }px);display:inline-flex;align-items:center;gap:4px;"><span>${ct.city}</span><span style="color:#8F6C2B;font-weight:800">${
-          ct.orderCount
-        }</span></div>`,
+        html: `<div style="white-space:nowrap;font-size:10px;font-weight:700;color:#183D32;background:rgba(255,255,255,0.92);border:1px solid ${ct.isSurat ? '#C8A96B' : '#E9E4D9'
+          };padding:1px 6px;border-radius:99px;box-shadow:0 1px 4px rgba(0,0,0,0.12);transform:translate(-50%, ${radius + 4
+          }px);display:inline-flex;align-items:center;gap:4px;"><span>${ct.city}</span><span style="color:#8F6C2B;font-weight:800">${ct.orderCount
+          }</span></div>`,
         iconSize: [0, 0],
         iconAnchor: [0, 0],
       });
@@ -739,11 +736,10 @@ export default function InteractiveOrderLocationMap({
             <button
               type="button"
               onClick={() => handlePresetView('india')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
-                viewPreset === 'india'
-                  ? 'bg-[#183D32] text-white shadow-xs'
-                  : 'text-[#5C6058] hover:text-[#183D32]'
-              }`}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${viewPreset === 'india'
+                ? 'bg-[#183D32] text-white shadow-xs'
+                : 'text-[#5C6058] hover:text-[#183D32]'
+                }`}
               title="Focus on Indian States"
             >
               <MapPin className="w-3 h-3 text-[#C8A96B]" />
@@ -752,11 +748,10 @@ export default function InteractiveOrderLocationMap({
             <button
               type="button"
               onClick={() => handlePresetView('world')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
-                viewPreset === 'world'
-                  ? 'bg-[#183D32] text-white shadow-xs'
-                  : 'text-[#5C6058] hover:text-[#183D32]'
-              }`}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${viewPreset === 'world'
+                ? 'bg-[#183D32] text-white shadow-xs'
+                : 'text-[#5C6058] hover:text-[#183D32]'
+                }`}
               title="Zoom out to full World Map"
             >
               <Globe className="w-3 h-3 text-[#C8A96B]" />
@@ -765,11 +760,10 @@ export default function InteractiveOrderLocationMap({
             <button
               type="button"
               onClick={() => handlePresetView('surat')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
-                viewPreset === 'surat'
-                  ? 'bg-[#183D32] text-white shadow-xs'
-                  : 'text-[#5C6058] hover:text-[#183D32]'
-              }`}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${viewPreset === 'surat'
+                ? 'bg-[#183D32] text-white shadow-xs'
+                : 'text-[#5C6058] hover:text-[#183D32]'
+                }`}
               title="Fly to Surat Home Mandi"
             >
               <Home className="w-3 h-3 text-[#C8A96B]" />
@@ -792,11 +786,10 @@ export default function InteractiveOrderLocationMap({
                 key={m.id}
                 type="button"
                 onClick={() => setTileMode(m.id)}
-                className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
-                  tileMode === m.id
-                    ? 'bg-white text-[#183D32] font-semibold shadow-xs border border-[#E9E4D9]'
-                    : 'text-[#5C6058] hover:text-[#183D32]'
-                }`}
+                className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${tileMode === m.id
+                  ? 'bg-white text-[#183D32] font-semibold shadow-xs border border-[#E9E4D9]'
+                  : 'text-[#5C6058] hover:text-[#183D32]'
+                  }`}
               >
                 {m.label}
               </button>
@@ -807,11 +800,10 @@ export default function InteractiveOrderLocationMap({
           <button
             type="button"
             onClick={() => setShowCities(v => !v)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-medium border cursor-pointer transition-colors ${
-              showCities
-                ? 'bg-[#E7F3EE] text-[#183D32] border-[#B7DEC9]'
-                : 'bg-white text-[#5C6058] border-[#E9E4D9]'
-            }`}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-medium border cursor-pointer transition-colors ${showCities
+              ? 'bg-[#E7F3EE] text-[#183D32] border-[#B7DEC9]'
+              : 'bg-white text-[#5C6058] border-[#E9E4D9]'
+              }`}
             title="Show or hide City Hub Pins"
           >
             <Building2 className="w-3.5 h-3.5" />

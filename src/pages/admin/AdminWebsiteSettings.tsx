@@ -12,6 +12,8 @@ import {
   ArrowUp,
   ArrowDown,
   RotateCcw,
+  Sparkles,
+  Search,
 } from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
 import { AdminCard, LoadingSkeleton, ToastBanner } from '../../components/admin/AdminUI';
@@ -31,6 +33,12 @@ interface WebsiteSettings {
   tagline: string;
   heroBanners: string[];
   featuredProductIds: string[];
+  welcomeEnabled: boolean;
+  welcomeEyebrow: string;
+  welcomeTitle: string;
+  welcomeSubtitle: string;
+  welcomeCtaLabel: string;
+  newlyLaunchedProductIds: string[];
   navbarItems: NavbarItemConfig[];
   promotionalSections: Array<{ title: string; subtitle: string; active: boolean }>;
   footerAbout: string;
@@ -61,6 +69,7 @@ export default function AdminWebsiteSettings() {
   const [newNavPath, setNewNavPath] = useState('');
   const [newNavIcon, setNewNavIcon] = useState<NavbarIconKey>('link');
   const [newNavNewTab, setNewNavNewTab] = useState(false);
+  const [launchSearch, setLaunchSearch] = useState('');
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const loadSettings = async () => {
@@ -76,6 +85,16 @@ export default function AdminWebsiteSettings() {
         ...ws,
         heroBanners: Array.isArray(ws.heroBanners) ? ws.heroBanners : [],
         featuredProductIds: Array.isArray(ws.featuredProductIds) ? ws.featuredProductIds : [],
+        welcomeEnabled: typeof ws.welcomeEnabled === 'boolean' ? ws.welcomeEnabled : true,
+        welcomeEyebrow: ws.welcomeEyebrow ?? 'New Launch • Royal Harvest Reserve',
+        welcomeTitle: ws.welcomeTitle || 'Welcome to Seth And Sons DryFruits',
+        welcomeSubtitle:
+          ws.welcomeSubtitle ??
+          'Discover our latest hand-graded Jammu & Kashmir harvest, curated fresh for discerning tables.',
+        welcomeCtaLabel: ws.welcomeCtaLabel || 'Enter Website',
+        newlyLaunchedProductIds: Array.isArray(ws.newlyLaunchedProductIds)
+          ? ws.newlyLaunchedProductIds
+          : [],
         navbarItems: Array.isArray(ws.navbarItems)
           ? ws.navbarItems
           : DEFAULT_NAVBAR_ITEMS.map(item => ({ ...item })),
@@ -110,6 +129,17 @@ export default function AdminWebsiteSettings() {
       });
       setSettings({
         ...res.settings,
+        welcomeEnabled:
+          typeof res.settings.welcomeEnabled === 'boolean'
+            ? res.settings.welcomeEnabled
+            : nextSettings.welcomeEnabled,
+        welcomeEyebrow: res.settings.welcomeEyebrow ?? nextSettings.welcomeEyebrow,
+        welcomeTitle: res.settings.welcomeTitle ?? nextSettings.welcomeTitle,
+        welcomeSubtitle: res.settings.welcomeSubtitle ?? nextSettings.welcomeSubtitle,
+        welcomeCtaLabel: res.settings.welcomeCtaLabel ?? nextSettings.welcomeCtaLabel,
+        newlyLaunchedProductIds: Array.isArray(res.settings.newlyLaunchedProductIds)
+          ? res.settings.newlyLaunchedProductIds
+          : nextSettings.newlyLaunchedProductIds,
         navbarItems: Array.isArray(res.settings.navbarItems)
           ? res.settings.navbarItems
           : nextSettings.navbarItems,
@@ -642,6 +672,194 @@ export default function AdminWebsiteSettings() {
                     );
                   })}
                 </div>
+              </div>
+            </AdminCard>
+
+            {/* Home Hero Section & Newly Launched Product Showcase */}
+            <AdminCard className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-[#183D32]">
+                  <Sparkles className="w-5 h-5 text-[#C8A96B]" />
+                  <div>
+                    <h2 className="font-admin-serif text-xl font-semibold">
+                      Home Hero Section &amp; Newly Launched Product
+                    </h2>
+                    <p className="text-[11px] text-[#7B7E76]">
+                      Displayed right in the Home Page Hero section, spotlighting your selected Newly Launched product.
+                    </p>
+                  </div>
+                </div>
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] cursor-pointer font-semibold text-[#183D32]">
+                  <input
+                    type="checkbox"
+                    checked={settings.welcomeEnabled}
+                    onChange={e => setSettings({ ...settings, welcomeEnabled: e.target.checked })}
+                    className="accent-[#183D32] rounded"
+                  />
+                  <span>Show Newly Launched Spotlight in Hero</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-medium text-[#252923] mb-1">Hero Eyebrow Badge</label>
+                  <input
+                    value={settings.welcomeEyebrow}
+                    onChange={e => setSettings({ ...settings, welcomeEyebrow: e.target.value })}
+                    placeholder="New Launch • Royal Harvest Reserve"
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-[#252923] mb-1">Hero Headline</label>
+                  <input
+                    value={settings.welcomeTitle}
+                    onChange={e => setSettings({ ...settings, welcomeTitle: e.target.value })}
+                    placeholder="Welcome to Seth And Sons DryFruits"
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0]"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block font-medium text-[#252923] mb-1">Hero Message / Subtitle</label>
+                  <input
+                    value={settings.welcomeSubtitle}
+                    onChange={e => setSettings({ ...settings, welcomeSubtitle: e.target.value })}
+                    placeholder="Handpicked with care. Graded with precision. Bringing you nature's most treasured gifts."
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-[#252923] mb-1">Primary Newly Launched Product</label>
+                  <select
+                    aria-label="Primary Newly Launched Product"
+                    value={settings.newlyLaunchedProductIds[0] || ''}
+                    onChange={e => {
+                      const val = e.target.value;
+                      if (!val) {
+                        setSettings({ ...settings, newlyLaunchedProductIds: [] });
+                      } else {
+                        const rest = settings.newlyLaunchedProductIds.filter(id => id !== val);
+                        setSettings({ ...settings, newlyLaunchedProductIds: [val, ...rest].slice(0, 6) });
+                      }
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0]"
+                  >
+                    <option value="">Auto-pick Latest Published Product</option>
+                    {products
+                      .filter(p => p.status === 'published')
+                      .map(p => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.sku || p.id})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium text-[#252923] mb-1">Primary Hero Button Label</label>
+                  <input
+                    value={settings.welcomeCtaLabel}
+                    onChange={e => setSettings({ ...settings, welcomeCtaLabel: e.target.value })}
+                    placeholder="Explore Collection"
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0]"
+                  />
+                </div>
+              </div>
+
+              {/* Multi-Product Selection & Preview */}
+              <div className="p-3.5 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-[#183D32]">
+                      Select Newly Launched Product(s) ({settings.newlyLaunchedProductIds.length} selected)
+                    </div>
+                    <div className="text-[11px] text-[#7B7E76]">
+                      Click any published product below to spotlight it as a Newly Launched arrival inside the Home Hero section.
+                    </div>
+                  </div>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-[#888B83] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={launchSearch}
+                      onChange={e => setLaunchSearch(e.target.value)}
+                      placeholder="Filter products..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-white border border-[#E9E4D9] text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto pr-1">
+                  {products
+                    .filter(p => p.status === 'published')
+                    .filter(p => {
+                      const q = launchSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return `${p.name} ${p.sku || ''}`.toLowerCase().includes(q);
+                    })
+                    .map(p => {
+                      const selectedIdx = settings.newlyLaunchedProductIds.indexOf(p.id);
+                      const checked = selectedIdx >= 0;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() =>
+                            setSettings({
+                              ...settings,
+                              newlyLaunchedProductIds: checked
+                                ? settings.newlyLaunchedProductIds.filter(x => x !== p.id)
+                                : [...settings.newlyLaunchedProductIds, p.id].slice(0, 12),
+                            })
+                          }
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border cursor-pointer font-medium transition-colors ${
+                            checked
+                              ? 'bg-[#183D32] text-white border-[#183D32]'
+                              : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:border-[#C8A96B]'
+                          }`}
+                        >
+                          {p.image && (
+                            <img
+                              src={p.image}
+                              alt=""
+                              className="w-4 h-4 rounded-full object-cover shrink-0"
+                            />
+                          )}
+                          <span>{p.name}</span>
+                          {selectedIdx === 0 && (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-[#C8A96B] text-[#150d09] font-bold">
+                              Primary
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                </div>
+
+                {settings.newlyLaunchedProductIds.length > 0 && (
+                  <div className="pt-2 border-t border-[#E9E4D9] flex flex-wrap gap-2.5">
+                    {settings.newlyLaunchedProductIds
+                      .map(id => products.find(p => p.id === id))
+                      .filter(Boolean)
+                      .map((p: any) => (
+                        <div
+                          key={p.id}
+                          className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-[#DFC996]"
+                        >
+                          <img
+                            src={p.image}
+                            alt={p.name}
+                            className="w-10 h-10 rounded-lg object-cover border border-[#E9E4D9] shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[#183D32] truncate max-w-[180px]">{p.name}</div>
+                            <div className="text-[10px] text-[#7B7E76]">
+                              {p.sku || p.id} • 40%: ₹{p.price}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
               </div>
             </AdminCard>
 
