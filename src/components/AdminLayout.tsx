@@ -35,6 +35,11 @@ import {
   Activity,
   ExternalLink,
   TrendingUp,
+  AlertTriangle,
+  Check,
+  CheckCheck,
+  Clock,
+  Trash2,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../services/api';
@@ -102,10 +107,14 @@ export default function AdminLayout({
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
+  const [clearingNotifs, setClearingNotifs] = useState(false);
   const [stockAlerts, setStockAlerts] = useState<{
     outOfStockCount: number;
     lowStockCount: number;
+    nonSuratOutOfStockCount?: number;
     outOfStockItems: Array<{ id: string; name: string; unit?: string; stock?: number }>;
+    clearedAt?: string | null;
   } | null>(null);
 
   const loadNotifications = async () => {
@@ -116,7 +125,9 @@ export default function AdminLayout({
         stockAlerts?: {
           outOfStockCount: number;
           lowStockCount: number;
+          nonSuratOutOfStockCount?: number;
           outOfStockItems: Array<{ id: string; name: string; unit?: string; stock?: number }>;
+          clearedAt?: string | null;
         };
       }>('/api/admin/notifications');
       setNotifications(res.notifications || []);
@@ -151,11 +162,72 @@ export default function AdminLayout({
   const handleMarkAllRead = async () => {
     try {
       await apiRequest('/api/admin/notifications/read', { method: 'POST', body: {} });
+      setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+      setUnreadCount(0);
       await loadNotifications();
     } catch {
       // non-fatal notification action
     }
   };
+
+  const handleMarkOneRead = async (id: string) => {
+    try {
+      await apiRequest('/api/admin/notifications/read', { method: 'POST', body: { id } });
+      setNotifications(prev => prev.map(n => (n.id === id ? { ...n, isRead: true } : n)));
+      setUnreadCount(prev => Math.max(0, prev - 1));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleClearAllNotifications = async () => {
+    setClearingNotifs(true);
+    try {
+      const res = await apiRequest<{ clearedAt?: string }>('/api/admin/notifications', { method: 'DELETE' });
+      setNotifications([]);
+      setUnreadCount(0);
+      setStockAlerts(prev => (prev ? { ...prev, clearedAt: res.clearedAt || new Date().toISOString() } : prev));
+    } catch {
+      // ignore
+    } finally {
+      setClearingNotifs(false);
+    }
+  };
+
+  const formatNotifTime = (iso?: string) => {
+    if (!iso) return '';
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return '';
+    const diffMs = Date.now() - dt.getTime();
+    const diffMin = Math.floor(diffMs / 60000);
+    if (diffMin < 1) return 'Just now';
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    return dt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  };
+
+  const resolveNotificationLink = (n: any): string | null => {
+    const et = String(n?.entityType || '').toLowerCase();
+    const t = String(n?.type || '').toLowerCase();
+    if (t.includes('non_surat') || et === 'non_surat_request') return '/admin/inventory/non-surat-requests';
+    if (et === 'procurement' || t.includes('procurement')) return '/admin/inventory/procurement';
+    if (et === 'non_surat_inventory') return '/admin/inventory/non-surat';
+    if (et === 'inventory' || t.includes('stock')) return '/admin/products';
+    if (et === 'purchase' || t.includes('supplier')) return '/admin/purchases';
+    if (et === 'order' || t.includes('order')) return '/admin/orders';
+    if (et === 'support' || et === 'ticket' || t.includes('support')) return '/admin/support';
+    return null;
+  };
+
+  const displayedNotifications =
+    notifFilter === 'unread' ? notifications.filter(n => !n.isRead) : notifications;
+
+  const hasStockBanner = Boolean(
+    stockAlerts &&
+      !stockAlerts.clearedAt &&
+      (stockAlerts.outOfStockCount > 0 || stockAlerts.lowStockCount > 0 || (stockAlerts.nonSuratOutOfStockCount || 0) > 0)
+  );
 
   const handleLogout = async () => {
     await logout();
@@ -526,7 +598,7 @@ export default function AdminLayout({
                 aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
               >
                 <Bell className="w-4 h-4" />
-                {(unreadCount > 0 || (stockAlerts && stockAlerts.outOfStockCount > 0)) && (
+                {(unreadCount > 0 || hasStockBanner) && (
                   <span className="absolute -top-1 -right-1 min-w-[1rem] h-4 px-1 rounded-full bg-[#C65B50] text-white text-[10px] font-bold flex items-center justify-center">
                     {unreadCount > 9 ? '9+' : unreadCount > 0 ? unreadCount : '!'}
                   </span>
@@ -534,66 +606,211 @@ export default function AdminLayout({
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 bg-white border border-[#E9E4D9] rounded-2xl shadow-2xl p-4 z-50 space-y-3">
-                  <div className="flex items-center justify-between border-b border-[#E9E4D9] pb-2">
-                    <span className="font-admin-serif font-semibold text-sm text-[#183D32]">
-                      Notifications ({unreadCount} unread)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleMarkAllRead}
-                      className="text-[11px] text-[#245746] hover:underline cursor-pointer"
-                    >
-                      Mark all read
-                    </button>
+                <div className="absolute right-0 mt-2 w-[340px] sm:w-[400px] bg-white border border-[#E9E4D9] rounded-2xl shadow-2xl overflow-hidden z-50">
+                  {/* Top Header */}
+                  <div className="px-4 py-3 bg-[#183D32] text-[#F8F6F0] flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Bell className="w-4 h-4 text-[#C8A96B]" />
+                      <span className="font-admin-serif font-semibold text-sm">
+                        Notifications
+                      </span>
+                      {unreadCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#C8A96B] text-[#183D32] text-[10px] font-bold">
+                          {unreadCount} new
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleMarkAllRead}
+                          title="Mark all notifications read"
+                          className="inline-flex items-center gap-1 text-[11px] text-[#E6DFCE] hover:text-white cursor-pointer"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5 text-[#C8A96B]" />
+                          <span>Mark read</span>
+                        </button>
+                      )}
+                      {(notifications.length > 0 || hasStockBanner) && (
+                        <button
+                          type="button"
+                          disabled={clearingNotifs}
+                          onClick={handleClearAllNotifications}
+                          title="Clear all notifications"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#245746] hover:bg-[#9E3D33] text-[11px] font-medium text-white cursor-pointer disabled:opacity-50 transition-colors"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>{clearingNotifs ? 'Clearing...' : 'Clear all'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  {stockAlerts && (stockAlerts.outOfStockCount > 0 || stockAlerts.lowStockCount > 0) && (
-                    <div className="p-2.5 rounded-xl bg-[#FCECEB] border border-[#F2C3BE] text-xs space-y-1.5">
-                      <div className="font-bold text-[#9E3D33]">
-                        Stock Alert: {stockAlerts.outOfStockCount} out (0) · {stockAlerts.lowStockCount} low
-                      </div>
-                      {stockAlerts.outOfStockItems.length > 0 && (
-                        <div className="text-[11px] text-[#7A2E26] line-clamp-2">
-                          At 0: {stockAlerts.outOfStockItems.slice(0, 3).map(i => i.name).join(', ')}
-                          {stockAlerts.outOfStockCount > 3 ? ` +${stockAlerts.outOfStockCount - 3} more` : ''}
-                        </div>
-                      )}
-                      <div className="flex gap-2 pt-0.5">
-                        <Link
-                          to="/admin/purchases"
-                          onClick={() => setNotifOpen(false)}
-                          className="text-[11px] font-semibold text-[#183D32] underline"
-                        >
-                          Restock via PO →
-                        </Link>
-                        <Link
-                          to="/admin/inventory"
-                          onClick={() => setNotifOpen(false)}
-                          className="text-[11px] font-semibold text-[#5C6058] underline"
-                        >
-                          View Inventory →
-                        </Link>
-                      </div>
+                  {/* Filter Tabs */}
+                  <div className="px-4 py-2 bg-[#F8F6F0] border-b border-[#E9E4D9] flex items-center justify-between text-[11px]">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setNotifFilter('all')}
+                        className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                          notifFilter === 'all'
+                            ? 'bg-[#183D32] text-white'
+                            : 'text-[#5C6058] hover:bg-[#E9E4D9]/70'
+                        }`}
+                      >
+                        All ({notifications.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNotifFilter('unread')}
+                        className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                          notifFilter === 'unread'
+                            ? 'bg-[#183D32] text-white'
+                            : 'text-[#5C6058] hover:bg-[#E9E4D9]/70'
+                        }`}
+                      >
+                        Unread ({unreadCount})
+                      </button>
                     </div>
-                  )}
+                    <span className="text-[#888B83] font-mono text-[10px]">
+                      Click any alert to open
+                    </span>
+                  </div>
 
-                  <div className="max-h-72 overflow-y-auto space-y-2">
-                    {notifications.length === 0 ? (
-                      <p className="text-xs text-[#888B83] text-center py-4">All caught up!</p>
-                    ) : (
-                      notifications.slice(0, 10).map(n => (
-                        <div
-                          key={n.id}
-                          className={`p-2.5 rounded-xl border text-xs ${
-                            n.isRead ? 'bg-[#F8F6F0]/60 border-[#E9E4D9]' : 'bg-[#FAF3E3] border-[#C8A96B]/50'
-                          }`}
-                        >
-                          <div className="font-semibold text-[#183D32]">{n.title}</div>
-                          <div className="text-[#5C6058] mt-0.5">{n.message}</div>
+                  <div className="p-3.5 space-y-3">
+                    {hasStockBanner && stockAlerts && (
+                      <div className="p-3 rounded-xl bg-[#FCECEB] border border-[#F2C3BE] text-xs space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="font-bold text-[#9E3D33] flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              Stock Alert: {stockAlerts.outOfStockCount} Surat OOS ·{' '}
+                              {stockAlerts.nonSuratOutOfStockCount ?? 0} Non-Surat OOS
+                            </span>
+                          </div>
                         </div>
-                      ))
+                        {stockAlerts.outOfStockItems.length > 0 && (
+                          <div className="text-[11px] text-[#7A2E26] line-clamp-2">
+                            At 0: {stockAlerts.outOfStockItems.slice(0, 3).map(i => i.name).join(', ')}
+                            {stockAlerts.outOfStockCount > 3 ? ` +${stockAlerts.outOfStockCount - 3} more` : ''}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-3 pt-0.5">
+                          <Link
+                            to="/admin/products"
+                            onClick={() => setNotifOpen(false)}
+                            className="text-[11px] font-semibold text-[#183D32] underline"
+                          >
+                            Products Availability →
+                          </Link>
+                          <Link
+                            to="/admin/purchases"
+                            onClick={() => setNotifOpen(false)}
+                            className="text-[11px] font-semibold text-[#8F6C2B] underline"
+                          >
+                            Restock via PO →
+                          </Link>
+                        </div>
+                      </div>
                     )}
+
+                    <div className="max-h-80 overflow-y-auto space-y-2 pr-0.5">
+                      {displayedNotifications.length === 0 ? (
+                        <div className="py-8 text-center space-y-1.5">
+                          <div className="w-9 h-9 rounded-full bg-[#F8F6F0] border border-[#E9E4D9] text-[#245746] mx-auto flex items-center justify-center">
+                            <CheckCheck className="w-4 h-4" />
+                          </div>
+                          <p className="text-xs font-semibold text-[#183D32]">
+                            {notifFilter === 'unread' ? 'No unread notifications' : 'All caught up!'}
+                          </p>
+                          <p className="text-[11px] text-[#888B83]">
+                            New orders, stock alerts, and requests will appear here.
+                          </p>
+                        </div>
+                      ) : (
+                        displayedNotifications.slice(0, 25).map(n => {
+                          const targetLink = resolveNotificationLink(n);
+                          const isCritical = n.severity === 'critical';
+                          const isWarning = n.severity === 'warning';
+                          return (
+                            <div
+                              key={n.id}
+                              onClick={() => {
+                                if (!n.isRead) void handleMarkOneRead(n.id);
+                                if (targetLink) {
+                                  setNotifOpen(false);
+                                  navigate(targetLink);
+                                }
+                              }}
+                              className={`group p-3 rounded-xl border text-xs transition-all ${
+                                targetLink ? 'cursor-pointer hover:border-[#183D32]/40' : ''
+                              } ${
+                                n.isRead
+                                  ? 'bg-[#F8F6F0]/55 border-[#E9E4D9]'
+                                  : 'bg-[#FAF3E3] border-[#C8A96B]/60 shadow-2xs'
+                              }`}
+                            >
+                              <div className="flex items-start gap-2.5">
+                                <span
+                                  className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                                    isCritical
+                                      ? 'bg-[#FCECEB] text-[#9E3D33]'
+                                      : isWarning
+                                      ? 'bg-[#FAF3E3] text-[#8F6C2B] border border-[#DEC48C]'
+                                      : 'bg-[#E7F3EE] text-[#183D32]'
+                                  }`}
+                                >
+                                  {isCritical ? (
+                                    <AlertTriangle className="w-3.5 h-3.5" />
+                                  ) : String(n.entityType) === 'order' ? (
+                                    <ShoppingBag className="w-3.5 h-3.5" />
+                                  ) : String(n.entityType) === 'procurement' ? (
+                                    <Truck className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Bell className="w-3.5 h-3.5" />
+                                  )}
+                                </span>
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-semibold text-[#183D32] leading-snug">
+                                      {n.title}
+                                    </span>
+                                    {!n.isRead && (
+                                      <button
+                                        type="button"
+                                        title="Mark as read"
+                                        onClick={e => {
+                                          e.stopPropagation();
+                                          void handleMarkOneRead(n.id);
+                                        }}
+                                        className="p-1 rounded-md hover:bg-white text-[#245746] shrink-0 cursor-pointer"
+                                      >
+                                        <Check className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </div>
+                                  <p className="text-[#5C6058] mt-0.5 leading-relaxed">
+                                    {n.message}
+                                  </p>
+                                  <div className="mt-1.5 flex items-center justify-between text-[10px] text-[#888B83]">
+                                    <span className="inline-flex items-center gap-1">
+                                      <Clock className="w-2.5 h-2.5" />
+                                      <span>{formatNotifTime(n.createdAt)}</span>
+                                    </span>
+                                    {targetLink && (
+                                      <span className="font-semibold text-[#245746] group-hover:underline">
+                                        Open →
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
                 </div>
               )}

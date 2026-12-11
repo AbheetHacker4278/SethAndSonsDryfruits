@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
   ClipboardPlus,
+  Edit3,
   Plus,
   RefreshCw,
   Truck,
@@ -112,8 +113,9 @@ export default function AdminProcurement() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Create Modal
+  // Create / Edit Modal
   const [createOpen, setCreateOpen] = useState(() => Boolean(searchParams.get('productId')));
+  const [editingProcurement, setEditingProcurement] = useState<any | null>(null);
   const [relatedRequestId, setRelatedRequestId] = useState(() => searchParams.get('requestId') || '');
   const [productId, setProductId] = useState(() => searchParams.get('productId') || '');
   const [supplierId, setSupplierId] = useState('');
@@ -124,6 +126,7 @@ export default function AdminProcurement() {
   const [isCustomAmount, setIsCustomAmount] = useState(false);
   const [customTotalAmount, setCustomTotalAmount] = useState('');
   const [expectedArrivalDate, setExpectedArrivalDate] = useState('');
+  const [actualArrivalDate, setActualArrivalDate] = useState('');
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState('');
   const [notes, setNotes] = useState('');
   const [statusDraft, setStatusDraft] = useState<'DRAFT' | 'PENDING' | 'ORDERED'>('ORDERED');
@@ -227,7 +230,66 @@ export default function AdminProcurement() {
     (displayedItemSubtotal / Math.max(0.0001, canonicalQtyPreview)).toFixed(2)
   );
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    const defaultProd = products[0];
+    const defaultSup = suppliers[0]?.id || '';
+    const unit = getDefaultWeightUnit(defaultProd);
+    setEditingProcurement(null);
+    setRelatedRequestId('');
+    setProductId(defaultProd?.id || '');
+    setSupplierId(defaultSup);
+    setPurchaseQuantity('10');
+    setWeightUnit(unit);
+    applySelectionPricing(defaultSup, defaultProd?.id || '', unit);
+    setShippingCharges('0');
+    setIsCustomAmount(false);
+    setExpectedArrivalDate('');
+    setActualArrivalDate('');
+    setSupplierInvoiceNumber('');
+    setNotes('');
+    setStatusDraft('ORDERED');
+    setCreateOpen(true);
+  };
+
+  const openEditProcurementModal = (proc: any) => {
+    const matchedProd = products.find(pr => pr.id === proc.productId);
+    const resolvedUnit: ProcurementWeightUnit = proc.customWeightUnit || getDefaultWeightUnit(matchedProd);
+    const resolvedQty =
+      proc.customWeightValue && Number(proc.customWeightValue) > 0
+        ? Number(proc.customWeightValue)
+        : Number(proc.purchaseQuantity || 0);
+    const displayRate = toDisplayUnitPrice(
+      Number(proc.purchaseCost || 0),
+      resolvedUnit,
+      matchedProd?.unit
+    );
+    setEditingProcurement(proc);
+    setRelatedRequestId(proc.relatedRequestId || '');
+    setProductId(proc.productId || '');
+    setSupplierId(proc.supplierId || '');
+    setWeightUnit(resolvedUnit);
+    setPurchaseQuantity(String(resolvedQty));
+    setPurchaseCost(String(displayRate));
+    setShippingCharges(String(proc.shippingCharges ?? 0));
+    setIsCustomAmount(Boolean(proc.isCustomAmount));
+    setCustomTotalAmount(
+      proc.customTotalAmount != null
+        ? String(proc.customTotalAmount)
+        : String(proc.itemSubtotal ?? Number((resolvedQty * displayRate).toFixed(2)))
+    );
+    setExpectedArrivalDate(proc.expectedArrivalDate || '');
+    setActualArrivalDate(proc.actualArrivalDate || '');
+    setSupplierInvoiceNumber(proc.supplierInvoiceNumber || '');
+    setNotes(proc.notes || '');
+    if (['DRAFT', 'PENDING', 'ORDERED'].includes(proc.status)) {
+      setStatusDraft(proc.status);
+    } else {
+      setStatusDraft('ORDERED');
+    }
+    setCreateOpen(true);
+  };
+
+  const handleSaveProcurement = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
@@ -236,27 +298,40 @@ export default function AdminProcurement() {
         weightUnit,
         selectedProduct?.unit
       );
-      const res = await apiRequest<{ message: string }>('/api/admin/procurement', {
-        method: 'POST',
-        body: {
-          relatedRequestId: relatedRequestId || null,
-          productId,
-          supplierId: supplierId || null,
-          purchaseQuantity: canonicalQtyPreview,
-          weightValue: rawWeightNum,
-          weightUnit,
-          purchaseCost: canonicalCostPerUnit,
-          shippingCharges: parsedShippingCharges,
-          isCustomAmount,
-          customTotalAmount: isCustomAmount ? Math.max(0, Number(customTotalAmount) || 0) : null,
-          expectedArrivalDate: expectedArrivalDate || null,
-          supplierInvoiceNumber: supplierInvoiceNumber.trim(),
-          notes: notes.trim(),
-          status: statusDraft,
-        },
-      });
+      const commonBody = {
+        relatedRequestId: relatedRequestId || null,
+        productId,
+        supplierId: supplierId || null,
+        purchaseQuantity: canonicalQtyPreview,
+        weightValue: rawWeightNum,
+        weightUnit,
+        purchaseCost: canonicalCostPerUnit,
+        shippingCharges: parsedShippingCharges,
+        isCustomAmount,
+        customTotalAmount: isCustomAmount ? Math.max(0, Number(customTotalAmount) || 0) : null,
+        expectedArrivalDate: expectedArrivalDate || null,
+        ...(editingProcurement && ['RECEIVED', 'PARTIALLY_RECEIVED'].includes(editingProcurement.status)
+          ? { actualArrivalDate: actualArrivalDate || null }
+          : {}),
+        supplierInvoiceNumber: supplierInvoiceNumber.trim(),
+        notes: notes.trim(),
+        ...(!editingProcurement || ['DRAFT', 'PENDING', 'ORDERED'].includes(editingProcurement.status)
+          ? { status: statusDraft }
+          : {}),
+      };
+
+      const res = editingProcurement
+        ? await apiRequest<{ message: string }>(
+            `/api/admin/procurement/${encodeURIComponent(editingProcurement.id)}`,
+            { method: 'PUT', body: commonBody }
+          )
+        : await apiRequest<{ message: string }>('/api/admin/procurement', {
+            method: 'POST',
+            body: commonBody,
+          });
       setToast({ type: 'ok', text: res.message });
       setCreateOpen(false);
+      setEditingProcurement(null);
       setNotes('');
       setSupplierInvoiceNumber('');
       setShippingCharges('0');
@@ -265,7 +340,11 @@ export default function AdminProcurement() {
     } catch (err) {
       setToast({
         type: 'err',
-        text: err instanceof ApiError ? err.message : 'Failed to create procurement record.',
+        text: err instanceof ApiError
+          ? err.message
+          : editingProcurement
+          ? 'Failed to update procurement record.'
+          : 'Failed to create procurement record.',
       });
     } finally {
       setSaving(false);
@@ -329,7 +408,7 @@ export default function AdminProcurement() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setCreateOpen(true)}
+            onClick={openCreateModal}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#183D32] text-white text-xs font-semibold hover:bg-[#245746] cursor-pointer"
           >
             <Plus className="w-4 h-4 text-[#C8A96B]" />
@@ -454,6 +533,18 @@ export default function AdminProcurement() {
                         </td>
                         <td className="py-3">
                           <div className="flex items-center gap-1.5">
+                            {p.status !== 'CANCELLED' && (
+                              <button
+                                type="button"
+                                onClick={() => openEditProcurementModal(p)}
+                                title={`Edit ${p.procurementNumber}`}
+                                aria-label={`Edit procurement ${p.procurementNumber}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F8F6F0] hover:bg-[#E9E4D9] text-[#183D32] border border-[#D8D1C3] text-[11px] font-medium cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
+                            )}
                             {canReceive && (
                               <button
                                 type="button"
@@ -490,14 +581,30 @@ export default function AdminProcurement() {
           )}
         </AdminCard>
 
-        {/* Create Procurement Modal */}
+        {/* Create / Edit Procurement Modal */}
         <AdminModal
           open={createOpen}
-          onClose={() => setCreateOpen(false)}
-          title="Create Non-Surat Procurement Record"
-          subtitle="Sourced stock enters Non-Surat inventory exclusively"
+          onClose={() => {
+            setCreateOpen(false);
+            setEditingProcurement(null);
+          }}
+          title={
+            editingProcurement
+              ? `Edit Procurement: #${editingProcurement.procurementNumber}`
+              : 'Create Non-Surat Procurement Record'
+          }
+          subtitle={
+            editingProcurement
+              ? 'Update supplier, weight/quantity, cost, arrival dates, or notes without altering Catalog Product cost.'
+              : 'Sourced stock enters Non-Surat inventory exclusively'
+          }
         >
-          <form onSubmit={handleCreate} className="space-y-4 text-xs">
+          <form onSubmit={handleSaveProcurement} className="space-y-4 text-xs">
+            {editingProcurement && ['RECEIVED', 'PARTIALLY_RECEIVED'].includes(editingProcurement.status) && (
+              <div className="p-3 rounded-xl bg-[#FAF3E3] border border-[#DEC48C] text-[#6B4E1B]">
+                This procurement already has received goods in Non-Surat Inventory. Editing quantity on a received order adjusts Non-Surat stock by the exact difference while keeping Catalog Product cost untouched.
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-semibold text-[#183D32] mb-1">Vendor / Supplier</label>
@@ -526,6 +633,9 @@ export default function AdminProcurement() {
                 <label className="block font-semibold text-[#183D32] mb-1">Product *</label>
                 <select
                   value={productId}
+                  disabled={Boolean(
+                    editingProcurement && ['RECEIVED', 'PARTIALLY_RECEIVED'].includes(editingProcurement.status)
+                  )}
                   onChange={e => {
                     const pid = e.target.value;
                     setProductId(pid);
@@ -534,7 +644,7 @@ export default function AdminProcurement() {
                     setWeightUnit(nextUnit);
                     applySelectionPricing(supplierId, pid, nextUnit);
                   }}
-                  className="w-full px-3 py-2 rounded-xl border border-[#E9E4D9] bg-white"
+                  className="w-full px-3 py-2 rounded-xl border border-[#E9E4D9] bg-white disabled:bg-[#F8F6F0] disabled:opacity-70"
                   required
                 >
                   {products.map(pr => {
@@ -616,8 +726,11 @@ export default function AdminProcurement() {
                 <label className="block font-semibold text-[#183D32] mb-1">Initial Status</label>
                 <select
                   value={statusDraft}
+                  disabled={Boolean(
+                    editingProcurement && ['RECEIVED', 'PARTIALLY_RECEIVED'].includes(editingProcurement.status)
+                  )}
                   onChange={e => setStatusDraft(e.target.value as any)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#E9E4D9] bg-white"
+                  className="w-full px-3 py-2 rounded-xl border border-[#E9E4D9] bg-white disabled:bg-[#F8F6F0] disabled:opacity-70"
                 >
                   <option value="DRAFT">DRAFT</option>
                   <option value="PENDING">PENDING</option>
@@ -776,7 +889,7 @@ export default function AdminProcurement() {
                 />
               </div>
 
-              <div className="sm:col-span-2">
+              <div className={editingProcurement && ['RECEIVED', 'PARTIALLY_RECEIVED'].includes(editingProcurement.status) ? '' : 'sm:col-span-2'}>
                 <label className="block font-semibold text-[#183D32] mb-1">Expected Arrival Date</label>
                 <input
                   type="date"
@@ -785,6 +898,17 @@ export default function AdminProcurement() {
                   className="w-full px-3 py-2 rounded-xl border border-[#E9E4D9]"
                 />
               </div>
+              {editingProcurement && ['RECEIVED', 'PARTIALLY_RECEIVED'].includes(editingProcurement.status) && (
+                <div>
+                  <label className="block font-semibold text-[#183D32] mb-1">Actual Arrival Date</label>
+                  <input
+                    type="date"
+                    value={actualArrivalDate}
+                    onChange={e => setActualArrivalDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#E9E4D9]"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Live Procurement Cost Breakdown Summary (Matches PO Grand Total Card) */}
@@ -815,7 +939,10 @@ export default function AdminProcurement() {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setCreateOpen(false)}
+                onClick={() => {
+                  setCreateOpen(false);
+                  setEditingProcurement(null);
+                }}
                 className="px-4 py-2 rounded-xl border border-[#E9E4D9] bg-white cursor-pointer"
               >
                 Cancel
@@ -826,7 +953,13 @@ export default function AdminProcurement() {
                 className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#183D32] text-white font-semibold cursor-pointer disabled:opacity-50"
               >
                 <ClipboardPlus className="w-4 h-4 text-[#C8A96B]" />
-                <span>{saving ? 'Saving...' : 'Create Procurement'}</span>
+                <span>
+                  {saving
+                    ? 'Saving...'
+                    : editingProcurement
+                    ? 'Save Procurement Changes'
+                    : 'Create Procurement'}
+                </span>
               </button>
             </div>
           </form>

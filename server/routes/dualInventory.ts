@@ -2366,12 +2366,25 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
       res.status(404).json({ error: 'Procurement record not found.' });
       return;
     }
+    if (existing.status === 'CANCELLED') {
+      res.status(400).json({ error: 'Cancelled procurement records cannot be edited.' });
+      return;
+    }
 
     const schema = z.object({
+      relatedRequestId: z.string().trim().optional().nullable(),
+      productId: z.string().trim().min(1).optional(),
       supplierId: z.string().trim().optional().nullable(),
       purchaseQuantity: z.number().positive().optional(),
+      weightValue: z.number().positive().optional().nullable(),
+      weightUnit: z.enum(['kg', 'gms', 'ml', 'piece']).optional().nullable(),
       purchaseCost: z.number().min(0).optional(),
+      shippingCharges: z.number().min(0).optional(),
+      additionalExpenses: z.number().min(0).optional(),
+      isCustomAmount: z.boolean().optional(),
+      customTotalAmount: z.number().min(0).optional().nullable(),
       expectedArrivalDate: z.string().trim().optional().nullable(),
+      actualArrivalDate: z.string().trim().optional().nullable(),
       supplierInvoiceNumber: z.string().trim().optional(),
       notes: z.string().trim().optional(),
       status: z.enum(PROCUREMENT_STATUSES).optional(),
@@ -2384,31 +2397,143 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
 
     const d = parsed.data;
     const now = new Date().toISOString();
-    const updateSet: Record<string, unknown> = { updatedAt: now };
+    const alreadyReceivedQty = Number(existing.receivedQuantity || 0);
+    const hasReceivedStock = alreadyReceivedQty > 0 || existing.status === 'RECEIVED' || existing.status === 'PARTIALLY_RECEIVED';
 
+    if (d.productId && d.productId !== existing.productId && hasReceivedStock) {
+      res.status(400).json({ error: 'Cannot change product after stock has already been received into inventory.' });
+      return;
+    }
+
+    const targetProductId = d.productId || existing.productId;
+    const prod = await db.models.Product.findOne({ id: targetProductId }).lean();
+    if (!prod) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+
+    const updateSet: Record<string, unknown> = { updatedAt: now };
+    if (d.productId && d.productId !== existing.productId) {
+      updateSet.productId = prod.id;
+      updateSet.productName = prod.name;
+      updateSet.sku = prod.sku || '';
+    }
+
+    let suppDoc: any = null;
     if (d.supplierId !== undefined) {
       if (d.supplierId) {
-        const s = await db.models.Supplier.findOne({ id: d.supplierId }).lean();
-        if (!s) {
+        suppDoc = await db.models.Supplier.findOne({ id: d.supplierId }).lean();
+        if (!suppDoc) {
           res.status(404).json({ error: 'Supplier not found.' });
           return;
         }
-        updateSet.supplierId = s.id;
-        updateSet.supplierName = s.supplierName;
+        updateSet.supplierId = suppDoc.id;
+        updateSet.supplierName = suppDoc.supplierName;
       } else {
         updateSet.supplierId = null;
         updateSet.supplierName = '';
       }
+    } else if (existing.supplierId) {
+      suppDoc = await db.models.Supplier.findOne({ id: existing.supplierId }).lean();
     }
-    const nextQty = d.purchaseQuantity ?? Number(existing.purchaseQuantity);
-    const nextCost = d.purchaseCost ?? Number(existing.purchaseCost);
-    updateSet.purchaseQuantity = nextQty;
-    updateSet.purchaseCost = nextCost;
-    updateSet.totalCost = Math.round(nextQty * nextCost);
-    if (d.expectedArrivalDate !== undefined) updateSet.expectedArrivalDate = d.expectedArrivalDate;
+
+    if (d.relatedRequestId !== undefined) {
+      if (d.relatedRequestId) {
+        const rq = await db.models.NonSuratOrderRequest.findOne({
+          $or: [{ id: d.relatedRequestId }, { requestNumber: d.relatedRequestId }],
+        }).lean();
+        updateSet.relatedRequestId = rq?.id || d.relatedRequestId;
+        updateSet.relatedRequestNumber = rq?.requestNumber || null;
+      } else {
+        updateSet.relatedRequestId = null;
+        updateSet.relatedRequestNumber = null;
+      }
+    }
+
+    // Resolve canonical quantity cleanly supporting custom weight units (kg / gms / ml / piece)
+    const prodUnit = String(prod.unit || 'kg');
+    let nextCanonicalQty = Number(d.purchaseQuantity ?? existing.purchaseQuantity);
+    const effectiveWeightUnit = d.weightUnit !== undefined ? d.weightUnit : (existing as any).customWeightUnit;
+    const effectiveWeightVal = d.weightValue !== undefined ? d.weightValue : (existing as any).customWeightValue;
+    if (d.weightValue && d.weightValue > 0 && effectiveWeightUnit) {
+      if (effectiveWeightUnit === 'kg') {
+        nextCanonicalQty = prodUnit === 'gram' ? d.weightValue * 1000 : d.weightValue;
+      } else if (effectiveWeightUnit === 'gms') {
+        nextCanonicalQty = prodUnit === 'kg' ? d.weightValue / 1000 : d.weightValue;
+      } else {
+        nextCanonicalQty = d.weightValue;
+      }
+    }
+    nextCanonicalQty = Number(Math.max(0.0001, nextCanonicalQty).toFixed(4));
+
+    if (existing.status === 'PARTIALLY_RECEIVED' && nextCanonicalQty + 1e-6 < alreadyReceivedQty) {
+      res.status(400).json({
+        error: `Purchase quantity (${nextCanonicalQty}) cannot be lower than already received quantity (${alreadyReceivedQty}).`,
+      });
+      return;
+    }
+
+    const prevPurchaseQty = Number(existing.purchaseQuantity || 0);
+    if (existing.status === 'RECEIVED' && Math.abs(nextCanonicalQty - prevPurchaseQty) > 1e-6) {
+      const qtyDelta = Number((nextCanonicalQty - prevPurchaseQty).toFixed(4));
+      if (qtyDelta < 0) {
+        const nsInv = await db.models.Inventory.findOne({ productId: prod.id, inventoryType: 'NON_SURAT' }).lean();
+        const availNow = Number(nsInv?.availableQuantity ?? 0);
+        if (Math.abs(qtyDelta) > availNow + 1e-6) {
+          res.status(400).json({
+            error: `Cannot reduce received procurement quantity by ${Math.abs(qtyDelta)} ${prodUnit}; only ${availNow} ${prodUnit} currently available in Non-Surat inventory.`,
+          });
+          return;
+        }
+      }
+      await adjustNonSuratStockAtomic(db, {
+        productId: prod.id,
+        movementType: qtyDelta > 0 ? 'stock_in' : 'stock_out',
+        quantity: Math.abs(qtyDelta),
+        unitCost: Number(d.purchaseCost ?? existing.purchaseCost ?? 0),
+        batchNumber: `NSP-${existing.procurementNumber}`,
+        reason: `Procurement #${existing.procurementNumber} edited quantity adjustment`,
+        performedBy: req.user!.name,
+        adminId: req.user!.id,
+        transactionType: 'MANUAL_CORRECTION',
+      });
+      updateSet.receivedQuantity = nextCanonicalQty;
+    }
+
+    const useCustomAmount =
+      d.isCustomAmount !== undefined ? Boolean(d.isCustomAmount) : Boolean((existing as any).isCustomAmount);
+    const rawUnitCost = d.purchaseCost !== undefined ? Number(d.purchaseCost) : Number(existing.purchaseCost || 0);
+    const itemSubtotal = useCustomAmount && d.customTotalAmount !== undefined && d.customTotalAmount !== null
+      ? Number(Number(d.customTotalAmount).toFixed(2))
+      : useCustomAmount && (existing as any).customTotalAmount != null && d.customTotalAmount === undefined && d.purchaseCost === undefined
+      ? Number(Number((existing as any).customTotalAmount).toFixed(2))
+      : Number((nextCanonicalQty * rawUnitCost).toFixed(2));
+    const shippingCharges = Number(
+      Math.max(
+        0,
+        Number(d.shippingCharges ?? d.additionalExpenses ?? (existing as any).shippingCharges ?? 0)
+      ).toFixed(2)
+    );
+    const totalCost = Number((itemSubtotal + shippingCharges).toFixed(2));
+    const effectivePurchaseCost = useCustomAmount
+      ? Number((itemSubtotal / Math.max(0.0001, nextCanonicalQty)).toFixed(2))
+      : Number(rawUnitCost.toFixed(2));
+
+    updateSet.purchaseQuantity = nextCanonicalQty;
+    updateSet.customWeightValue = d.weightValue !== undefined ? d.weightValue : effectiveWeightVal ?? null;
+    updateSet.customWeightUnit = d.weightUnit !== undefined ? d.weightUnit : effectiveWeightUnit ?? null;
+    updateSet.purchaseCost = effectivePurchaseCost;
+    updateSet.itemSubtotal = itemSubtotal;
+    updateSet.shippingCharges = shippingCharges;
+    updateSet.totalCost = totalCost;
+    updateSet.isCustomAmount = useCustomAmount;
+    updateSet.customTotalAmount = useCustomAmount ? itemSubtotal : null;
+
+    if (d.expectedArrivalDate !== undefined) updateSet.expectedArrivalDate = d.expectedArrivalDate || null;
+    if (d.actualArrivalDate !== undefined) updateSet.actualArrivalDate = d.actualArrivalDate || null;
     if (d.supplierInvoiceNumber !== undefined) updateSet.supplierInvoiceNumber = d.supplierInvoiceNumber;
     if (d.notes !== undefined) updateSet.notes = d.notes;
-    if (d.status && !['RECEIVED', 'PARTIALLY_RECEIVED'].includes(d.status)) {
+    if (d.status && !['RECEIVED', 'PARTIALLY_RECEIVED'].includes(existing.status) && !['RECEIVED', 'PARTIALLY_RECEIVED'].includes(d.status)) {
       updateSet.status = d.status;
     }
 
@@ -2418,7 +2543,44 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
       { returnDocument: 'after' }
     ).lean();
 
-    res.json({ message: 'Procurement record updated.', procurement: updated });
+    if (suppDoc && effectivePurchaseCost > 0) {
+      const existingRates: any[] = Array.isArray(suppDoc.vendorProductRates) ? suppDoc.vendorProductRates : [];
+      const nextRates = [
+        {
+          productId: prod.id,
+          purchasePrice: effectivePurchaseCost,
+          canonicalUnit: prodUnit,
+          updatedAt: now,
+          sourceRef: existing.procurementNumber,
+        },
+        ...existingRates.filter((r: any) => String(r.productId) !== prod.id),
+      ];
+      await db.models.Supplier.updateOne(
+        { id: suppDoc.id },
+        { $set: { vendorProductRates: nextRates, updatedAt: now } }
+      );
+    }
+
+    await logAudit(db, {
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: 'non_surat_procurement_updated',
+      entityType: 'procurement',
+      entityId: existing.procurementNumber,
+      details: {
+        purchaseQuantity: nextCanonicalQty,
+        totalCost,
+        status: updated?.status,
+      },
+      ipAddress: req.ip || '',
+    });
+
+    invalidatePublicCache();
+
+    res.json({
+      message: `Procurement #${existing.procurementNumber} updated successfully.`,
+      procurement: updated,
+    });
   });
 
   router.post('/admin/procurement/:id/receive', requireAdmin, requirePermission('purchases'), async (req, res) => {

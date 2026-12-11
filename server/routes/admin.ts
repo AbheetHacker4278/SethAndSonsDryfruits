@@ -31,7 +31,7 @@ import { reconcileFinancials } from '../services/financialReconciliation.ts';
 import { isValidEmail, isValidHttpUrl, normalizeEmail, sanitizeEmailHtml } from '../utils/crypto.ts';
 import { adminOrdersQuerySchema, queryAdminOrders } from '../utils/adminOrdersQuery.ts';
 import { hydrateOrder } from './orders.ts';
-import { parseProductRow } from './public.ts';
+import { invalidatePublicCache, parseProductRow } from './public.ts';
 
 function makeImageUpload() {
   return multer({
@@ -478,7 +478,49 @@ export function createAdminRouter(
         .lean(),
     ]);
 
-    res.json({ order: { ...hydrated, emailLogs } });
+    const itemProductIds = Array.from(
+      new Set((hydrated.items || []).map((it: any) => String(it.productId || '')).filter(Boolean))
+    );
+    const [prodStocks, linkedPurchaseRows] = await Promise.all([
+      itemProductIds.length > 0
+        ? db.models.Product.find(
+            { id: { $in: itemProductIds } },
+            { id: 1, stock: 1, purchasePrice: 1, gstRate: 1, unit: 1, _id: 0 }
+          ).lean()
+        : Promise.resolve([]),
+      db.models.Purchase.find(
+        {
+          $or: [
+            { relatedOrderNumber: row.orderNumber },
+            ...((Array.isArray((row as any).linkedPurchaseIds) && (row as any).linkedPurchaseIds.length > 0)
+              ? [{ id: { $in: (row as any).linkedPurchaseIds } }]
+              : []),
+          ],
+        },
+        { id: 1, purchaseNumber: 1, status: 1, purchaseDate: 1, totalAmount: 1, inventoryType: 1, supplierId: 1, _id: 0 }
+      )
+        .sort({ createdAt: -1 })
+        .lean(),
+    ]);
+    const stockMap = new Map(prodStocks.map((p: any) => [String(p.id), p]));
+    const enrichedItems = (hydrated.items || []).map((it: any) => {
+      const liveProd = stockMap.get(String(it.productId));
+      return {
+        ...it,
+        currentSuratStock: liveProd ? Number(liveProd.stock ?? 0) : 0,
+        catalogPurchasePrice: liveProd ? Number(liveProd.purchasePrice ?? it.purchasePrice ?? 0) : Number(it.purchasePrice ?? 0),
+        gstRate: liveProd ? Number(liveProd.gstRate ?? 5) : 5,
+      };
+    });
+
+    res.json({
+      order: {
+        ...hydrated,
+        items: enrichedItems,
+        linkedPurchases: linkedPurchaseRows,
+        emailLogs,
+      },
+    });
   });
 
   router.post('/orders/:orderNumber/confirm', async (req, res) => {
@@ -618,6 +660,9 @@ export function createAdminRouter(
 
       const items = await db.models.OrderItem.find({ orderId: row.id }).lean();
       for (const ci of items) {
+        if ((ci as any).allocationStatus === 'PENDING_PROCUREMENT') {
+          continue;
+        }
         const restockWeight = Number((ci as any).stockQuantity ?? (ci as any).quantity ?? 1);
         if (orderFulfillmentSource === 'NON_SURAT') {
           await restoreNonSuratStockAtomic(db, {
@@ -751,6 +796,228 @@ export function createAdminRouter(
       message: `Order updated to ${targetStatus.replace(/_/g, ' ')}.`,
       order: await hydrateOrder(db, updatedObj),
       emailStatus,
+    });
+  });
+
+  // Allocate stock from Surat inventory to an On-Demand Order after Purchase Order receipt
+  router.post('/orders/:orderNumber/allocate-stock', async (req, res) => {
+    const row = await db.models.Order.findOne({
+      $or: [{ orderNumber: req.params.orderNumber }, { id: req.params.orderNumber }],
+    }).lean();
+    if (!row) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    if (row.status === 'cancelled' || row.status === 'delivered') {
+      res.status(400).json({ error: `Cannot allocate stock for an order in "${row.status}" state.` });
+      return;
+    }
+
+    const allItems = await db.models.OrderItem.find({ orderId: row.id }).lean();
+    const pendingItems = allItems.filter(it => (it as any).allocationStatus === 'PENDING_PROCUREMENT');
+    if (pendingItems.length === 0) {
+      res.status(400).json({ error: 'No pending items require stock allocation on this order.' });
+      return;
+    }
+
+    // Aggregate total required Surat stock per product
+    const requiredByProduct = new Map<string, number>();
+    for (const pi of pendingItems) {
+      const pid = String(pi.productId);
+      const qtyWeight = Number(pi.stockQuantity ?? pi.quantity ?? 1);
+      requiredByProduct.set(pid, Number(((requiredByProduct.get(pid) || 0) + qtyWeight).toFixed(3)));
+    }
+
+    const prodIds = Array.from(requiredByProduct.keys());
+    const [prods, suratInvs] = await Promise.all([
+      db.models.Product.find({ id: { $in: prodIds } }).lean(),
+      db.models.Inventory.find({ productId: { $in: prodIds }, inventoryType: 'SURAT' }).lean(),
+    ]);
+    const prodMap = new Map(prods.map((p: any) => [String(p.id), p]));
+    const suratInvMap = new Map(suratInvs.map((inv: any) => [String(inv.productId), inv]));
+
+    for (const [pid, reqQty] of requiredByProduct.entries()) {
+      const prod = prodMap.get(pid);
+      if (!prod) {
+        res.status(404).json({ error: `Product "${pid}" not found.` });
+        return;
+      }
+      const avail = Number(prod.stock || 0);
+      if (avail < reqQty) {
+        res.status(400).json({
+          error: `Insufficient Surat stock for "${prod.name}": available ${avail} ${prod.unit}, required ${reqQty} ${prod.unit}. Please create/receive a Purchase Order first.`,
+        });
+        return;
+      }
+    }
+
+    const now = new Date().toISOString();
+    const deductedLog: Array<{ item: any; stockWeight: number; previousStock: number; updatedStock: number }> = [];
+
+    for (const pi of pendingItems) {
+      const pid = String(pi.productId);
+      const stockWeight = Number(pi.stockQuantity ?? pi.quantity ?? 1);
+      const updatedProd = await db.models.Product.findOneAndUpdate(
+        { id: pid, stock: { $gte: stockWeight } },
+        { $inc: { stock: -stockWeight }, $set: { updatedAt: now } },
+        { returnDocument: 'after' }
+      );
+      if (!updatedProd) {
+        // Compensate previously deducted items in this allocation request
+        for (const prev of deductedLog) {
+          await db.models.Product.updateOne(
+            { id: prev.item.productId },
+            { $inc: { stock: prev.stockWeight }, $set: { inStock: true, updatedAt: now } }
+          );
+          await syncInventoryRecord(db, String(prev.item.productId));
+        }
+        res.status(409).json({
+          error: `Concurrent stock update prevented allocating "${pi.productName}". Please retry.`,
+        });
+        return;
+      }
+
+      const newStockVal = Number(updatedProd.stock || 0);
+      const prevStockVal = Number((newStockVal + stockWeight).toFixed(2));
+      const sInv = suratInvMap.get(pid);
+      const isOnDemand = Boolean(sInv && sInv.isEnabled !== false && sInv.availabilityMode === 'ON_DEMAND');
+      if (newStockVal <= 0 && !isOnDemand) {
+        await db.models.Product.updateOne(
+          { id: pid, stock: { $lte: 0 } },
+          { $set: { inStock: false, updatedAt: now } }
+        );
+      }
+
+      if (pi.variantId) {
+        const variant = await db.models.ProductVariant.findOne({ id: pi.variantId }).lean();
+        if (variant) {
+          const itemQty = Math.max(1, Number(pi.quantity || 1));
+          const packRatio = Math.max(0.0001, stockWeight / itemQty);
+          const maxPacksFromNewStock = Math.max(0, Math.floor(newStockVal / packRatio));
+          const nextVariantStock =
+            Number(variant.stock || 0) >= itemQty
+              ? Math.max(0, Number(variant.stock || 0) - itemQty)
+              : maxPacksFromNewStock;
+          await db.models.ProductVariant.updateOne(
+            { id: pi.variantId },
+            { $set: { stock: nextVariantStock, active: isOnDemand || nextVariantStock > 0, updatedAt: now } }
+          );
+        }
+      }
+
+      await syncInventoryRecord(db, pid);
+
+      await db.models.InventoryTransaction.create({
+        id: `invtx_${crypto.randomUUID()}`,
+        productId: pid,
+        inventoryType: 'SURAT',
+        variantId: pi.variantId || null,
+        movementType: 'order_deduct',
+        transactionType: 'ORDER_DEDUCTION',
+        quantity: stockWeight,
+        quantityChanged: -stockWeight,
+        previousStock: prevStockVal,
+        updatedStock: newStockVal,
+        previousAvailableQuantity: prevStockVal,
+        newAvailableQuantity: newStockVal,
+        unitCost: Number(pi.purchasePrice || 0),
+        relatedOrderId: row.orderNumber,
+        reason: `Allocated Surat inventory to On-Demand Order #${row.orderNumber}${pi.weightLabel ? ` (${pi.quantity} × ${pi.weightLabel})` : ''}`,
+        performedBy: req.user!.name,
+        adminId: req.user!.id,
+        adminName: req.user!.name,
+        timestamp: now,
+      });
+
+      await db.models.OrderItem.updateOne(
+        { id: pi.id },
+        {
+          $set: {
+            allocationStatus: 'ALLOCATED',
+            allocatedQuantity: pi.quantity,
+          },
+        }
+      );
+
+      deductedLog.push({
+        item: pi,
+        stockWeight,
+        previousStock: prevStockVal,
+        updatedStock: newStockVal,
+      });
+    }
+
+    const updatedOrder = await db.models.Order.findOneAndUpdate(
+      { id: row.id },
+      {
+        $set: {
+          needsProcurement: false,
+          procurementAllocationStatus: 'ALLOCATED',
+          updatedAt: now,
+        },
+      },
+      { returnDocument: 'after' }
+    ).lean();
+
+    await db.models.OrderStatusHistory.create({
+      id: `osh_${crypto.randomUUID()}`,
+      orderId: row.id,
+      previousStatus: row.status,
+      newStatus: row.status,
+      updatedBy: req.user!.name,
+      notes: `Allocated Surat inventory for ${pendingItems.length} On-Demand order item(s).`,
+      timestamp: now,
+    });
+
+    await logAudit(db, {
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: 'order_stock_allocated',
+      entityType: 'order',
+      entityId: row.orderNumber,
+      details: {
+        allocatedItemCount: pendingItems.length,
+        items: deductedLog.map(d => ({ productId: d.item.productId, weightDeducted: d.stockWeight })),
+      },
+      ipAddress: req.ip || '',
+    });
+
+    invalidatePublicCache();
+
+    const refreshed = await hydrateOrder(db, updatedOrder || row);
+    const refreshedItemIds = Array.from(
+      new Set((refreshed.items || []).map((it: any) => String(it.productId || '')).filter(Boolean))
+    );
+    const [latestProds, linkedPurchaseRows] = await Promise.all([
+      refreshedItemIds.length > 0
+        ? db.models.Product.find(
+            { id: { $in: refreshedItemIds } },
+            { id: 1, stock: 1, purchasePrice: 1, gstRate: 1, _id: 0 }
+          ).lean()
+        : Promise.resolve([]),
+      db.models.Purchase.find(
+        { relatedOrderNumber: row.orderNumber },
+        { id: 1, purchaseNumber: 1, status: 1, purchaseDate: 1, totalAmount: 1, inventoryType: 1, supplierId: 1, _id: 0 }
+      )
+        .sort({ createdAt: -1 })
+        .lean(),
+    ]);
+    const latestStockMap = new Map(latestProds.map((p: any) => [String(p.id), p]));
+    res.json({
+      message: `Allocated Surat inventory to Order #${row.orderNumber}.`,
+      order: {
+        ...refreshed,
+        items: (refreshed.items || []).map((it: any) => {
+          const lp = latestStockMap.get(String(it.productId));
+          return {
+            ...it,
+            currentSuratStock: lp ? Number(lp.stock ?? 0) : 0,
+            catalogPurchasePrice: lp ? Number(lp.purchasePrice ?? it.purchasePrice ?? 0) : Number(it.purchasePrice ?? 0),
+            gstRate: lp ? Number(lp.gstRate ?? 5) : 5,
+          };
+        }),
+        linkedPurchases: linkedPurchaseRows,
+      },
     });
   });
 

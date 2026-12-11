@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   Clock,
   Copy,
   CreditCard,
@@ -19,6 +21,7 @@ import {
   RotateCcw,
   Save,
   Send,
+  ShoppingBag,
   Truck,
   UploadCloud,
   User,
@@ -54,6 +57,9 @@ interface AdminOrderDetailsPanelProps {
   reminderPreviewLoading: boolean;
   onRefreshTracking: (orderNumber: string) => Promise<void>;
   refreshingTracking: boolean;
+  onOpenCreatePoModal: (order: PersistedOrder) => void;
+  onAllocateOrderStock: (orderNumber: string) => Promise<void>;
+  allocatingOrderNumber: string | null;
 }
 
 export default function AdminOrderDetailsPanel({
@@ -78,6 +84,9 @@ export default function AdminOrderDetailsPanel({
   reminderPreviewLoading,
   onRefreshTracking,
   refreshingTracking,
+  onOpenCreatePoModal,
+  onAllocateOrderStock,
+  allocatingOrderNumber,
 }: AdminOrderDetailsPanelProps) {
   const [copiedAwb, setCopiedAwb] = useState(false);
 
@@ -253,6 +262,159 @@ export default function AdminOrderDetailsPanel({
           </div>
         </div>
 
+        {/* Surat On-Demand Procurement & Stock Allocation */}
+        {(() => {
+          const pendingItems = (order.items || []).filter(
+            (it: any) => it.allocationStatus === 'PENDING_PROCUREMENT'
+          );
+          const procStatus = order.procurementAllocationStatus || 'NONE';
+          const showProcurementCard =
+            pendingItems.length > 0 ||
+            procStatus === 'AWAITING_PO' ||
+            procStatus === 'PO_CREATED' ||
+            procStatus === 'ALLOCATED';
+          if (!showProcurementCard) return null;
+
+          // Group required stockQuantity per productId to verify if full allocation can succeed
+          const requiredByProduct = new Map<string, number>();
+          for (const pi of pendingItems) {
+            const pid = String(pi.productId);
+            const wt = Number((pi as any).stockQuantity ?? pi.quantity ?? 1);
+            requiredByProduct.set(pid, Number(((requiredByProduct.get(pid) || 0) + wt).toFixed(3)));
+          }
+          const allPendingReadyInStock =
+            pendingItems.length > 0 &&
+            pendingItems.every((pi: any) => {
+              const totalReq = requiredByProduct.get(String(pi.productId)) || 0;
+              const liveStock = Number(pi.currentSuratStock ?? 0);
+              return liveStock >= totalReq;
+            });
+          const canOperateProcurement =
+            pendingItems.length > 0 && !['cancelled', 'delivered', 'returned'].includes(order.status);
+
+          return (
+            <div className="p-3 rounded-xl bg-[#FDFBF5] border border-[#DFC996] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-semibold text-[#183D32] text-xs">
+                  <ShoppingBag className="w-3.5 h-3.5 text-[#8F6C2B]" aria-hidden="true" />
+                  <span>Surat On-Demand Procurement</span>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                    procStatus === 'ALLOCATED'
+                      ? 'bg-[#E7F3EE] text-[#187A4B]'
+                      : allPendingReadyInStock
+                      ? 'bg-[#E7F3EE] text-[#183D32]'
+                      : procStatus === 'PO_CREATED'
+                      ? 'bg-[#FAF3E3] text-[#8F6C2B]'
+                      : 'bg-[#FBEAEA] text-[#9E3D33]'
+                  }`}
+                >
+                  {procStatus === 'ALLOCATED'
+                    ? 'Allocated'
+                    : allPendingReadyInStock
+                    ? 'Ready to Allocate'
+                    : procStatus === 'PO_CREATED'
+                    ? 'PO Created'
+                    : 'Awaiting PO'}
+                </span>
+              </div>
+
+              {pendingItems.length > 0 ? (
+                <div className="space-y-1.5">
+                  {pendingItems.map((pi: any) => {
+                    const reqWt = Number(pi.stockQuantity ?? pi.quantity ?? 1);
+                    const totalReq = requiredByProduct.get(String(pi.productId)) || reqWt;
+                    const liveStock = Number(pi.currentSuratStock ?? 0);
+                    const isReady = liveStock >= totalReq;
+                    return (
+                      <div
+                        key={pi.id}
+                        className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white border border-[#EFE9DC] text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#183D32] truncate">{pi.productName}</div>
+                          <div className="text-[10px] text-[#6B6F66]">
+                            Ordered: {reqWt} {pi.unit} · In Surat Inventory: {liveStock} {pi.unit}
+                          </div>
+                        </div>
+                        {isReady ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#187A4B] shrink-0">
+                            <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                            <span>In Stock</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#9E3D33] shrink-0">
+                            <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                            <span>Need {Math.max(0, Number((totalReq - liveStock).toFixed(3)))} {pi.unit}</span>
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="text-[11px] text-[#187A4B] flex items-center gap-1.5 font-medium">
+                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>All Surat On-Demand items on this order are allocated from inventory.</span>
+                </div>
+              )}
+
+              {Array.isArray(order.linkedPurchases) && order.linkedPurchases.length > 0 && (
+                <div className="space-y-1 pt-1 border-t border-[#EFE9DC]">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-[#7B7E76]">
+                    Linked Purchase Orders
+                  </div>
+                  {order.linkedPurchases.map((po: any) => (
+                    <div
+                      key={po.id}
+                      className="flex items-center justify-between text-[11px] text-[#252923] bg-white/80 px-2 py-1 rounded border border-[#EFE9DC]"
+                    >
+                      <span className="font-semibold text-[#183D32]">#{po.purchaseNumber}</span>
+                      <span className="text-[10px] text-[#5C6058]">
+                        {po.status === 'received' ? 'Received in Inventory' : `Status: ${po.status}`} · {formatINR(po.totalAmount || 0)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {canOperateProcurement && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onOpenCreatePoModal(order)}
+                    className={`flex-1 py-1.5 px-3 rounded-lg text-[11px] font-semibold cursor-pointer flex items-center justify-center gap-1.5 ${
+                      allPendingReadyInStock
+                        ? 'bg-white border border-[#183D32] text-[#183D32] hover:bg-[#F3F8F5]'
+                        : 'bg-[#8F6C2B] hover:bg-[#735520] text-white'
+                    }`}
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Create Purchase Request (PO)</span>
+                  </button>
+
+                  {allPendingReadyInStock && (
+                    <button
+                      type="button"
+                      disabled={allocatingOrderNumber === order.orderNumber}
+                      onClick={() => void onAllocateOrderStock(order.orderNumber)}
+                      className="flex-1 py-1.5 px-3 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white text-[11px] font-semibold cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#C8A96B]" aria-hidden="true" />
+                      <span>
+                        {allocatingOrderNumber === order.orderNumber
+                          ? 'Allocating...'
+                          : 'Allocate Product Quantity to Order'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {/* Product Information */}
         <div className="space-y-2">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-[#7B7E76]">
@@ -275,7 +437,14 @@ export default function AdminOrderDetailsPanel({
                     className="w-10 h-10 rounded-lg object-cover border border-[#E5DEC9] shrink-0 bg-white"
                   />
                   <div className="min-w-0">
-                    <div className="font-semibold text-[#183D32] truncate">{it.productName}</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-semibold text-[#183D32] truncate">{it.productName}</span>
+                      {(it as any).allocationStatus === 'PENDING_PROCUREMENT' && (
+                        <span className="px-1.5 py-0.2 rounded bg-[#FAF3E3] border border-[#DFC996] text-[#8F6C2B] text-[9px] font-semibold shrink-0">
+                          Awaiting Allocation
+                        </span>
+                      )}
+                    </div>
                     <div className="text-[10px] text-[#6B6F66]">
                       {it.weightLabel
                         ? `${it.weightLabel} × ${it.quantity}`

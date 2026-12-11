@@ -241,7 +241,7 @@ export function createPublicRouter(
       ? (req.user.profitMargin ?? (req.user.shippingAddress?.city && !isSuratCity(req.user.shippingAddress.city) ? OTHER_CITY_MARGIN_PERCENT : SURAT_MARGIN_PERCENT))
       : GUEST_MARGIN_PERCENT;
 
-    const [rows, variantsAll, categories, nonSuratInvRows] = await Promise.all([
+    const [rows, variantsAll, categories, nonSuratInvRows, suratInvRows] = await Promise.all([
       db.models.Product.find({ status: 'published' }).sort({ createdAt: 1 }).lean(),
       db.models.ProductVariant.find(
         { active: true },
@@ -263,10 +263,20 @@ export function createPublicRouter(
           _id: 0,
         }
       ).lean(),
+      db.models.Inventory.find(
+        { inventoryType: 'SURAT' },
+        {
+          productId: 1,
+          isEnabled: 1,
+          availabilityMode: 1,
+          _id: 0,
+        }
+      ).lean(),
     ]);
 
     const catMap = new Map(categories.map(c => [String(c.id), String(c.name)]));
     const nonSuratInvMap = new Map(nonSuratInvRows.map(inv => [String(inv.productId), inv]));
+    const suratInvMap = new Map(suratInvRows.map(inv => [String(inv.productId), inv]));
 
     const isAuthenticated = Boolean(req.user);
     const isSuratUser = Boolean(req.user && isSuratCity(req.user.shippingAddress?.city));
@@ -276,6 +286,8 @@ export function createPublicRouter(
     const products = visibleRows.map(r => {
       const base = parseProductRow(r);
       const nsInv = nonSuratInvMap.get(String(r.id));
+      const sInv = suratInvMap.get(String(r.id));
+      const suratOnDemand = Boolean(sInv && sInv.isEnabled !== false && sInv.availabilityMode === 'ON_DEMAND');
       const nsIsEnabled = nsInv ? nsInv.isEnabled !== false : true;
       const nsMode = (nsInv?.availabilityMode as 'READY_STOCK' | 'ON_DEMAND' | 'UNAVAILABLE') || 'ON_DEMAND';
       const nsAvailableQty = Math.max(0, Number(nsInv?.availableQuantity ?? 0));
@@ -284,8 +296,8 @@ export function createPublicRouter(
       let effectiveInStock = true;
       let effectiveStock = Number(base.stock ?? 0);
       if (isSuratUser) {
-        effectiveInStock = Boolean(r.inStock && Number(r.stock ?? 0) > 0);
-        effectiveStock = Number(r.stock ?? 0);
+        effectiveInStock = Boolean((r.inStock && Number(r.stock ?? 0) > 0) || suratOnDemand);
+        effectiveStock = suratOnDemand && Number(r.stock ?? 0) <= 0 ? 999 : Number(r.stock ?? 0);
       } else if (isNonSuratAuthUser) {
         if (!nsIsEnabled || nsMode === 'UNAVAILABLE') {
           effectiveInStock = false;
@@ -300,7 +312,10 @@ export function createPublicRouter(
         }
       } else {
         // Guest visitor
-        effectiveInStock = isSuratUser ? Boolean(r.inStock && Number(r.stock ?? 0) > 0) : true;
+        effectiveInStock = true;
+        if (suratOnDemand && Number(base.stock ?? 0) <= 0) {
+          effectiveStock = 999;
+        }
       }
 
       const baseCost = getProductBaseCost(base);
@@ -339,8 +354,8 @@ export function createPublicRouter(
           let vStock = 999;
           let vActive = true;
           if (isSuratUser) {
-            vStock = Number(v.stock ?? 0);
-            vActive = Boolean(v.active);
+            vStock = suratOnDemand && Number(v.stock ?? 0) <= 0 ? 999 : Number(v.stock ?? 0);
+            vActive = suratOnDemand ? true : Boolean(v.active);
           } else if (isNonSuratAuthUser) {
             if (!nsIsEnabled || nsMode === 'UNAVAILABLE') {
               vStock = 0;
@@ -382,7 +397,7 @@ export function createPublicRouter(
 
       return {
         ...publicBase,
-        stock: isAuthenticated ? effectiveStock : base.stock,
+        stock: isAuthenticated || suratOnDemand ? effectiveStock : base.stock,
         inStock: effectiveInStock,
         appliedProfitMargin: userMargin,
         price: dynamicPrice,
@@ -402,7 +417,13 @@ export function createPublicRouter(
               },
             }
           : isSuratUser
-            ? { fulfillmentSource: 'SURAT' }
+            ? {
+                fulfillmentSource: 'SURAT',
+                suratAvailability: {
+                  availabilityMode: suratOnDemand ? 'ON_DEMAND' : Number(r.stock ?? 0) > 0 ? 'READY_STOCK' : 'UNAVAILABLE',
+                  onDemand: suratOnDemand,
+                },
+              }
             : {}),
       };
     });

@@ -33,6 +33,7 @@ import {
   ensureNonSuratInventoryRecord,
   resolveServerFulfillmentSource,
   restoreNonSuratStockAtomic,
+  updateNonSuratAvailabilitySettings,
 } from '../services/dualInventoryService.ts';
 import {
   checkAndEmitExpiryNotifications,
@@ -545,7 +546,7 @@ export function createAdminErpRouter(
 
       await db.models.Product.updateOne(
         { id: it.productId },
-        { $set: { stock: nextStock, purchasePrice: it.purchasePrice, inStock: nextStock > 0, updatedAt: now } }
+        { $set: { stock: nextStock, inStock: nextStock > 0, updatedAt: now } }
       );
       await syncInventoryRecord(db, it.productId, {
         incomingQuantity: it.quantity,
@@ -1258,7 +1259,7 @@ export function createAdminErpRouter(
   router.get('/notifications', async (_req, res) => {
     await checkAndEmitExpiryNotifications(db);
 
-    const [zeroStockProds, lowStockCount, biz] = await Promise.all([
+    const [zeroStockProds, lowStockCount, nonSuratInvRows, biz, clearedSetting] = await Promise.all([
       db.models.Product.find(
         { status: 'published', stock: { $lte: 0 } },
         { id: 1, name: 1, sku: 1, unit: 1, stock: 1, minStockAlert: 1, _id: 0 }
@@ -1270,11 +1271,29 @@ export function createAdminErpRouter(
         stock: { $gt: 0 },
         $expr: { $lte: ['$stock', { $ifNull: ['$minStockAlert', 5] }] },
       }).catch(() => 0),
+      db.models.Inventory.find(
+        { inventoryType: 'NON_SURAT' },
+        { productId: 1, isEnabled: 1, availabilityMode: 1, availableQuantity: 1, _id: 0 }
+      ).lean(),
       getBusinessSettingsDoc(db),
+      db.models.SiteSetting.findOne({ key: 'admin_notifications_cleared_meta' }).lean(),
     ]);
 
+    const clearedMeta = (clearedSetting?.value && typeof clearedSetting.value === 'object'
+      ? clearedSetting.value
+      : null) as { countSnapshot?: number; clearedAt?: string } | null;
+
     const outOfStockCount = zeroStockProds.length;
-    if (outOfStockCount > 0 && biz.notificationPreferences?.lowStockAlerts !== false) {
+    const nonSuratOutOfStockCount = nonSuratInvRows.filter(
+      (ns: any) => ns.isEnabled === false || ns.availabilityMode === 'UNAVAILABLE' || Number(ns.availableQuantity ?? 0) <= 0
+    ).length;
+
+    const shouldSuppressZeroStockRespawn =
+      clearedMeta &&
+      typeof clearedMeta.countSnapshot === 'number' &&
+      outOfStockCount <= clearedMeta.countSnapshot;
+
+    if (outOfStockCount > 0 && !shouldSuppressZeroStockRespawn && biz.notificationPreferences?.lowStockAlerts !== false) {
       const existingOutNotifs = await db.models.AdminNotification.countDocuments({
         type: 'out_of_stock',
         isRead: false,
@@ -1289,7 +1308,7 @@ export function createAdminErpRouter(
           title: `Out of Stock Alert: ${outOfStockCount} product${outOfStockCount === 1 ? '' : 's'} at 0`,
           message:
             outOfStockCount === 1
-              ? `${previewNames} has reached 0 stock. Restock via Purchases or Inventory.`
+              ? `${previewNames} has reached 0 stock. Restock via Purchases or Products.`
               : `${previewNames}${outOfStockCount > 3 ? ` +${outOfStockCount - 3} more` : ''} at 0 stock. Restock via Purchases.`,
           severity: 'critical',
           entityType: 'inventory',
@@ -1309,7 +1328,9 @@ export function createAdminErpRouter(
       stockAlerts: {
         outOfStockCount,
         lowStockCount,
+        nonSuratOutOfStockCount,
         outOfStockItems: zeroStockProds.slice(0, 12),
+        clearedAt: clearedMeta?.clearedAt || null,
       },
     });
   });
@@ -1324,6 +1345,39 @@ export function createAdminErpRouter(
     res.json({ ok: true });
   });
 
+  const handleClearAllNotifications = async (req: Request, res: Response) => {
+    const now = new Date().toISOString();
+    const zeroCount = await db.models.Product.countDocuments({
+      status: 'published',
+      stock: { $lte: 0 },
+    });
+    await db.models.AdminNotification.deleteMany({});
+    await db.models.SiteSetting.updateOne(
+      { key: 'admin_notifications_cleared_meta' },
+      {
+        $set: {
+          key: 'admin_notifications_cleared_meta',
+          value: { countSnapshot: zeroCount, clearedAt: now },
+          updatedAt: now,
+        },
+      },
+      { upsert: true }
+    );
+    await logAudit(db, {
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: 'admin_notifications_cleared',
+      entityType: 'notification',
+      entityId: 'all',
+      details: { countSnapshot: zeroCount },
+      ipAddress: req.ip || '',
+    });
+    res.json({ ok: true, message: 'All notifications cleared.', clearedAt: now });
+  };
+
+  router.delete('/notifications', handleClearAllNotifications);
+  router.post('/notifications/clear', handleClearAllNotifications);
+
   // =============================================
   // 2. PRODUCTS, VARIANTS & CATEGORIES CRUD
   // =============================================
@@ -1337,48 +1391,273 @@ export function createAdminErpRouter(
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
     const categoryId = typeof req.query.categoryId === 'string' ? req.query.categoryId.trim() : '';
     const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+    const availability = typeof req.query.availability === 'string' ? req.query.availability.trim() : 'all';
     const page = Math.max(1, Number(req.query.page || 1));
     const limit = req.query.limit ? Math.max(1, Math.min(100, Number(req.query.limit))) : 0;
 
-    const filter: Record<string, unknown> = {};
-    if (status && status !== 'all') filter.status = status;
-    if (categoryId && categoryId !== 'all') filter.categoryId = categoryId;
-
-    const [rows, variantsAll, cats] = await Promise.all([
-      db.models.Product.find(filter, { _id: 0 }).sort({ createdAt: -1 }).lean(),
+    const [allProductRows, variantsAll, cats, nonSuratInvRows, suratInvRows] = await Promise.all([
+      db.models.Product.find({}, { _id: 0 }).sort({ createdAt: -1 }).lean(),
       db.models.ProductVariant.find({}, { _id: 0 }).sort({ sellingPrice: 1 }).lean(),
       db.models.Category.find({}, { id: 1, name: 1, _id: 0 }).lean(),
+      db.models.Inventory.find(
+        { inventoryType: 'NON_SURAT' },
+        { productId: 1, availableQuantity: 1, reservedQuantity: 1, isEnabled: 1, availabilityMode: 1, _id: 0 }
+      ).lean(),
+      db.models.Inventory.find(
+        { inventoryType: 'SURAT' },
+        { productId: 1, isEnabled: 1, availabilityMode: 1, _id: 0 }
+      ).lean(),
     ]);
 
     const catMap = new Map(cats.map(c => [c.id, c.name]));
+    const nsMap = new Map(nonSuratInvRows.map((i: any) => [String(i.productId), i]));
+    const sInvMap = new Map(suratInvRows.map((i: any) => [String(i.productId), i]));
 
-    const filtered = rows
-      .map(r => {
-        const base = parseProductRow(r);
-        const prodVariants = variantsAll.filter(v => v.productId === r.id);
-        return {
-          ...base,
-          categoryName: r.categoryId ? catMap.get(String(r.categoryId)) || String(r.category) : String(r.category),
-          weightVariants: prodVariants.map(v => ({ ...v, active: Boolean(v.active) })),
-        };
-      })
-      .filter(p => {
-        if (!search) return true;
-        const hay = `${p.name} ${p.sku || ''} ${p.categoryName} ${p.origin}`.toLowerCase();
-        return hay.includes(search);
-      });
+    const enrichedAll = allProductRows.map(r => {
+      const base = parseProductRow(r);
+      const prodVariants = variantsAll.filter(v => v.productId === r.id);
+      const ns = nsMap.get(String(r.id));
+      const sInv = sInvMap.get(String(r.id));
+      const suratStock = Number(r.stock ?? 0);
+      const suratOnDemand = Boolean(sInv && sInv.isEnabled !== false && sInv.availabilityMode === 'ON_DEMAND');
+      const nonSuratStock = Number(ns?.availableQuantity ?? 0);
+      const nonSuratEnabled = ns ? ns.isEnabled !== false : true;
+      const nonSuratMode = (ns?.availabilityMode as string) || 'ON_DEMAND';
+      const isAvailableSurat = (suratStock > 0 && r.inStock !== false) || suratOnDemand;
+      const isAvailableNonSurat = nonSuratEnabled && nonSuratMode !== 'UNAVAILABLE' && nonSuratStock > 0;
+      return {
+        ...base,
+        suratStock,
+        suratOnDemand,
+        suratMode: sInv?.availabilityMode || (suratStock > 0 ? 'READY_STOCK' : 'UNAVAILABLE'),
+        nonSuratStock,
+        nonSuratReserved: Number(ns?.reservedQuantity ?? 0),
+        nonSuratEnabled,
+        nonSuratMode,
+        isAvailableSurat,
+        isAvailableNonSurat,
+        categoryName: r.categoryId ? catMap.get(String(r.categoryId)) || String(r.category) : String(r.category),
+        weightVariants: prodVariants.map(v => ({ ...v, active: Boolean(v.active) })),
+      };
+    });
+
+    const summary = {
+      totalProducts: enrichedAll.length,
+      activeProducts: enrichedAll.filter(p => p.status === 'published').length,
+      suratAvailableCount: enrichedAll.filter(p => p.isAvailableSurat).length,
+      suratOutOfStockCount: enrichedAll.filter(p => !p.isAvailableSurat).length,
+      nonSuratAvailableCount: enrichedAll.filter(p => p.isAvailableNonSurat).length,
+      nonSuratOutOfStockCount: enrichedAll.filter(p => !p.isAvailableNonSurat).length,
+    };
+
+    const filtered = enrichedAll.filter(p => {
+      if (status && status !== 'all' && p.status !== status) return false;
+      if (categoryId && categoryId !== 'all' && p.categoryId !== categoryId) return false;
+      if (availability === 'surat_available' && !p.isAvailableSurat) return false;
+      if (availability === 'surat_oos' && p.isAvailableSurat) return false;
+      if (availability === 'non_surat_available' && !p.isAvailableNonSurat) return false;
+      if (availability === 'non_surat_oos' && p.isAvailableNonSurat) return false;
+      if (availability === 'both_oos' && (p.isAvailableSurat || p.isAvailableNonSurat)) return false;
+      if (!search) return true;
+      const hay = `${p.name} ${p.sku || ''} ${p.categoryName} ${p.origin}`.toLowerCase();
+      return hay.includes(search);
+    });
 
     const total = filtered.length;
     const sliced = limit > 0 ? filtered.slice((page - 1) * limit, page * limit) : filtered;
 
     res.json({
       products: sliced,
+      summary,
       pagination: {
         page,
         limit: limit || total,
         total,
         totalPages: limit > 0 ? Math.max(1, Math.ceil(total / limit)) : 1,
       },
+    });
+  });
+
+  async function makeProductAvailableInPool(
+    prod: any,
+    pool: 'SURAT' | 'NON_SURAT',
+    qty: number,
+    admin: { id: string; name: string },
+    activateIfDraft: boolean
+  ): Promise<{ updatedStock: number; onDemand: boolean }> {
+    const now = new Date().toISOString();
+    if (pool === 'SURAT') {
+      // Do NOT add or modify Surat stock: mark product available in Surat as On-Demand procurement.
+      const prevStock = Number(prod.stock || 0);
+      const updateSet: Record<string, unknown> = {
+        inStock: true,
+        updatedAt: now,
+      };
+      if (activateIfDraft && prod.status !== 'published') {
+        updateSet.status = 'published';
+      }
+      await db.models.Product.updateOne({ id: prod.id }, { $set: updateSet });
+      const existingSuratInv = await db.models.Inventory.findOne({
+        productId: prod.id,
+        inventoryType: 'SURAT',
+      }).lean();
+      if (existingSuratInv) {
+        await db.models.Inventory.updateOne(
+          { id: existingSuratInv.id },
+          {
+            $set: {
+              isEnabled: true,
+              availabilityMode: 'ON_DEMAND',
+              updatedAt: now,
+            },
+          }
+        );
+      } else {
+        await db.models.Inventory.create({
+          id: `inv_${crypto.randomUUID()}`,
+          productId: prod.id,
+          inventoryType: 'SURAT',
+          availableQuantity: prevStock,
+          reservedQuantity: 0,
+          reorderLevel: Number(prod.minStockAlert ?? 5),
+          costPrice: Number(prod.purchasePrice || 0),
+          isEnabled: true,
+          availabilityMode: 'ON_DEMAND',
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      return { updatedStock: prevStock, onDemand: true };
+    }
+
+    const safeQty = Number(Math.max(0.01, qty).toFixed(2));
+    await updateNonSuratAvailabilitySettings(db, {
+      productId: prod.id,
+      isEnabled: true,
+      availabilityMode: 'READY_STOCK',
+    });
+    const resAdj = await adjustNonSuratStockAtomic(db, {
+      productId: prod.id,
+      movementType: 'stock_in',
+      quantity: safeQty,
+      unitCost: Number(prod.purchasePrice || 0),
+      reason: 'Marked available in Non-Surat warehouse from Product Catalog',
+      performedBy: admin.name,
+      adminId: admin.id,
+      transactionType: 'STOCK_ADJUSTMENT',
+    });
+    if (activateIfDraft && prod.status !== 'published') {
+      await db.models.Product.updateOne({ id: prod.id }, { $set: { status: 'published', updatedAt: now } });
+    }
+    return { updatedStock: resAdj.updatedStock, onDemand: false };
+  }
+
+  router.post('/erp/products/bulk-make-available', requirePermission('products'), async (req, res) => {
+    const schema = z.object({
+      pool: z.enum(['SURAT', 'NON_SURAT']),
+      quantity: z.number().positive().optional(),
+      activateIfDraft: z.boolean().optional().default(false),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid bulk make-available request' });
+      return;
+    }
+    const { pool, quantity, activateIfDraft } = parsed.data;
+    const [allProds, nsInvs, sInvs] = await Promise.all([
+      db.models.Product.find({}, { _id: 0 }).lean(),
+      db.models.Inventory.find({ inventoryType: 'NON_SURAT' }, { _id: 0 }).lean(),
+      db.models.Inventory.find({ inventoryType: 'SURAT' }, { _id: 0 }).lean(),
+    ]);
+    const nsMap = new Map(nsInvs.map((i: any) => [String(i.productId), i]));
+    const sInvMap = new Map(sInvs.map((i: any) => [String(i.productId), i]));
+    const targets = allProds.filter((p: any) => {
+      if (pool === 'SURAT') {
+        const sInv = sInvMap.get(String(p.id));
+        const sOnDemand = Boolean(sInv && sInv.isEnabled !== false && sInv.availabilityMode === 'ON_DEMAND');
+        return (Number(p.stock ?? 0) <= 0 || p.inStock === false) && !sOnDemand;
+      }
+      const ns = nsMap.get(String(p.id));
+      const enabled = ns ? ns.isEnabled !== false : true;
+      const mode = ns?.availabilityMode || 'ON_DEMAND';
+      const qty = Number(ns?.availableQuantity ?? 0);
+      return !enabled || mode === 'UNAVAILABLE' || qty <= 0;
+    });
+
+    for (const prod of targets) {
+      const qtyToAdd = pool === 'SURAT' ? 0 : quantity ?? (prod.unit === 'gram' || prod.unit === 'ml' ? 250 : 10);
+      await makeProductAvailableInPool(prod, pool, qtyToAdd, { id: req.user!.id, name: req.user!.name }, activateIfDraft);
+    }
+
+    await logAudit(db, {
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: `bulk_make_available_${pool.toLowerCase()}`,
+      entityType: 'product',
+      entityId: pool,
+      details: { count: targets.length, quantity: pool === 'SURAT' ? 'on_demand_no_qty' : (quantity ?? 'default') },
+      ipAddress: req.ip || '',
+    });
+    invalidatePublicCache();
+
+    res.json({
+      message:
+        pool === 'SURAT'
+          ? `${targets.length} out-of-stock product${targets.length === 1 ? '' : 's'} enabled in Surat (On-Demand — stock unchanged).`
+          : `${targets.length} out-of-stock product${targets.length === 1 ? '' : 's'} made available in Non-Surat.`,
+      updatedCount: targets.length,
+    });
+  });
+
+  router.post('/erp/products/:id/make-available', requirePermission('products'), async (req, res) => {
+    const schema = z.object({
+      pool: z.enum(['SURAT', 'NON_SURAT']),
+      quantity: z.number().nonnegative().optional(),
+      activateIfDraft: z.boolean().optional().default(false),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid make-available request' });
+      return;
+    }
+    const prod = await db.models.Product.findOne({ id: req.params.id }).lean();
+    if (!prod) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    const { pool, quantity, activateIfDraft } = parsed.data;
+    if (pool === 'NON_SURAT' && quantity !== undefined && quantity <= 0) {
+      res.status(400).json({ error: 'Quantity must be greater than 0 for Non-Surat warehouse.' });
+      return;
+    }
+    const qtyToAdd = pool === 'SURAT' ? 0 : quantity ?? (prod.unit === 'gram' || prod.unit === 'ml' ? 250 : 10);
+    const { updatedStock, onDemand } = await makeProductAvailableInPool(
+      prod,
+      pool,
+      qtyToAdd,
+      { id: req.user!.id, name: req.user!.name },
+      activateIfDraft
+    );
+
+    await logAudit(db, {
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: `product_made_available_${pool.toLowerCase()}`,
+      entityType: 'product',
+      entityId: prod.id,
+      details: { pool, quantityAdded: qtyToAdd, updatedQty: updatedStock, onDemand },
+      ipAddress: req.ip || '',
+    });
+    invalidatePublicCache();
+
+    res.json({
+      message:
+        pool === 'SURAT'
+          ? `${prod.name} is now available in Surat (On-Demand — awaiting PO on order).`
+          : `${prod.name} is now available in Non-Surat (${updatedStock} ${prod.unit}).`,
+      pool,
+      updatedStock,
+      onDemand,
     });
   });
 
@@ -5480,8 +5759,9 @@ export function createAdminErpRouter(
   });
 
   router.get('/purchases', requirePermission('purchases'), async (_req, res) => {
-    const [purchases, suppliers, items, products] = await Promise.all([
+    const [purchases, procurements, suppliers, items, products] = await Promise.all([
       db.models.Purchase.find({}, { _id: 0 }).sort({ createdAt: -1 }).lean(),
+      db.models.ProcurementRecord.find({ status: { $ne: 'CANCELLED' } }, { _id: 0 }).sort({ createdAt: -1 }).lean(),
       db.models.Supplier.find({}, { id: 1, supplierName: 1, businessName: 1, _id: 0 }).lean(),
       db.models.PurchaseItem.find({}, { _id: 0 }).lean(),
       db.models.Product.find({}, { id: 1, name: 1, unit: 1, weightLabel: 1, sku: 1, _id: 0 }).lean(),
@@ -5489,27 +5769,64 @@ export function createAdminErpRouter(
     const supMap = new Map(suppliers.map(s => [s.id, s]));
     const prodMap = new Map(products.map(p => [p.id, p]));
 
+    const enrichedPurchases = purchases.map((p: any) => {
+      const s = supMap.get(p.supplierId);
+      const invType = normalizeInventoryType((p as any).inventoryType, 'SURAT');
+      return {
+        ...p,
+        inventoryType: invType,
+        supplierName: s?.supplierName || 'Supplier',
+        businessName: s?.businessName || '',
+        items: items
+          .filter(it => it.purchaseId === p.id)
+          .map(it => {
+            const pr = prodMap.get(it.productId);
+            return {
+              ...it,
+              productName: it.productName || pr?.name || it.productId,
+              unit: pr?.unit || 'kg',
+              weightLabel: pr?.weightLabel || null,
+              sku: pr?.sku || '',
+            };
+          }),
+      };
+    });
+
+    const enrichedProcurements = procurements.map((pr: any) => {
+      const s = pr.supplierId ? supMap.get(pr.supplierId) : null;
+      const pd = prodMap.get(pr.productId);
+      return {
+        ...pr,
+        inventoryType: 'NON_SURAT' as const,
+        supplierName: pr.supplierName || s?.supplierName || 'Supplier',
+        unit: pd?.unit || 'kg',
+      };
+    });
+
+    const suratPos = enrichedPurchases.filter(p => p.inventoryType === 'SURAT');
+    const nonSuratPos = enrichedPurchases.filter(p => p.inventoryType === 'NON_SURAT');
+
+    const suratSpend = suratPos.reduce((s, po) => s + Number(po.totalAmount || 0), 0);
+    const nonSuratPoSpend = nonSuratPos.reduce((s, po) => s + Number(po.totalAmount || 0), 0);
+    const nonSuratProcSpend = enrichedProcurements.reduce((s, pr) => s + Number(pr.totalCost || 0), 0);
+
+    const warehouseSummary = {
+      suratCount: suratPos.length,
+      suratSpend: Number(suratSpend.toFixed(2)),
+      nonSuratPoCount: nonSuratPos.length,
+      nonSuratPoSpend: Number(nonSuratPoSpend.toFixed(2)),
+      nonSuratProcurementCount: enrichedProcurements.length,
+      nonSuratProcurementSpend: Number(nonSuratProcSpend.toFixed(2)),
+      nonSuratCount: nonSuratPos.length + enrichedProcurements.length,
+      nonSuratSpend: Number((nonSuratPoSpend + nonSuratProcSpend).toFixed(2)),
+      totalCombinedCount: suratPos.length + nonSuratPos.length + enrichedProcurements.length,
+      totalCombinedSpend: Number((suratSpend + nonSuratPoSpend + nonSuratProcSpend).toFixed(2)),
+    };
+
     res.json({
-      purchases: purchases.map(p => {
-        const s = supMap.get(p.supplierId);
-        return {
-          ...p,
-          supplierName: s?.supplierName || 'Supplier',
-          businessName: s?.businessName || '',
-          items: items
-            .filter(it => it.purchaseId === p.id)
-            .map(it => {
-              const pr = prodMap.get(it.productId);
-              return {
-                ...it,
-                productName: it.productName || pr?.name || it.productId,
-                unit: pr?.unit || 'kg',
-                weightLabel: pr?.weightLabel || null,
-                sku: pr?.sku || '',
-              };
-            }),
-        };
-      }),
+      purchases: enrichedPurchases,
+      nonSuratProcurements: enrichedProcurements,
+      warehouseSummary,
     });
   });
 
@@ -5543,6 +5860,7 @@ export function createAdminErpRouter(
       supplierId: z.string().min(1),
       inventoryType: z.enum(['SURAT', 'NON_SURAT']).optional().default('SURAT'),
       relatedRequestId: z.string().optional().nullable(),
+      relatedOrderNumber: z.string().optional().nullable(),
       purchaseDate: z.string().min(4),
       additionalExpenses: z.number().min(0).default(0),
       paidAmount: z.number().min(0).default(0),
@@ -5621,6 +5939,7 @@ export function createAdminErpRouter(
       supplierId: d.supplierId,
       inventoryType: d.inventoryType || 'SURAT',
       relatedRequestId: d.relatedRequestId || null,
+      relatedOrderNumber: d.relatedOrderNumber || null,
       subtotal,
       gstAmount,
       additionalExpenses: d.additionalExpenses,
@@ -5671,6 +5990,27 @@ export function createAdminErpRouter(
 
     if (d.receiveImmediately) {
       await applyPurchaseToInventory(id, req.user!.id, req.user!.name);
+    }
+
+    if (d.relatedOrderNumber) {
+      await db.models.Order.updateOne(
+        { orderNumber: d.relatedOrderNumber },
+        {
+          $addToSet: { linkedPurchaseIds: id },
+          $set: {
+            updatedAt: now,
+          },
+        }
+      );
+      await db.models.Order.updateOne(
+        { orderNumber: d.relatedOrderNumber, procurementAllocationStatus: 'AWAITING_PO' },
+        {
+          $set: {
+            procurementAllocationStatus: 'PO_CREATED',
+            updatedAt: now,
+          },
+        }
+      );
     }
 
     await logAudit(db, {

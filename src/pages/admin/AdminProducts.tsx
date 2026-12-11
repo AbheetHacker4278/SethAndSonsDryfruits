@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Plus,
   Search,
@@ -12,6 +13,9 @@ import {
   Sparkles,
   Calculator,
   Percent,
+  CheckCircle2,
+  AlertTriangle,
+  Warehouse,
 } from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
 import {
@@ -71,14 +75,42 @@ function formatPriceUnitSuffix(p: {
 
 export default function AdminProducts() {
   const { refreshProducts } = useAuth();
+  const [searchParams] = useSearchParams();
   const [products, setProducts] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
+  const [catalogSummary, setCatalogSummary] = useState<{
+    totalProducts: number;
+    activeProducts: number;
+    suratAvailableCount: number;
+    suratOutOfStockCount: number;
+    nonSuratAvailableCount: number;
+    nonSuratOutOfStockCount: number;
+  }>({
+    totalProducts: 0,
+    activeProducts: 0,
+    suratAvailableCount: 0,
+    suratOutOfStockCount: 0,
+    nonSuratAvailableCount: 0,
+    nonSuratOutOfStockCount: 0,
+  });
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [availabilityFilter, setAvailabilityFilter] = useState(
+    () => searchParams.get('availability') || 'all'
+  );
   const [page, setPage] = useState(1);
   const perPage = 8;
+
+  const [makeAvailableTarget, setMakeAvailableTarget] = useState<{
+    mode: 'single' | 'bulk';
+    pool: 'SURAT' | 'NON_SURAT';
+    product?: any;
+  } | null>(null);
+  const [makeAvailableQty, setMakeAvailableQty] = useState('10');
+  const [activateIfDraft, setActivateIfDraft] = useState(false);
+  const [makingAvailable, setMakingAvailable] = useState(false);
 
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [viewProduct, setViewProduct] = useState<any | null>(null);
@@ -207,12 +239,25 @@ export default function AdminProducts() {
     setLoading(true);
     try {
       const [pRes, cRes] = await Promise.all([
-        apiRequest<{ products: any[] }>(
-          `/api/admin/erp/products?search=${encodeURIComponent(search)}&categoryId=${encodeURIComponent(categoryFilter)}&status=${encodeURIComponent(statusFilter)}`
+        apiRequest<{
+          products: any[];
+          summary?: {
+            totalProducts: number;
+            activeProducts: number;
+            suratAvailableCount: number;
+            suratOutOfStockCount: number;
+            nonSuratAvailableCount: number;
+            nonSuratOutOfStockCount: number;
+          };
+        }>(
+          `/api/admin/erp/products?search=${encodeURIComponent(search)}&categoryId=${encodeURIComponent(categoryFilter)}&status=${encodeURIComponent(statusFilter)}&availability=${encodeURIComponent(availabilityFilter)}`
         ),
         apiRequest<{ categories: any[] }>('/api/admin/categories'),
       ]);
       setProducts(pRes.products || []);
+      if (pRes.summary) {
+        setCatalogSummary(pRes.summary);
+      }
       setCategories(cRes.categories || []);
     } catch {
       // handled
@@ -223,7 +268,61 @@ export default function AdminProducts() {
 
   useEffect(() => {
     void loadData();
-  }, [search, categoryFilter, statusFilter]);
+  }, [search, categoryFilter, statusFilter, availabilityFilter]);
+
+  const openMakeAvailableModal = (
+    mode: 'single' | 'bulk',
+    pool: 'SURAT' | 'NON_SURAT',
+    product?: any
+  ) => {
+    const defaultQty =
+      product && (product.unit === 'gram' || product.unit === 'ml') ? '250' : '10';
+    setMakeAvailableQty(defaultQty);
+    setActivateIfDraft(Boolean(product && product.status === 'draft'));
+    setMakeAvailableTarget({ mode, pool, product });
+  };
+
+  const handleConfirmMakeAvailable = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!makeAvailableTarget) return;
+    const isSuratPool = makeAvailableTarget.pool === 'SURAT';
+    const qtyNum = Number(makeAvailableQty);
+    if (!isSuratPool && (!Number.isFinite(qtyNum) || qtyNum <= 0)) {
+      setToast({ type: 'err', text: 'Please enter a valid positive stock quantity.' });
+      return;
+    }
+    setMakingAvailable(true);
+    setToast(null);
+    try {
+      const payload = isSuratPool
+        ? { pool: 'SURAT' as const, activateIfDraft }
+        : { pool: 'NON_SURAT' as const, quantity: qtyNum, activateIfDraft };
+      const res =
+        makeAvailableTarget.mode === 'bulk'
+          ? await apiRequest<{ message: string }>('/api/admin/erp/products/bulk-make-available', {
+              method: 'POST',
+              body: payload,
+            })
+          : await apiRequest<{ message: string }>(
+              `/api/admin/erp/products/${encodeURIComponent(makeAvailableTarget.product.id)}/make-available`,
+              {
+                method: 'POST',
+                body: payload,
+              }
+            );
+      setMakeAvailableTarget(null);
+      setToast({ type: 'ok', text: res.message });
+      await loadData();
+      await refreshProducts();
+    } catch (err) {
+      setToast({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Unable to update warehouse availability.',
+      });
+    } finally {
+      setMakingAvailable(false);
+    }
+  };
 
   const openCreate = () => {
     const initialCost = 600;
@@ -419,9 +518,166 @@ export default function AdminProducts() {
       <div className="space-y-5">
         <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
 
+        {/* Warehouse & Catalog Availability Summary Strip */}
+        <section
+          aria-label="Product availability summary across Surat and Non-Surat"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter(statusFilter === 'published' ? 'all' : 'published');
+              setAvailabilityFilter('all');
+              setPage(1);
+            }}
+            className={`text-left bg-white border rounded-2xl p-4 shadow-[0_2px_12px_rgba(24,61,50,0.04)] transition-colors cursor-pointer ${
+              statusFilter === 'published' && availabilityFilter === 'all'
+                ? 'border-[#183D32] ring-1 ring-[#183D32]'
+                : 'border-[#E9E4D9] hover:border-[#C8A96B]'
+            }`}
+          >
+            <div className="flex items-center justify-between text-[11px] font-medium text-[#5C6058]">
+              <span>Active Products</span>
+              <Package className="w-4 h-4 text-[#183D32]" />
+            </div>
+            <div className="text-2xl font-bold text-[#183D32] mt-1 tabular-nums">
+              {catalogSummary.activeProducts}
+            </div>
+            <div className="text-[11px] text-[#888B83] mt-0.5">
+              Out of {catalogSummary.totalProducts} catalog SKUs
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter('all');
+              setAvailabilityFilter(availabilityFilter === 'surat_available' ? 'all' : 'surat_available');
+              setPage(1);
+            }}
+            className={`text-left bg-white border rounded-2xl p-4 shadow-[0_2px_12px_rgba(24,61,50,0.04)] transition-colors cursor-pointer ${
+              availabilityFilter === 'surat_available'
+                ? 'border-emerald-700 ring-1 ring-emerald-700'
+                : 'border-[#E9E4D9] hover:border-emerald-600/60'
+            }`}
+          >
+            <div className="flex items-center justify-between text-[11px] font-medium text-[#5C6058]">
+              <span>Available in Surat</span>
+              <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+            </div>
+            <div className="text-2xl font-bold text-emerald-800 mt-1 tabular-nums">
+              {catalogSummary.suratAvailableCount}
+            </div>
+            <div className="text-[11px] text-[#888B83] mt-0.5">Surat warehouse in stock</div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter('all');
+              setAvailabilityFilter(availabilityFilter === 'surat_oos' ? 'all' : 'surat_oos');
+              setPage(1);
+            }}
+            className={`text-left bg-white border rounded-2xl p-4 shadow-[0_2px_12px_rgba(24,61,50,0.04)] transition-colors cursor-pointer ${
+              availabilityFilter === 'surat_oos'
+                ? 'border-[#C65B50] ring-1 ring-[#C65B50]'
+                : 'border-[#F2C3BE] hover:border-[#C65B50]'
+            }`}
+          >
+            <div className="flex items-center justify-between text-[11px] font-medium text-[#5C6058]">
+              <span>Out of Stock in Surat</span>
+              <AlertTriangle className="w-4 h-4 text-[#C65B50]" />
+            </div>
+            <div className="text-2xl font-bold text-[#B34338] mt-1 tabular-nums">
+              {catalogSummary.suratOutOfStockCount}
+            </div>
+            <div className="text-[11px] text-[#7A2E26] mt-0.5">Click to view &amp; restock</div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter('all');
+              setAvailabilityFilter(availabilityFilter === 'non_surat_available' ? 'all' : 'non_surat_available');
+              setPage(1);
+            }}
+            className={`text-left bg-white border rounded-2xl p-4 shadow-[0_2px_12px_rgba(24,61,50,0.04)] transition-colors cursor-pointer ${
+              availabilityFilter === 'non_surat_available'
+                ? 'border-[#183D32] ring-1 ring-[#183D32]'
+                : 'border-[#E9E4D9] hover:border-[#C8A96B]'
+            }`}
+          >
+            <div className="flex items-center justify-between text-[11px] font-medium text-[#5C6058]">
+              <span>Available in Non-Surat</span>
+              <Warehouse className="w-4 h-4 text-[#245746]" />
+            </div>
+            <div className="text-2xl font-bold text-[#183D32] mt-1 tabular-nums">
+              {catalogSummary.nonSuratAvailableCount}
+            </div>
+            <div className="text-[11px] text-[#888B83] mt-0.5">Pan-India stock ready</div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter('all');
+              setAvailabilityFilter(availabilityFilter === 'non_surat_oos' ? 'all' : 'non_surat_oos');
+              setPage(1);
+            }}
+            className={`text-left bg-white border rounded-2xl p-4 shadow-[0_2px_12px_rgba(24,61,50,0.04)] transition-colors cursor-pointer ${
+              availabilityFilter === 'non_surat_oos'
+                ? 'border-[#8F6C2B] ring-1 ring-[#8F6C2B]'
+                : 'border-[#E6DFCE] hover:border-[#C8A96B]'
+            }`}
+          >
+            <div className="flex items-center justify-between text-[11px] font-medium text-[#5C6058]">
+              <span>Out of Stock in Non-Surat</span>
+              <AlertTriangle className="w-4 h-4 text-[#8F6C2B]" />
+            </div>
+            <div className="text-2xl font-bold text-[#8F6C2B] mt-1 tabular-nums">
+              {catalogSummary.nonSuratOutOfStockCount}
+            </div>
+            <div className="text-[11px] text-[#6B4E1B] mt-0.5">Zero ready or disabled</div>
+          </button>
+        </section>
+
+        {/* Separate Quick Actions Bar for Out-of-Stock Products (Surat vs Non-Surat) */}
+        {(catalogSummary.suratOutOfStockCount > 0 || catalogSummary.nonSuratOutOfStockCount > 0) && (
+          <AdminCard padding="p-4" className="bg-[#FAF3E3] border-[#DEC48C]">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+              <div className="text-[#6B4E1B]">
+                <span className="font-bold text-[#183D32]">Quick Availability Control:</span>{' '}
+                Make all out-of-stock products available independently per warehouse pool without affecting the other pool or catalog cost.
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {catalogSummary.suratOutOfStockCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openMakeAvailableModal('bulk', 'SURAT')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold text-xs cursor-pointer shadow-2xs"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#C8A96B]" />
+                    <span>Make Surat OOS Available ({catalogSummary.suratOutOfStockCount})</span>
+                  </button>
+                )}
+                {catalogSummary.nonSuratOutOfStockCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openMakeAvailableModal('bulk', 'NON_SURAT')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#8F6C2B] hover:bg-[#745620] text-white font-semibold text-xs cursor-pointer shadow-2xs"
+                  >
+                    <Warehouse className="w-3.5 h-3.5 text-[#FAF3E3]" />
+                    <span>Make Non-Surat OOS Available ({catalogSummary.nonSuratOutOfStockCount})</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </AdminCard>
+        )}
+
         {/* Filters */}
         <AdminCard padding="p-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="relative">
               <Search className="w-4 h-4 text-[#888B83] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -462,6 +718,22 @@ export default function AdminProducts() {
               <option value="published">Active (Published)</option>
               <option value="draft">Inactive (Draft)</option>
             </select>
+
+            <select
+              value={availabilityFilter}
+              onChange={e => {
+                setAvailabilityFilter(e.target.value);
+                setPage(1);
+              }}
+              className="px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] text-xs"
+            >
+              <option value="all">All Warehouse Availability</option>
+              <option value="surat_available">Available in Surat</option>
+              <option value="surat_oos">Out of Stock in Surat</option>
+              <option value="non_surat_available">Available in Non-Surat</option>
+              <option value="non_surat_oos">Out of Stock in Non-Surat</option>
+              <option value="both_oos">Out of Stock in Both Pools</option>
+            </select>
           </div>
         </AdminCard>
 
@@ -486,7 +758,7 @@ export default function AdminProducts() {
                       <th className="py-3 pr-3">Category</th>
                       <th className="py-3 pr-3">Selling Prices (40% / 25%)</th>
                       <th className="py-3 pr-3">Purchase Cost</th>
-                      <th className="py-3 pr-3">Stock</th>
+                      <th className="py-3 pr-3">Stock (Surat &amp; Non-Surat)</th>
                       <th className="py-3 pr-3">Status</th>
                       <th className="py-3 pr-3">Created</th>
                       <th className="py-3">Actions</th>
@@ -548,17 +820,57 @@ export default function AdminProducts() {
                         </td>
                         <td className="py-3 pr-3 text-[#5C6058]">{formatINR(p.purchasePrice || 0)}</td>
                         <td className="py-3 pr-3">
-                          <span
-                            className={`font-semibold ${
-                              p.stock <= 0
-                                ? 'text-[#C65B50]'
-                                : p.stock <= p.minStockAlert
-                                ? 'text-[#8F6C2B]'
-                                : 'text-[#183D32]'
-                            }`}
-                          >
-                            {p.stock} {p.unit}
-                          </span>
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`font-semibold whitespace-nowrap ${
+                                  !p.isAvailableSurat
+                                    ? 'text-[#C65B50]'
+                                    : p.suratOnDemand && Number(p.suratStock ?? p.stock ?? 0) <= 0
+                                    ? 'text-[#183D32]'
+                                    : p.stock <= p.minStockAlert
+                                    ? 'text-[#8F6C2B]'
+                                    : 'text-[#183D32]'
+                                }`}
+                              >
+                                Surat: {p.suratStock ?? p.stock ?? 0} {p.unit}
+                                {p.suratOnDemand && Number(p.suratStock ?? p.stock ?? 0) <= 0 ? ' (On-Demand)' : ''}
+                              </span>
+                              {!p.isAvailableSurat && (
+                                <button
+                                  type="button"
+                                  onClick={() => openMakeAvailableModal('single', 'SURAT', p)}
+                                  title="Make Available in Surat Warehouse (On-Demand)"
+                                  className="px-2 py-0.5 rounded-md bg-[#183D32] hover:bg-[#245746] text-white text-[10px] font-semibold cursor-pointer whitespace-nowrap"
+                                >
+                                  + Make Surat Avail.
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`font-semibold whitespace-nowrap ${
+                                  !p.isAvailableNonSurat
+                                    ? 'text-[#B34338]'
+                                    : 'text-[#245746]'
+                                }`}
+                              >
+                                Non-Surat: {p.nonSuratStock ?? 0} {p.unit}
+                                {!p.nonSuratEnabled || p.nonSuratMode === 'UNAVAILABLE' ? ' (Off)' : ''}
+                              </span>
+                              {!p.isAvailableNonSurat && (
+                                <button
+                                  type="button"
+                                  onClick={() => openMakeAvailableModal('single', 'NON_SURAT', p)}
+                                  title="Make Available in Non-Surat Warehouse"
+                                  className="px-2 py-0.5 rounded-md bg-[#8F6C2B] hover:bg-[#745620] text-white text-[10px] font-semibold cursor-pointer whitespace-nowrap"
+                                >
+                                  + Make Non-Surat Avail.
+                                </button>
+                              )}
+                            </div>
+                          </div>
                         </td>
                         <td className="py-3 pr-3">
                           <StatusBadge status={p.status} />
@@ -1160,6 +1472,80 @@ export default function AdminProducts() {
           onConfirm={handleDelete}
           onCancel={() => setDeleteTarget(null)}
         />
+
+        {/* Separate Surat / Non-Surat Make Available Modal */}
+        <AdminModal
+          open={Boolean(makeAvailableTarget)}
+          onClose={() => setMakeAvailableTarget(null)}
+          title={
+            makeAvailableTarget?.mode === 'bulk'
+              ? `Make All Out-of-Stock Products Available in ${
+                  makeAvailableTarget.pool === 'SURAT' ? 'Surat' : 'Non-Surat'
+                }`
+              : `Make Available in ${
+                  makeAvailableTarget?.pool === 'SURAT' ? 'Surat' : 'Non-Surat'
+                }`
+          }
+          subtitle={
+            makeAvailableTarget?.mode === 'bulk'
+              ? `Targets only ${
+                  makeAvailableTarget.pool === 'SURAT' ? 'Surat' : 'Non-Surat'
+                } out-of-stock products cleanly.`
+              : makeAvailableTarget?.product?.name || ''
+          }
+        >
+          <form onSubmit={handleConfirmMakeAvailable} className="space-y-4 text-xs">
+            <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] text-[#5C6058] leading-relaxed">
+              {makeAvailableTarget?.pool === 'SURAT'
+                ? 'Makes out-of-stock item(s) Available in Surat (On-Demand) without adding stock quantity. When a Surat order arrives, create a Purchase Request (PO) from the Orders section and allocate the received stock directly to the order.'
+                : 'Enables Non-Surat availability (READY_STOCK) and credits stock exclusively to Non-Surat Warehouse without touching Surat stock or Catalog Purchase Cost.'}
+            </div>
+            {makeAvailableTarget?.pool === 'NON_SURAT' && (
+              <div>
+                <label className="block font-semibold text-[#183D32] mb-1">
+                  Stock Quantity to Add{' '}
+                  {makeAvailableTarget?.product?.unit ? `(${makeAvailableTarget.product.unit})` : '(per product)'} *
+                </label>
+                <input
+                  type="number"
+                  min={0.01}
+                  step="any"
+                  required
+                  value={makeAvailableQty}
+                  onChange={e => setMakeAvailableQty(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-white border border-[#E9E4D9]"
+                />
+              </div>
+            )}
+            <label className="flex items-center gap-2 cursor-pointer text-[#183D32] font-medium">
+              <input
+                type="checkbox"
+                checked={activateIfDraft}
+                onChange={e => setActivateIfDraft(e.target.checked)}
+                className="accent-[#183D32] rounded"
+              />
+              <span>Also set Draft product(s) to Active (Published)</span>
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setMakeAvailableTarget(null)}
+                className="px-4 py-2 rounded-xl border border-[#E9E4D9] bg-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={makingAvailable}
+                className="px-5 py-2 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {makingAvailable
+                  ? 'Updating...'
+                  : `Confirm ${makeAvailableTarget?.pool === 'SURAT' ? 'Surat' : 'Non-Surat'} Availability`}
+              </button>
+            </div>
+          </form>
+        </AdminModal>
       </div>
     </AdminLayout>
   );

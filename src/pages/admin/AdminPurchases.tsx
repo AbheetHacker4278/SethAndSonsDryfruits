@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Plus,
   Upload,
@@ -15,6 +16,7 @@ import {
   Boxes,
   ClipboardList,
   Truck,
+  Warehouse,
 } from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
 import { AdminPdfViewerModal, toAdminMediaUrl } from '../../components/admin/AdminPdfViewerModal';
@@ -56,6 +58,19 @@ const getProductCategoryKey = (p?: any): string =>
 
 export default function AdminPurchases() {
   const [purchases, setPurchases] = useState<any[]>([]);
+  const [nonSuratProcurements, setNonSuratProcurements] = useState<any[]>([]);
+  const [warehouseSummary, setWarehouseSummary] = useState<{
+    suratCount: number;
+    suratSpend: number;
+    nonSuratPoCount: number;
+    nonSuratPoSpend: number;
+    nonSuratProcurementCount: number;
+    nonSuratProcurementSpend: number;
+    nonSuratCount: number;
+    nonSuratSpend: number;
+    totalCombinedCount: number;
+    totalCombinedSpend: number;
+  } | null>(null);
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
@@ -67,6 +82,7 @@ export default function AdminPurchases() {
 
   // Filters & Pagination
   const [searchQuery, setSearchQuery] = useState('');
+  const [warehouseFilter, setWarehouseFilter] = useState<'all' | 'SURAT' | 'NON_SURAT'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'ordered' | 'received'>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'partial' | 'pending'>('all');
   const [trackingFilter, setTrackingFilter] = useState<'all' | 'missing' | 'in_transit' | 'delivered'>('all');
@@ -101,12 +117,14 @@ export default function AdminPurchases() {
     setLoading(true);
     try {
       const [poRes, supRes, prodRes, catRes] = await Promise.all([
-        apiRequest<{ purchases: any[] }>('/api/admin/purchases'),
+        apiRequest<{ purchases: any[]; nonSuratProcurements?: any[]; warehouseSummary?: any }>('/api/admin/purchases'),
         apiRequest<{ suppliers: any[] }>('/api/admin/suppliers'),
         apiRequest<{ products: any[] }>('/api/admin/erp/products'),
         apiRequest<{ categories: any[] }>('/api/admin/categories').catch(() => ({ categories: [] })),
       ]);
       setPurchases(poRes.purchases || []);
+      setNonSuratProcurements(poRes.nonSuratProcurements || []);
+      setWarehouseSummary(poRes.warehouseSummary || null);
       setSuppliers(supRes.suppliers || []);
       setProducts(prodRes.products || []);
       setCategories(catRes.categories || []);
@@ -127,7 +145,7 @@ export default function AdminPurchases() {
 
   useEffect(() => {
     setPage(1);
-  }, [searchQuery, statusFilter, paymentFilter, trackingFilter]);
+  }, [searchQuery, warehouseFilter, statusFilter, paymentFilter, trackingFilter]);
 
   const productMap = useMemo(() => new Map(products.map(p => [p.id, p])), [products]);
 
@@ -176,26 +194,80 @@ export default function AdminPurchases() {
   );
 
   const summaryStats = useMemo(() => {
-    const totalSpend = purchases.reduce((s, po) => s + Number(po.totalAmount || 0), 0);
+    const suratPos = purchases.filter(po => (po.inventoryType || 'SURAT') === 'SURAT');
+    const nonSuratPos = purchases.filter(po => po.inventoryType === 'NON_SURAT');
+    const fallbackSuratSpend = suratPos.reduce((s, po) => s + Number(po.totalAmount || 0), 0);
+    const fallbackNonSuratPoSpend = nonSuratPos.reduce((s, po) => s + Number(po.totalAmount || 0), 0);
+    const fallbackNonSuratProcSpend = nonSuratProcurements.reduce((s, pr) => s + Number(pr.totalCost || 0), 0);
+
     const pendingPayable = purchases.reduce(
       (s, po) => s + Math.max(0, Number(po.totalAmount || 0) - Number(po.paidAmount || 0)),
       0
     );
-    const pendingReceipt = purchases.filter(po => po.status === 'ordered').length;
+    const pendingReceipt =
+      purchases.filter(po => po.status === 'ordered').length +
+      nonSuratProcurements.filter(pr => ['DRAFT', 'PENDING', 'ORDERED', 'PARTIALLY_RECEIVED'].includes(pr.status)).length;
+
+    const suratCount = warehouseSummary?.suratCount ?? suratPos.length;
+    const suratSpend = warehouseSummary?.suratSpend ?? fallbackSuratSpend;
+    const nonSuratCount =
+      warehouseSummary?.nonSuratCount ?? (nonSuratPos.length + nonSuratProcurements.length);
+    const nonSuratSpend =
+      warehouseSummary?.nonSuratSpend ?? (fallbackNonSuratPoSpend + fallbackNonSuratProcSpend);
+    const totalCombinedCount = warehouseSummary?.totalCombinedCount ?? (suratCount + nonSuratCount);
+    const totalCombinedSpend = warehouseSummary?.totalCombinedSpend ?? (suratSpend + nonSuratSpend);
+
     return {
       totalCount: purchases.length,
-      totalSpend,
+      totalCombinedCount,
+      totalCombinedSpend,
+      suratCount,
+      suratSpend,
+      nonSuratCount,
+      nonSuratSpend,
       pendingPayable,
       pendingReceipt,
     };
-  }, [purchases]);
+  }, [purchases, nonSuratProcurements, warehouseSummary]);
+
+  const combinedRows = useMemo(() => {
+    const poRows = purchases.map(po => ({
+      ...po,
+      rowKind: 'purchase' as const,
+      inventoryType: (po.inventoryType || 'SURAT') as 'SURAT' | 'NON_SURAT',
+      sortDate: String(po.createdAt || po.purchaseDate || ''),
+    }));
+    const procRows = nonSuratProcurements.map(pr => ({
+      ...pr,
+      rowKind: 'procurement' as const,
+      inventoryType: 'NON_SURAT' as const,
+      purchaseNumber: pr.procurementNumber,
+      purchaseDate: (pr.createdAt || '').slice(0, 10),
+      totalAmount: Number(pr.totalCost || 0),
+      paidAmount: Number(pr.totalCost || 0),
+      paymentStatus: 'paid',
+      normalizedStatus: pr.status === 'RECEIVED' ? 'received' : 'ordered',
+      items: [
+        {
+          productId: pr.productId,
+          productName: pr.productName,
+          quantity: pr.purchaseQuantity,
+          unit: pr.unit || 'kg',
+        },
+      ],
+      sortDate: String(pr.createdAt || ''),
+    }));
+    return [...poRows, ...procRows].sort((a, b) => b.sortDate.localeCompare(a.sortDate));
+  }, [purchases, nonSuratProcurements]);
 
   const filteredPurchases = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return purchases.filter(po => {
-      if (statusFilter !== 'all' && po.status !== statusFilter) return false;
-      if (paymentFilter !== 'all' && po.paymentStatus !== paymentFilter) return false;
-      const trStatus = po.tracking?.trackingNumber ? String(po.tracking?.currentStatus || '') : '';
+    return combinedRows.filter(row => {
+      if (warehouseFilter !== 'all' && row.inventoryType !== warehouseFilter) return false;
+      const effectiveStatus = row.rowKind === 'procurement' ? row.normalizedStatus : row.status;
+      if (statusFilter !== 'all' && effectiveStatus !== statusFilter) return false;
+      if (paymentFilter !== 'all' && row.paymentStatus !== paymentFilter) return false;
+      const trStatus = row.tracking?.trackingNumber ? String(row.tracking?.currentStatus || '') : '';
       if (trackingFilter === 'missing' && trStatus) return false;
       if (
         trackingFilter === 'in_transit' &&
@@ -205,14 +277,14 @@ export default function AdminPurchases() {
       }
       if (trackingFilter === 'delivered' && trStatus !== 'delivered') return false;
       if (!q) return true;
-      const itemNames = (po.items || []).map((it: any) => it.productName || '').join(' ');
-      const trCourier = po.tracking?.courierPartner || '';
-      const trId = po.tracking?.trackingNumber || '';
-      return `${po.purchaseNumber || ''} ${po.supplierName || ''} ${itemNames} ${trCourier} ${trId}`
+      const itemNames = (row.items || []).map((it: any) => it.productName || '').join(' ');
+      const trCourier = row.tracking?.courierPartner || '';
+      const trId = row.tracking?.trackingNumber || '';
+      return `${row.purchaseNumber || ''} ${row.supplierName || ''} ${itemNames} ${trCourier} ${trId}`
         .toLowerCase()
         .includes(q);
     });
-  }, [purchases, searchQuery, statusFilter, paymentFilter, trackingFilter]);
+  }, [combinedRows, warehouseFilter, searchQuery, statusFilter, paymentFilter, trackingFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredPurchases.length / perPage));
   const safePage = Math.min(page, totalPages);
@@ -564,32 +636,65 @@ export default function AdminPurchases() {
       <div className="space-y-6">
         <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
 
-        {/* Summary KPI Strip */}
+        {/* Summary KPI Strip (Total Combined + Surat + Non-Surat + Payables + Alerts) */}
         {!loading && (
-          <section aria-label="Purchase summary metrics" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <AdminCard padding="p-5">
+          <section aria-label="Purchase summary metrics" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <button
+              type="button"
+              onClick={() => setWarehouseFilter('all')}
+              className={`text-left bg-white border rounded-2xl p-5 shadow-[0_2px_14px_rgba(24,61,50,0.04)] transition-colors cursor-pointer ${
+                warehouseFilter === 'all' ? 'border-[#183D32] ring-1 ring-[#183D32]' : 'border-[#E9E4D9] hover:border-[#C8A96B]'
+              }`}
+            >
               <div className="flex items-center justify-between text-xs font-medium text-[#5C6058]">
-                <span>Total Purchase Orders</span>
-                <ClipboardList className="w-4 h-4 text-[#183D32]" aria-hidden="true" />
+                <span>Total Purchase (Surat + Non-Surat)</span>
+                <IndianRupee className="w-4 h-4 text-[#183D32]" aria-hidden="true" />
               </div>
               <div className="text-2xl font-bold text-[#183D32] mt-1.5 tabular-nums">
-                {summaryStats.totalCount}
+                {formatINR(summaryStats.totalCombinedSpend)}
               </div>
               <div className="text-[11px] text-[#5C6058] mt-1">
-                {summaryStats.pendingReceipt} awaiting stock receipt
+                {summaryStats.totalCombinedCount} total orders · {summaryStats.pendingReceipt} awaiting receipt
               </div>
-            </AdminCard>
+            </button>
 
-            <AdminCard padding="p-5">
+            <button
+              type="button"
+              onClick={() => setWarehouseFilter(warehouseFilter === 'SURAT' ? 'all' : 'SURAT')}
+              className={`text-left bg-white border rounded-2xl p-5 shadow-[0_2px_14px_rgba(24,61,50,0.04)] transition-colors cursor-pointer ${
+                warehouseFilter === 'SURAT' ? 'border-emerald-700 ring-1 ring-emerald-700' : 'border-[#E9E4D9] hover:border-emerald-600/60'
+              }`}
+            >
               <div className="flex items-center justify-between text-xs font-medium text-[#5C6058]">
-                <span>Total Procurement Spend</span>
-                <IndianRupee className="w-4 h-4 text-[#245746]" aria-hidden="true" />
+                <span>Purchase Done for Surat</span>
+                <ClipboardList className="w-4 h-4 text-emerald-700" aria-hidden="true" />
               </div>
-              <div className="text-2xl font-bold text-[#252923] mt-1.5 tabular-nums">
-                {formatINR(summaryStats.totalSpend)}
+              <div className="text-2xl font-bold text-emerald-800 mt-1.5 tabular-nums">
+                {formatINR(summaryStats.suratSpend)}
               </div>
-              <div className="text-[11px] text-[#5C6058] mt-1">Incl. GST &amp; freight</div>
-            </AdminCard>
+              <div className="text-[11px] text-[#5C6058] mt-1">
+                {summaryStats.suratCount} Surat PO{summaryStats.suratCount === 1 ? '' : 's'}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setWarehouseFilter(warehouseFilter === 'NON_SURAT' ? 'all' : 'NON_SURAT')}
+              className={`text-left bg-white border rounded-2xl p-5 shadow-[0_2px_14px_rgba(24,61,50,0.04)] transition-colors cursor-pointer ${
+                warehouseFilter === 'NON_SURAT' ? 'border-[#8F6C2B] ring-1 ring-[#8F6C2B]' : 'border-[#E9E4D9] hover:border-[#C8A96B]'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-[#5C6058]">
+                <span>Purchase Done for Non-Surat</span>
+                <Warehouse className="w-4 h-4 text-[#8F6C2B]" aria-hidden="true" />
+              </div>
+              <div className="text-2xl font-bold text-[#8F6C2B] mt-1.5 tabular-nums">
+                {formatINR(summaryStats.nonSuratSpend)}
+              </div>
+              <div className="text-[11px] text-[#5C6058] mt-1">
+                {summaryStats.nonSuratCount} Non-Surat order{summaryStats.nonSuratCount === 1 ? '' : 's'}
+              </div>
+            </button>
 
             <AdminCard padding="p-5">
               <div className="flex items-center justify-between text-xs font-medium text-[#5C6058]">
@@ -705,6 +810,19 @@ export default function AdminPurchases() {
 
           <div className="flex flex-wrap gap-2">
             <div>
+              <label htmlFor="po-warehouse-filter" className="sr-only">Filter by warehouse</label>
+              <select
+                id="po-warehouse-filter"
+                value={warehouseFilter}
+                onChange={e => setWarehouseFilter(e.target.value as any)}
+                className="px-3 py-2.5 rounded-xl bg-[#F8F6F0] border border-[#D8D1C3] text-xs font-semibold text-[#183D32] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#183D32]"
+              >
+                <option value="all">All Pools (Surat + Non-Surat)</option>
+                <option value="SURAT">Surat Purchases Only</option>
+                <option value="NON_SURAT">Non-Surat Purchases Only</option>
+              </select>
+            </div>
+            <div>
               <label htmlFor="po-status-filter" className="sr-only">Filter by receipt status</label>
               <select
                 id="po-status-filter"
@@ -795,10 +913,24 @@ export default function AdminPurchases() {
                       const itemsSummary = (po.items || [])
                         .map((it: any) => `${it.productName} (${it.quantity} ${it.unit || 'kg'})`)
                         .join(', ');
+                      const isProcRow = po.rowKind === 'procurement';
                       return (
-                        <tr key={po.id} className="hover:bg-[#F8F6F0]/70">
+                        <tr key={`${po.rowKind}-${po.id}`} className="hover:bg-[#F8F6F0]/70">
                           <td className="py-3 pr-3 font-bold text-[#183D32] whitespace-nowrap">
-                            {po.purchaseNumber}
+                            <div>{po.purchaseNumber}</div>
+                            <span
+                              className={`inline-block mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
+                                po.inventoryType === 'NON_SURAT'
+                                  ? 'bg-[#FAF3E3] text-[#8F6C2B] border border-[#DEC48C]'
+                                  : 'bg-[#E7F3EE] text-[#183D32] border border-[#B7DEC9]'
+                              }`}
+                            >
+                              {po.inventoryType === 'NON_SURAT'
+                                ? isProcRow
+                                  ? 'Non-Surat Proc.'
+                                  : 'Non-Surat PO'
+                                : 'Surat PO'}
+                            </span>
                           </td>
                           <td className="py-3 pr-3">
                             <div className="font-semibold text-[#252923]">{po.supplierName}</div>
@@ -827,15 +959,27 @@ export default function AdminPurchases() {
                                   id: po.id,
                                   refNumber: po.purchaseNumber,
                                   subtitle: `${po.supplierName} • ${po.purchaseDate}`,
-                                  endpointBase: 'purchases',
-                                  defaultStatus: po.status === 'received' ? 'delivered' : 'dispatched',
+                                  endpointBase: isProcRow ? 'procurement' : 'purchases',
+                                  defaultStatus:
+                                    po.status === 'received' || po.status === 'RECEIVED'
+                                      ? 'delivered'
+                                      : 'dispatched',
                                   tracking: po.tracking ?? null,
                                 })
                               }
                             />
                           </td>
                           <td className="py-3 text-right whitespace-nowrap">
-                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            {isProcRow ? (
+                              <Link
+                                to="/admin/inventory/procurement"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FAF3E3] hover:bg-[#183D32] text-[#8F6C2B] hover:text-white border border-[#DEC48C] font-semibold text-[11px] transition-colors"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Manage in Procurement</span>
+                              </Link>
+                            ) : (
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => setViewPo(po)}
@@ -916,6 +1060,7 @@ export default function AdminPurchases() {
                                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                               </button>
                             </div>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1214,14 +1359,19 @@ export default function AdminPurchases() {
               </div>
 
               {/* Live Order Total Summary */}
-              <div className="p-3 rounded-xl bg-white border border-[#DEC48C] flex flex-wrap items-center justify-between gap-3">
-                <div className="text-[11px] text-[#5C6058] space-x-3">
-                  <span>Items Subtotal: <strong className="text-[#252923]">{formatINR(formTotals.subtotal)}</strong></span>
-                  <span>GST: <strong className="text-[#252923]">{formatINR(formTotals.gstTotal)}</strong></span>
-                  <span>Freight: <strong className="text-[#252923]">{formatINR(formTotals.freight)}</strong></span>
+              <div className="p-3 rounded-xl bg-white border border-[#DEC48C] space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-[11px] text-[#5C6058] space-x-3">
+                    <span>Items Subtotal: <strong className="text-[#252923]">{formatINR(formTotals.subtotal)}</strong></span>
+                    <span>GST: <strong className="text-[#252923]">{formatINR(formTotals.gstTotal)}</strong></span>
+                    <span>Freight: <strong className="text-[#252923]">{formatINR(formTotals.freight)}</strong></span>
+                  </div>
+                  <div className="text-sm font-bold text-[#183D32] tabular-nums">
+                    Grand Total: {formatINR(formTotals.grandTotal)}
+                  </div>
                 </div>
-                <div className="text-sm font-bold text-[#183D32] tabular-nums">
-                  Grand Total: {formatINR(formTotals.grandTotal)}
+                <div className="text-[10px] text-[#5C6058] pt-1 border-t border-[#F0ECE2]">
+                  Purchase prices recorded on this PO apply strictly to this procurement and never alter Catalog Purchase Cost in the Products section.
                 </div>
               </div>
             </div>

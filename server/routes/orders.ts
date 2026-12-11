@@ -377,6 +377,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         gstRate: number;
         nonSuratMode?: 'READY_STOCK' | 'ON_DEMAND' | 'UNAVAILABLE';
         nonSuratAvailable?: number;
+        suratPendingProcurement?: boolean;
       }> = [];
 
       let subtotal = 0;
@@ -474,32 +475,45 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
 
         let itemNonSuratMode: 'READY_STOCK' | 'ON_DEMAND' | 'UNAVAILABLE' | undefined;
         let itemNonSuratAvail: number | undefined;
+        let itemSuratPendingProcurement = false;
 
         if (isSurat) {
           // PRE-FLIGHT INVENTORY VALIDATION FOR SURAT POOL (SEC-02)
           const currentProdStock = Number(prod.stock || 0);
-          if (matchedVariant && currentProdStock < stockDeduction) {
-            // If parent product stock is insufficient, clamp stale variant stock to actual packable units
-            const maxPacks = Math.max(0, Math.floor(currentProdStock / stockUnitsPerPack));
-            await db.models.ProductVariant.updateOne(
-              { id: matchedVariant.id },
-              { $set: { stock: maxPacks, active: maxPacks > 0, updatedAt: now } }
-            );
-          }
+          const sInv = await db.models.Inventory.findOne(
+            { productId: prod.id, inventoryType: 'SURAT' },
+            { isEnabled: 1, availabilityMode: 1, _id: 0 }
+          ).lean();
+          const suratOnDemand = Boolean(sInv && sInv.isEnabled !== false && sInv.availabilityMode === 'ON_DEMAND');
+          const hasInsufficientVariant = Boolean(matchedVariant && Number(matchedVariant.stock || 0) < item.quantity);
 
-          if (currentProdStock < stockDeduction) {
-            console.warn('[ORDERS ROUTE] Insufficient stock (Surat order):', prod.name, { currentProdStock, stockDeduction });
-            res.status(400).json({
-              error: `Insufficient stock for "${prod.name}". Only ${currentProdStock} ${prod.unit} available (requested: ${stockDeduction} ${prod.unit}).`,
-            });
-            return;
-          }
-          if (matchedVariant && Number(matchedVariant.stock || 0) < item.quantity) {
-            console.warn('[ORDERS ROUTE] Insufficient variant stock (Surat order):', prod.name, matchedVariant.weightLabel, { stock: matchedVariant.stock, requested: item.quantity });
-            res.status(400).json({
-              error: `Pack "${matchedVariant.weightLabel}" for "${prod.name}" has only ${matchedVariant.stock} units remaining.`,
-            });
-            return;
+          if (currentProdStock < stockDeduction || hasInsufficientVariant) {
+            if (suratOnDemand) {
+              // On-Demand Surat product: accept order without deducting stock; Admin creates PO and allocates later
+              itemSuratPendingProcurement = true;
+            } else {
+              if (matchedVariant && currentProdStock < stockDeduction) {
+                const maxPacks = Math.max(0, Math.floor(currentProdStock / stockUnitsPerPack));
+                await db.models.ProductVariant.updateOne(
+                  { id: matchedVariant.id },
+                  { $set: { stock: maxPacks, active: maxPacks > 0, updatedAt: now } }
+                );
+              }
+              if (currentProdStock < stockDeduction) {
+                console.warn('[ORDERS ROUTE] Insufficient stock (Surat order):', prod.name, { currentProdStock, stockDeduction });
+                res.status(400).json({
+                  error: `Insufficient stock for "${prod.name}". Only ${currentProdStock} ${prod.unit} available (requested: ${stockDeduction} ${prod.unit}).`,
+                });
+                return;
+              }
+              if (hasInsufficientVariant && matchedVariant) {
+                console.warn('[ORDERS ROUTE] Insufficient variant stock (Surat order):', prod.name, matchedVariant.weightLabel, { stock: matchedVariant.stock, requested: item.quantity });
+                res.status(400).json({
+                  error: `Pack "${matchedVariant.weightLabel}" for "${prod.name}" has only ${matchedVariant.stock} units remaining.`,
+                });
+                return;
+              }
+            }
           }
         } else {
           // NON-SURAT INVENTORY ISOLATION: evaluate ONLY NON_SURAT pool; never read SURAT stock as fallback
@@ -561,6 +575,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           gstRate: Number(prod.gstRate ?? 5),
           nonSuratMode: itemNonSuratMode,
           nonSuratAvailable: itemNonSuratAvail,
+          suratPendingProcurement: itemSuratPendingProcurement,
         });
       }
 
@@ -929,8 +944,13 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
 
       let stockAllocationFailed = false;
       let failedItemName = '';
+      const pendingProcurementItems: Array<(typeof resolvedItems)[0]> = [];
 
       for (const ri of resolvedItems) {
+        if (ri.suratPendingProcurement) {
+          pendingProcurementItems.push(ri);
+          continue;
+        }
         if (!isSurat) {
           // NON-SURAT READY_STOCK ORDER: deduct ONLY from NON_SURAT pool; never read/touch SURAT Product.stock
           const nsDeducted = await deductNonSuratStockAtomic(db, {
@@ -1170,6 +1190,9 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           instructions,
           internalNotes: couponReservationId ? `Coupon Reservation: ${couponReservationId}` : '',
           estimatedDeliveryEstimate: '3-5 Business Days',
+          needsProcurement: pendingProcurementItems.length > 0,
+          procurementAllocationStatus: pendingProcurementItems.length > 0 ? 'AWAITING_PO' : 'NONE',
+          linkedPurchaseIds: [],
           createdAt: now,
           updatedAt: now,
         });
@@ -1197,6 +1220,8 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
             quantity: it.ri.quantity,
             stockQuantity: it.ri.stockQuantity,
             subtotal: it.ri.subtotal,
+            allocationStatus: 'ALLOCATED',
+            allocatedQuantity: it.ri.quantity,
           });
 
           if (it.inventoryType === 'SURAT') {
@@ -1244,6 +1269,40 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
               entityId: it.productId,
             });
           }
+        }
+
+        for (const pi of pendingProcurementItems) {
+          await db.models.OrderItem.create({
+            id: `oi_${crypto.randomUUID()}`,
+            orderId,
+            productId: pi.productId,
+            variantId: pi.variantId,
+            weightLabel: pi.weightLabel,
+            productName: pi.productName,
+            productImage: pi.productImage,
+            category: pi.category,
+            unit: pi.unit,
+            purchasePrice: pi.purchasePrice,
+            baseCostPrice: pi.baseCostPrice,
+            appliedProfitMargin: pi.appliedProfitMargin,
+            unitPrice: pi.unitPrice,
+            quantity: pi.quantity,
+            stockQuantity: pi.stockQuantity,
+            subtotal: pi.subtotal,
+            allocationStatus: 'PENDING_PROCUREMENT',
+            allocatedQuantity: 0,
+          });
+        }
+
+        if (pendingProcurementItems.length > 0) {
+          await createAdminNotification(db, {
+            type: 'surat_order_procurement_required',
+            title: `Purchase Request Needed: Order #${orderNumber}`,
+            message: `Surat On-Demand order #${orderNumber} has ${pendingProcurementItems.length} item(s) awaiting Purchase Order creation & stock allocation.`,
+            severity: 'warning',
+            entityType: 'order',
+            entityId: orderNumber,
+          });
         }
       } catch (orderErr) {
         await db.models.InventoryOperation.updateOne(
@@ -1523,6 +1582,9 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
 
     const cancelledItems = await db.models.OrderItem.find({ orderId: row.id }).lean();
     for (const ci of cancelledItems) {
+      if ((ci as any).allocationStatus === 'PENDING_PROCUREMENT') {
+        continue;
+      }
       const restockWeight = Number(ci.stockQuantity ?? ci.quantity ?? 1);
       if (orderFulfillmentSource === 'NON_SURAT') {
         await restoreNonSuratStockAtomic(db, {

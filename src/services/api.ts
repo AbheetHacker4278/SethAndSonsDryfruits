@@ -65,8 +65,15 @@ export interface PersistedOrderItem {
   category: string;
   unit: 'kg' | 'gram' | 'ml' | 'piece';
   unitPrice: number;
+  purchasePrice?: number;
   quantity: number;
+  stockQuantity?: number;
   subtotal: number;
+  allocationStatus?: 'ALLOCATED' | 'PENDING_PROCUREMENT';
+  allocatedQuantity?: number;
+  currentSuratStock?: number;
+  catalogPurchasePrice?: number;
+  gstRate?: number;
 }
 
 export interface OrderShipment {
@@ -140,6 +147,18 @@ export interface PersistedOrder {
   updatedAt: string;
   billUpdatedAt?: string | null;
   billUpdateNote?: string | null;
+  needsProcurement?: boolean;
+  procurementAllocationStatus?: 'NONE' | 'AWAITING_PO' | 'PO_CREATED' | 'ALLOCATED';
+  linkedPurchaseIds?: string[];
+  linkedPurchases?: Array<{
+    id: string;
+    purchaseNumber: string;
+    status: string;
+    purchaseDate: string;
+    totalAmount: number;
+    inventoryType?: string;
+    supplierId?: string;
+  }>;
   items: PersistedOrderItem[];
   shipment: OrderShipment | null;
   statusHistory: OrderStatusHistoryEntry[];

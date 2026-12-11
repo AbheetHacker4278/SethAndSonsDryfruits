@@ -205,6 +205,29 @@ export default function AdminOrders() {
   // Inspector Live Payment Proof Upload
   const [uploadingInspectorProof, setUploadingInspectorProof] = useState(false);
 
+  // Surat On-Demand Order Purchase Request & Stock Allocation
+  const [poModalOrder, setPoModalOrder] = useState<PersistedOrder | null>(null);
+  const [poSuppliers, setPoSuppliers] = useState<Array<{ id: string; supplierName: string; businessName?: string }>>([]);
+  const [poSupplierId, setPoSupplierId] = useState('');
+  const [poDate, setPoDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [poReceiveImmediately, setPoReceiveImmediately] = useState(true);
+  const [poPaymentStatus, setPoPaymentStatus] = useState<'pending' | 'paid'>('pending');
+  const [poNotes, setPoNotes] = useState('');
+  const [poItemsDraft, setPoItemsDraft] = useState<
+    Array<{
+      productId: string;
+      productName: string;
+      unit: string;
+      orderedQty: number;
+      currentStock: number;
+      quantity: number;
+      purchasePrice: number;
+      gstRate: number;
+    }>
+  >([]);
+  const [submittingPo, setSubmittingPo] = useState(false);
+  const [allocatingOrderNumber, setAllocatingOrderNumber] = useState<string | null>(null);
+
   // Edit Manual Order Modal State
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState<any | null>(null);
@@ -1114,6 +1137,17 @@ export default function AdminOrders() {
         if (refreshed) {
           setSelectedOrder(refreshed);
           setInternalNotesDraft((refreshed as any).internalNotes || '');
+          apiRequest<{ order: PersistedOrder }>(
+            `/api/admin/orders/${encodeURIComponent(refreshed.orderNumber)}`
+          )
+            .then(detail => {
+              if (detail.order) {
+                setSelectedOrder((prev: any) =>
+                  prev && prev.orderNumber === detail.order.orderNumber ? detail.order : prev
+                );
+              }
+            })
+            .catch(() => { });
         }
       }
     } catch (err) {
@@ -1295,6 +1329,172 @@ export default function AdminOrders() {
   const selectOrder = (ord: any) => {
     setSelectedOrder(ord);
     setInternalNotesDraft(ord.internalNotes || '');
+    apiRequest<{ order: PersistedOrder }>(
+      `/api/admin/orders/${encodeURIComponent(ord.orderNumber)}`
+    )
+      .then(res => {
+        if (res.order) {
+          setSelectedOrder((prev: any) =>
+            prev && prev.orderNumber === res.order.orderNumber ? res.order : prev
+          );
+        }
+      })
+      .catch(() => { });
+  };
+
+  const openCreatePoModal = async (ord: PersistedOrder) => {
+    setToast(null);
+    let detailedOrder = ord;
+    try {
+      const [ordRes, supRes] = await Promise.all([
+        apiRequest<{ order: PersistedOrder }>(`/api/admin/orders/${encodeURIComponent(ord.orderNumber)}`),
+        apiRequest<{ suppliers: any[] }>('/api/admin/suppliers'),
+      ]);
+      if (ordRes.order) {
+        detailedOrder = ordRes.order;
+        setSelectedOrder(ordRes.order);
+      }
+      const activeSuppliers = (supRes.suppliers || []).filter((s: any) => s.active !== false);
+      setPoSuppliers(activeSuppliers);
+      setPoSupplierId(activeSuppliers[0]?.id || '');
+    } catch {
+      // fallback to existing order snapshot
+    }
+
+    const pendingItems = (detailedOrder.items || []).filter(
+      (it: any) => it.allocationStatus === 'PENDING_PROCUREMENT'
+    );
+    const grouped = new Map<
+      string,
+      {
+        productId: string;
+        productName: string;
+        unit: string;
+        orderedQty: number;
+        currentStock: number;
+        purchasePrice: number;
+        gstRate: number;
+      }
+    >();
+    for (const pi of pendingItems) {
+      const pid = String(pi.productId);
+      const reqWt = Number((pi as any).stockQuantity ?? pi.quantity ?? 1);
+      const cur = grouped.get(pid);
+      if (cur) {
+        cur.orderedQty = Number((cur.orderedQty + reqWt).toFixed(3));
+      } else {
+        grouped.set(pid, {
+          productId: pid,
+          productName: pi.productName,
+          unit: pi.unit || 'kg',
+          orderedQty: reqWt,
+          currentStock: Number((pi as any).currentSuratStock ?? 0),
+          purchasePrice: Math.max(1, Number((pi as any).catalogPurchasePrice ?? (pi as any).purchasePrice ?? 500)),
+          gstRate: Number((pi as any).gstRate ?? 5),
+        });
+      }
+    }
+
+    const draftItems = Array.from(grouped.values()).map(g => ({
+      ...g,
+      quantity: Math.max(0.01, Number((g.orderedQty - Math.max(0, g.currentStock) > 0 ? g.orderedQty - Math.max(0, g.currentStock) : g.orderedQty).toFixed(3))),
+    }));
+
+    setPoItemsDraft(draftItems);
+    setPoDate(new Date().toISOString().slice(0, 10));
+    setPoReceiveImmediately(true);
+    setPoPaymentStatus('pending');
+    setPoNotes(`Purchase request for Surat On-Demand Order #${detailedOrder.orderNumber}`);
+    setPoModalOrder(detailedOrder);
+  };
+
+  const handleCreateOrderPoSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!poModalOrder) return;
+    if (!poSupplierId) {
+      setToast({ type: 'err', text: 'Please select a supplier for the Purchase Request.' });
+      return;
+    }
+    if (poItemsDraft.length === 0 || poItemsDraft.some(it => it.quantity <= 0 || it.purchasePrice <= 0)) {
+      setToast({ type: 'err', text: 'Please enter valid positive quantity and cost for each item.' });
+      return;
+    }
+    setSubmittingPo(true);
+    setToast(null);
+    try {
+      const poRes = await apiRequest<{ message: string; id: string; purchaseNumber: string }>(
+        '/api/admin/purchases',
+        {
+          method: 'POST',
+          body: {
+            supplierId: poSupplierId,
+            inventoryType: 'SURAT',
+            relatedOrderNumber: poModalOrder.orderNumber,
+            purchaseDate: poDate,
+            additionalExpenses: 0,
+            paidAmount: 0,
+            paymentStatus: poPaymentStatus,
+            receiveImmediately: poReceiveImmediately,
+            notes: poNotes,
+            items: poItemsDraft.map(it => ({
+              productId: it.productId,
+              quantity: Number(it.quantity),
+              purchasePrice: Number(it.purchasePrice),
+              gstRate: Number(it.gstRate || 5),
+            })),
+          },
+        }
+      );
+      const targetOrdNum = poModalOrder.orderNumber;
+      setPoModalOrder(null);
+      setToast({
+        type: 'ok',
+        text: `${poRes.message} ${
+          poReceiveImmediately
+            ? 'Stock added to Surat Inventory — click "Allocate Product Quantity to Order" now.'
+            : 'Receive the PO in Purchases when stock arrives to allocate.'
+        }`,
+      });
+      await loadOrders();
+      await refreshCatalogProducts();
+      const refreshedDetail = await apiRequest<{ order: PersistedOrder }>(
+        `/api/admin/orders/${encodeURIComponent(targetOrdNum)}`
+      );
+      if (refreshedDetail.order) {
+        setSelectedOrder(refreshedDetail.order);
+      }
+    } catch (err) {
+      setToast({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Unable to create purchase order.',
+      });
+    } finally {
+      setSubmittingPo(false);
+    }
+  };
+
+  const handleAllocateOrderStock = async (orderNumber: string) => {
+    setAllocatingOrderNumber(orderNumber);
+    setToast(null);
+    try {
+      const res = await apiRequest<{ message: string; order: PersistedOrder }>(
+        `/api/admin/orders/${encodeURIComponent(orderNumber)}/allocate-stock`,
+        { method: 'POST', body: {} }
+      );
+      setToast({ type: 'ok', text: res.message });
+      if (res.order) {
+        setSelectedOrder(res.order);
+      }
+      await loadOrders();
+      await refreshCatalogProducts();
+    } catch (err) {
+      setToast({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Unable to allocate stock to order.',
+      });
+    } finally {
+      setAllocatingOrderNumber(null);
+    }
   };
 
   const handleConfirmOrder = async (orderNumber: string) => {
@@ -2125,6 +2325,21 @@ export default function AdminOrders() {
                                     {ord.items.length} item{ord.items.length === 1 ? '' : 's'}
                                   </span>
                                 )}
+                                {ord.procurementAllocationStatus === 'AWAITING_PO' && (
+                                  <span className="inline-flex items-center text-[9px] px-1.5 py-0.5 rounded bg-[#FBEAEA] text-[#9E3D33] font-semibold">
+                                    PO Needed
+                                  </span>
+                                )}
+                                {ord.procurementAllocationStatus === 'PO_CREATED' && (
+                                  <span className="inline-flex items-center text-[9px] px-1.5 py-0.5 rounded bg-[#FAF3E3] text-[#8F6C2B] font-semibold">
+                                    PO Created
+                                  </span>
+                                )}
+                                {ord.procurementAllocationStatus === 'ALLOCATED' && (
+                                  <span className="inline-flex items-center text-[9px] px-1.5 py-0.5 rounded bg-[#E7F3EE] text-[#187A4B] font-semibold">
+                                    Allocated
+                                  </span>
+                                )}
                               </div>
                             </td>
 
@@ -2363,6 +2578,9 @@ export default function AdminOrders() {
                 reminderPreviewLoading={reminderPreviewLoading}
                 onRefreshTracking={handleRefreshSingleOrderTracking}
                 refreshingTracking={refreshingTracking}
+                onOpenCreatePoModal={openCreatePoModal}
+                onAllocateOrderStock={handleAllocateOrderStock}
+                allocatingOrderNumber={allocatingOrderNumber}
               />
             </div>
           )}
@@ -4953,6 +5171,177 @@ export default function AdminOrders() {
               </div>
             </div>
           )}
+        </AdminModal>
+
+        {/* Create Purchase Request (PO) for Surat On-Demand Order */}
+        <AdminModal
+          open={Boolean(poModalOrder)}
+          onClose={() => setPoModalOrder(null)}
+          title="Create Purchase Request (Surat PO)"
+          subtitle={poModalOrder ? `For Order #${poModalOrder.orderNumber}` : ''}
+          maxWidth="max-w-2xl"
+        >
+          <form onSubmit={handleCreateOrderPoSubmit} className="space-y-4 text-xs">
+            <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] text-[#5C6058]">
+              Creates a Purchase Order in Surat Warehouse linked to{' '}
+              <strong className="text-[#183D32]">#{poModalOrder?.orderNumber}</strong> without modifying
+              Catalog Product Purchase Cost. When received in inventory, click{' '}
+              <strong className="text-[#183D32]">Allocate Product Quantity to Order</strong> in the Order
+              Details panel.
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-[#183D32] mb-1">Supplier *</label>
+                <select
+                  required
+                  value={poSupplierId}
+                  onChange={e => setPoSupplierId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-white border border-[#E9E4D9]"
+                >
+                  <option value="">Select Supplier...</option>
+                  {poSuppliers.map(s => (
+                    <option key={s.id} value={s.id}>
+                      {s.supplierName}
+                      {s.businessName && s.businessName !== s.supplierName ? ` (${s.businessName})` : ''}
+                    </option>
+                  ))}
+                </select>
+                {poSuppliers.length === 0 && (
+                  <p className="text-[10px] text-[#9E3D33] mt-1">
+                    No active suppliers found. Please add a supplier in Suppliers first.
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="block font-semibold text-[#183D32] mb-1">Purchase Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={poDate}
+                  onChange={e => setPoDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-white border border-[#E9E4D9]"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="font-semibold text-[#183D32]">Order Items Requiring Procurement</div>
+              <div className="space-y-2">
+                {poItemsDraft.map((it, idx) => (
+                  <div
+                    key={it.productId}
+                    className="grid sm:grid-cols-12 gap-2 items-center p-2.5 rounded-xl bg-[#FAF7EF] border border-[#E9E4D9]"
+                  >
+                    <div className="sm:col-span-5 min-w-0">
+                      <div className="font-semibold text-[#183D32] truncate">{it.productName}</div>
+                      <div className="text-[10px] text-[#6B6F66]">
+                        Order Need: {it.orderedQty} {it.unit} · In Stock: {it.currentStock} {it.unit}
+                      </div>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block text-[10px] text-[#6B6F66] mb-0.5">
+                        PO Qty ({it.unit}) *
+                      </label>
+                      <input
+                        type="number"
+                        min={0.01}
+                        step="any"
+                        required
+                        value={it.quantity}
+                        onChange={e => {
+                          const v = Math.max(0.01, Number(e.target.value) || 0);
+                          setPoItemsDraft(prev => prev.map((row, i) => (i === idx ? { ...row, quantity: v } : row)));
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#E9E4D9]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] text-[#6B6F66] mb-0.5">Cost / {it.unit} (₹) *</label>
+                      <input
+                        type="number"
+                        min={1}
+                        step="any"
+                        required
+                        value={it.purchasePrice}
+                        onChange={e => {
+                          const v = Math.max(1, Number(e.target.value) || 1);
+                          setPoItemsDraft(prev =>
+                            prev.map((row, i) => (i === idx ? { ...row, purchasePrice: v } : row))
+                          );
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#E9E4D9]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] text-[#6B6F66] mb-0.5">GST %</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={28}
+                        value={it.gstRate}
+                        onChange={e => {
+                          const v = Math.min(28, Math.max(0, Number(e.target.value) || 0));
+                          setPoItemsDraft(prev => prev.map((row, i) => (i === idx ? { ...row, gstRate: v } : row)));
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#E9E4D9]"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3 items-center">
+              <label className="flex items-center gap-2 cursor-pointer font-medium text-[#183D32]">
+                <input
+                  type="checkbox"
+                  checked={poReceiveImmediately}
+                  onChange={e => setPoReceiveImmediately(e.target.checked)}
+                  className="accent-[#183D32] rounded"
+                />
+                <span>Receive immediately into Surat Inventory (ready to allocate)</span>
+              </label>
+              <div>
+                <label className="block font-semibold text-[#183D32] mb-1">Payment Status</label>
+                <select
+                  value={poPaymentStatus}
+                  onChange={e => setPoPaymentStatus(e.target.value as 'pending' | 'paid')}
+                  className="w-full px-3 py-1.5 rounded-xl bg-white border border-[#E9E4D9]"
+                >
+                  <option value="pending">Pending Payables</option>
+                  <option value="paid">Paid Immediately</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-[#183D32] mb-1">PO Notes</label>
+              <input
+                type="text"
+                value={poNotes}
+                onChange={e => setPoNotes(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-white border border-[#E9E4D9]"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#E9E4D9]">
+              <button
+                type="button"
+                onClick={() => setPoModalOrder(null)}
+                className="px-4 py-2 rounded-xl border border-[#E9E4D9] bg-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submittingPo || !poSupplierId}
+                className="px-5 py-2 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {submittingPo ? 'Creating PO...' : 'Create Purchase Order'}
+              </button>
+            </div>
+          </form>
         </AdminModal>
       </div>
     </AdminLayout>

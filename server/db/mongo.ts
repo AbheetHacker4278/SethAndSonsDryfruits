@@ -565,6 +565,7 @@ function createModels(conn: Connection) {
       supplierId: { type: String, required: true, index: true },
       inventoryType: { type: String, enum: [...INVENTORY_TYPES], default: 'SURAT', index: true },
       relatedRequestId: { type: String, default: null, index: true },
+      relatedOrderNumber: { type: String, default: null, index: true },
       purchaseDate: { type: String, required: true, index: true },
       subtotal: { type: Number, default: 0 },
       gstAmount: { type: Number, default: 0 },
@@ -682,6 +683,13 @@ function createModels(conn: Connection) {
         index: true,
       },
       relatedRequestId: { type: String, default: null, index: true },
+      needsProcurement: { type: Boolean, default: false, index: true },
+      procurementAllocationStatus: {
+        type: String,
+        enum: ['NONE', 'AWAITING_PO', 'PO_CREATED', 'ALLOCATED'],
+        default: 'NONE',
+      },
+      linkedPurchaseIds: { type: [String], default: [] },
       paymentScreenshotUrl: { type: String, default: null },
       paymentReference: { type: String, default: null },
       estimatedDeliveryEstimate: { type: String, default: null },
@@ -733,6 +741,12 @@ function createModels(conn: Connection) {
       quantity: { type: Number, required: true },
       stockQuantity: { type: Number, default: null },
       subtotal: { type: Number, required: true },
+      allocationStatus: {
+        type: String,
+        enum: ['ALLOCATED', 'PENDING_PROCUREMENT'],
+        default: 'ALLOCATED',
+      },
+      allocatedQuantity: { type: Number, default: 0 },
     },
     baseOpts
   );
