@@ -366,4 +366,13 @@ describe('Royal Harvest Theme System, Fade Flow Transitions, Account Contrast & 
     expect(accountSrc).toContain('/assets/navbar-kashmir-botanical.jpg');
     expect(accountSrc).toContain('Patron Account Sanctuary');
   });
+
+  it('uses Users wording instead of Patron across Login and Register pages', () => {
+    const loginSrc = readFileSync(resolve(process.cwd(), 'src/pages/Login.tsx'), 'utf8');
+    const registerSrc = readFileSync(resolve(process.cwd(), 'src/pages/Register.tsx'), 'utf8');
+    expect(loginSrc).not.toMatch(/patron/i);
+    expect(registerSrc).not.toMatch(/patron/i);
+    expect(loginSrc).toContain('Users Sign In');
+    expect(registerSrc).toContain('Create Users Account');
+  });
 });

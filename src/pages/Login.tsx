@@ -92,10 +92,10 @@ export default function Login() {
             <div className="text-center mb-8">
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-[#dfc471]/15 to-[#b99225]/15 border border-[#dfc471]/40 text-[#dfc471] text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.22em] mb-3.5 shadow-[0_0_15px_rgba(223,196,113,0.12)]">
                 <Crown className="w-3.5 h-3.5 text-[#dfc471]" />
-                <span>Patron Portal • Seth &amp; Sons</span>
+                <span>Users Portal • Seth &amp; Sons</span>
               </div>
               <h1 className="font-serif text-3xl sm:text-4xl lg:text-5xl font-normal text-[#faf6f0] tracking-wide">
-                Patron Sign In
+                Users Sign In
               </h1>
               <p className="text-xs sm:text-sm text-[#d5c4b4] mt-2.5 max-w-md mx-auto leading-relaxed">
                 Access your verified orders, real-time Jammu courier tracking, and exclusive reserve privileges.
@@ -235,7 +235,7 @@ export default function Login() {
                 onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
                 className="text-[#dfc471] font-bold hover:text-[#f3dda2] underline underline-offset-4 decoration-[#dfc471]/50 hover:decoration-[#dfc471] transition-colors ml-1"
               >
-                Create A Patron Account
+                Create Users Account
               </Link>
             </div>
 
@@ -248,7 +248,7 @@ export default function Login() {
               <span>•</span>
               <span>Direct Jammu Harvests</span>
               <span>•</span>
-              <span>Verified Patron Network</span>
+              <span>Verified Users Network</span>
             </div>
           </div>
         </ScrollReveal>

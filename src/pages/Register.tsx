@@ -106,7 +106,7 @@ export default function Register() {
       return;
     }
     if (!acceptTerms) {
-      setError('Please accept the Terms & Conditions to create your patron account.');
+      setError('Please accept the Terms & Conditions to create your Users account.');
       return;
     }
 
@@ -163,7 +163,7 @@ export default function Register() {
               <div>
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-gradient-to-r from-[#dfc471]/15 to-[#b99225]/15 border border-[#dfc471]/40 text-[#dfc471] text-[10px] font-semibold uppercase tracking-[0.2em] mb-2.5 shadow-[0_0_15px_rgba(223,196,113,0.12)]">
                   <Crown className="w-3.5 h-3.5 text-[#dfc471]" />
-                  <span>Patron Registration • Seth &amp; Sons</span>
+                  <span>Users Registration • Seth &amp; Sons</span>
                 </div>
                 <h1 className="font-serif text-2xl sm:text-3xl lg:text-4xl font-normal text-[#faf6f0] tracking-wide">
                   Join The Royal Reserve
@@ -174,7 +174,7 @@ export default function Register() {
               </div>
 
               <div className="shrink-0 text-xs sm:text-sm text-[#d5c4b4]">
-                Already a patron?{' '}
+                Existing Users?{' '}
                 <Link
                   to="/login"
                   onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
@@ -214,7 +214,7 @@ export default function Register() {
                       </span>
                       <h2 className="text-xs font-bold uppercase tracking-wider text-[#dfc471] flex items-center gap-1.5">
                         <User className="w-3.5 h-3.5" />
-                        <span>Patron Identity &amp; Contact</span>
+                        <span>Users Identity &amp; Contact</span>
                       </h2>
                     </div>
 
@@ -486,7 +486,7 @@ export default function Register() {
 
               {/* BOTTOM HORIZONTAL BAR: Consents + Primary Action */}
               <div className="pt-4 border-t border-[#342419]/50 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-                {/* SECTION 4: Patron Consents */}
+                {/* SECTION 4: Users Consents */}
                 <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#FFFDF8]/45 dark:bg-[#160D09]/48 backdrop-blur-xs border border-[#38281d] hover:border-[#dfc471]/40 transition-colors cursor-pointer text-xs text-[#ede4dc]">
                     <input
@@ -521,7 +521,7 @@ export default function Register() {
                     className="w-full py-3.5 px-6 rounded-full text-xs sm:text-sm font-bold tracking-[0.16em] uppercase bg-gradient-to-r from-[#b99225] via-[#dfc471] to-[#b99225] text-[#0d0805] hover:brightness-110 active:scale-[0.99] shadow-[0_10px_30px_rgba(212,175,55,0.35)] transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 whitespace-nowrap"
                   >
                     <Sparkles className="w-4 h-4 shrink-0" />
-                    <span>{submitting ? 'Creating Account...' : 'Create Patron Account'}</span>
+                    <span>{submitting ? 'Creating Account...' : 'Create Users Account'}</span>
                     <ArrowRight className="w-4 h-4 shrink-0" />
                   </button>
                 </div>
@@ -537,7 +537,7 @@ export default function Register() {
               <span>•</span>
               <span>Direct Jammu Harvests</span>
               <span>•</span>
-              <span>Verified Patron Data Protection</span>
+              <span>Verified Users Data Protection</span>
             </div>
           </div>
         </ScrollReveal>
