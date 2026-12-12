@@ -14,6 +14,12 @@ import {
   Wand2,
 } from 'lucide-react';
 import { apiRequest, ApiError, apiUpload } from '../../services/api';
+import {
+  compressCanvaImageDataUrl,
+  formatBytesCompact,
+  MAX_CANVA_COMPRESSED_BYTES,
+  type CompressedCanvaImageResult,
+} from '../../utils/compressCanvaImage';
 import { AdminModal } from './AdminUI';
 
 export interface CanvaStatusState {
@@ -36,6 +42,7 @@ export interface CanvaGeneratedPreview {
   sourceAssetId: string;
   prompt: string;
   aspectRatio: 'square' | 'landscape' | 'portrait';
+  compression?: CompressedCanvaImageResult;
 }
 
 interface CanvaRedesignModalProps {
@@ -91,6 +98,7 @@ export default function CanvaRedesignModal({
   const [referencePreview, setReferencePreview] = useState<string | null>(null);
 
   const [generating, setGenerating] = useState(false);
+  const [compressing, setCompressing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [generated, setGenerated] = useState<CanvaGeneratedPreview | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -111,6 +119,7 @@ export default function CanvaRedesignModal({
     if (!open) return;
     setErrorMsg(null);
     setGenerated(null);
+    setCompressing(false);
     setUploadedSourceFile(null);
     setReferenceFile(null);
     setPrompt(
@@ -195,6 +204,8 @@ export default function CanvaRedesignModal({
       return;
     }
     setGenerating(true);
+    setCompressing(false);
+    setGenerated(null);
     setErrorMsg(null);
     try {
       const fd = new FormData();
@@ -212,20 +223,42 @@ export default function CanvaRedesignModal({
       }
 
       const res = await apiUpload<CanvaGeneratedPreview>('/api/admin/canva/redesign', fd);
-      setGenerated(res);
+      setGenerating(false);
+      setCompressing(true);
+
+      const compressed = await compressCanvaImageDataUrl(res.previewDataUrl);
+      setGenerated({
+        ...res,
+        previewDataUrl: compressed.dataUrl,
+        mimeType: compressed.mimeType,
+        width: compressed.width ?? res.width,
+        height: compressed.height ?? res.height,
+        compression: compressed,
+      });
     } catch (err) {
       setErrorMsg(
         err instanceof ApiError
+          ? err.message
+          : err instanceof Error
           ? err.message
           : 'Canva image redesign failed. Please verify your Canva connection and retry.'
       );
     } finally {
       setGenerating(false);
+      setCompressing(false);
     }
   };
 
   const handleSaveNewImage = async () => {
-    if (!generated) return;
+    if (!generated || compressing) return;
+    const compressedDataUrl = generated.compression?.dataUrl || generated.previewDataUrl;
+    if (
+      generated.compression &&
+      generated.compression.compressedBytes >= MAX_CANVA_COMPRESSED_BYTES
+    ) {
+      setErrorMsg('Compressed image must remain strictly under 1.5 MB before saving.');
+      return;
+    }
     setSaving(true);
     setErrorMsg(null);
     try {
@@ -235,8 +268,7 @@ export default function CanvaRedesignModal({
           {
             method: 'POST',
             body: {
-              imageDataUrl: generated.previewDataUrl,
-              canvaImageUrl: generated.canvaImageUrl,
+              imageDataUrl: compressedDataUrl,
               prompt: generated.prompt,
               canvaAssetId: generated.canvaAssetId,
             },
@@ -247,8 +279,7 @@ export default function CanvaRedesignModal({
         const res = await apiRequest<{ imageUrl: string }>('/api/admin/canva/persist-preview', {
           method: 'POST',
           body: {
-            imageDataUrl: generated.previewDataUrl,
-            canvaImageUrl: generated.canvaImageUrl,
+            imageDataUrl: compressedDataUrl,
             prompt: generated.prompt,
             canvaAssetId: generated.canvaAssetId,
           },
@@ -461,13 +492,18 @@ export default function CanvaRedesignModal({
 
               <button
                 type="submit"
-                disabled={generating || !status?.connected}
+                disabled={generating || compressing || !status?.connected}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer shadow-sm disabled:opacity-50"
               >
                 {generating ? (
                   <>
                     <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#C8A96B]" />
                     <span>Redesigning with Canva...</span>
+                  </>
+                ) : compressing ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#C8A96B]" />
+                    <span>Compressing (&lt; 1.5 MB)...</span>
                   </>
                 ) : (
                   <>
@@ -518,6 +554,13 @@ export default function CanvaRedesignModal({
                         Uploading source photo &amp; running Canva Craft AI...
                       </p>
                     </div>
+                  ) : compressing ? (
+                    <div className="text-center px-4 space-y-2">
+                      <RefreshCw className="w-6 h-6 animate-spin text-[#183D32] mx-auto" />
+                      <p className="text-[11px] text-[#5C6058]">
+                        Auto-compressing under 1.5 MB with Compressor.js...
+                      </p>
+                    </div>
                   ) : generated ? (
                     <img
                       src={generated.previewDataUrl || generated.canvaImageUrl}
@@ -528,11 +571,33 @@ export default function CanvaRedesignModal({
                     <div className="text-center px-4 space-y-1">
                       <Sparkles className="w-5 h-5 text-[#C8A96B] mx-auto" />
                       <p className="text-[11px] text-[#70746B]">
-                        Click &ldquo;Generate Redesign with Canva&rdquo; to preview the new image here.
+                        Click &ldquo;Generate Redesign with Canva&rdquo; to preview the compressed image here.
                       </p>
                     </div>
                   )}
                 </div>
+
+                {generated?.compression && !compressing && (
+                  <div className="mt-2.5 p-2.5 rounded-xl bg-white border border-[#B7DEC9] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1.5 text-[#183D32] font-semibold">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#245746] shrink-0" />
+                      <span>
+                        Compressed:{' '}
+                        {formatBytesCompact(generated.compression.compressedBytes)}
+                      </span>
+                      <span className="text-[10px] font-normal text-[#5C6058]">
+                        (from {formatBytesCompact(generated.compression.originalBytes)}
+                        {generated.compression.savedPercent > 0
+                          ? `, -${generated.compression.savedPercent}%`
+                          : ''}
+                        )
+                      </span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#E7F3EE] text-[#183D32]">
+                      Under 1.5 MB ✓
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -546,13 +611,15 @@ export default function CanvaRedesignModal({
               </button>
               <button
                 type="button"
-                disabled={!generated || saving}
+                disabled={!generated || compressing || saving}
                 onClick={handleSaveNewImage}
                 className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer shadow-sm disabled:opacity-40"
               >
                 <Save className="w-3.5 h-3.5 text-[#C8A96B]" />
                 <span>
-                  {saving
+                  {compressing
+                    ? 'Compressing...'
+                    : saving
                     ? 'Saving Image...'
                     : productId
                     ? 'Save & Display to Users'

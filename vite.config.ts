@@ -52,6 +52,8 @@ export default defineConfig(({ mode }) => {
           target: apiTarget,
           changeOrigin: true,
           xfwd: true,
+          timeout: 240_000,
+          proxyTimeout: 240_000,
         },
         '/uploads': {
           target: apiTarget,

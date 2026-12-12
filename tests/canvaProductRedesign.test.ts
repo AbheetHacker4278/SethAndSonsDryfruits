@@ -407,4 +407,60 @@ describe('Admin Products Canva Connect Integration — OAuth PKCE, Redesign & Sa
     expect(modalSrc).toContain('/canva-save');
     expect(modalSrc).toContain('Save & Display to Users');
   });
+
+  it('automatically retries transient Canva CDN timeout errors during image generation download', async () => {
+    const spyTransport = createSpyTransport();
+    const { fetchImpl: baseFetch } = createSpyCanvaFetch();
+    let cdnAttempts = 0;
+
+    const flakyCdnFetch: CanvaFetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === 'https://streaming.canva.com/gen-output/redesigned_makhana_2k.png') {
+        cdnAttempts += 1;
+        if (cdnAttempts === 1) {
+          throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+        }
+      }
+      return baseFetch(input, init);
+    };
+
+    instance = await createApp({
+      config: {
+        mongodbUri: `${mongod.getUri()}rh_canva_retry_${dbCounter}`,
+        nodeEnv: 'test',
+        isProduction: false,
+        canvaClientId: 'canva_client_id_test',
+        canvaClientSecret: 'canva_client_secret_test',
+        canvaRedirectUri: 'http://127.0.0.1:8000/api/admin/canva/callback',
+      },
+      emailTransport: spyTransport,
+      mediaStorage: createSpyMediaStorage(),
+      canvaFetch: flakyCdnFetch,
+      startQueueWorker: false,
+    });
+
+    const { agent, csrf } = await getCsrf(instance.app);
+    await loginAdminViaOtp(agent, csrf, spyTransport.sent);
+
+    const connectRes = await agent
+      .post('/api/admin/canva/connect-url')
+      .set('x-csrf-token', csrf)
+      .set('x-portal-scope', 'admin')
+      .send({});
+    await request(instance.app).get(
+      `/api/admin/canva/callback?code=code_retry&state=${encodeURIComponent(connectRes.body.state)}`
+    );
+
+    const res = await agent
+      .post('/api/admin/canva/redesign')
+      .set('x-csrf-token', csrf)
+      .set('x-portal-scope', 'admin')
+      .attach('image', TINY_PNG, 'source.png')
+      .field('prompt', 'Luxury marble tabletop')
+      .field('aspectRatio', 'square');
+
+    expect(res.status).toBe(200);
+    expect(cdnAttempts).toBe(2);
+    expect(res.body.previewDataUrl).toMatch(/^data:image\/png;base64,/);
+  }, 20_000);
 });

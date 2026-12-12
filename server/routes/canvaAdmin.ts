@@ -202,6 +202,8 @@ export function createAdminCanvaRouter(
     }
   );
 
+  const MAX_CANVA_SAVE_BYTES = 1_500_000;
+
   async function persistCanvaImageToStorage(
     imageDataUrl: string | undefined,
     canvaImageUrl: string | undefined,
@@ -212,6 +214,13 @@ export function createAdminCanvaRouter(
       throw new CanvaServiceError(400, 'CANVA_PREVIEW_MISSING', 'No generated Canva image provided to save.');
     }
     const { buffer, mimeType } = await canvaService.downloadGeneratedImage(candidate);
+    if (imageDataUrl && buffer.length > MAX_CANVA_SAVE_BYTES) {
+      throw new CanvaServiceError(
+        400,
+        'CANVA_IMAGE_TOO_LARGE',
+        'Generated Canva image must be compressed under 1.5 MB before applying to a product.'
+      );
+    }
     const ext = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
     const safeName = `${baseName.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || 'canva_product'}.${ext}`;
 

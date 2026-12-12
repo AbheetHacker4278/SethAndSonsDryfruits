@@ -12,7 +12,7 @@ const CANVA_TOKEN_SETTING_KEY = 'canva_oauth_token';
 const CANVA_USAGE_SETTING_KEY = 'canva_usage_metrics';
 const CANVA_PENDING_STATE_PREFIX = 'canva_oauth_pending_';
 const PENDING_STATE_TTL_MS = 10 * 60 * 1000;
-const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 
 export type CanvaFetch = typeof fetch;
 
@@ -232,6 +232,22 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+function isTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; message?: string; code?: string };
+  const msg = String(e.message || '').toLowerCase();
+  return (
+    e.name === 'TimeoutError' ||
+    e.name === 'AbortError' ||
+    e.code === 'ETIMEDOUT' ||
+    e.code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    e.code === 'UND_ERR_HEADERS_TIMEOUT' ||
+    e.code === 'UND_ERR_BODY_TIMEOUT' ||
+    msg.includes('aborted due to timeout') ||
+    msg.includes('timed out')
+  );
+}
+
 export function createCanvaService(
   db: MongoDatabase,
   config: AppConfig,
@@ -247,6 +263,38 @@ export function createCanvaService(
 
   function getBasicAuthHeader(): string {
     return `Basic ${Buffer.from(`${config.canvaClientId}:${config.canvaClientSecret}`).toString('base64')}`;
+  }
+
+  async function fetchWithTimeout(
+    url: string,
+    init: RequestInit,
+    optsFetch: { timeoutMs: number; retries?: number; stageCode: string; stageLabel: string }
+  ): Promise<Response> {
+    const attempts = 1 + Math.max(0, optsFetch.retries ?? 0);
+    let lastErr: unknown;
+    for (let i = 0; i < attempts; i += 1) {
+      try {
+        return await httpFetch(url, {
+          ...init,
+          signal: AbortSignal.timeout(optsFetch.timeoutMs),
+        });
+      } catch (err) {
+        lastErr = err;
+        if (i < attempts - 1 && (isTimeoutError(err) || err instanceof TypeError)) {
+          await sleep(400 * (i + 1));
+          continue;
+        }
+        break;
+      }
+    }
+    if (isTimeoutError(lastErr)) {
+      throw new CanvaServiceError(
+        504,
+        optsFetch.stageCode,
+        `Timed out while ${optsFetch.stageLabel} (${Math.round(optsFetch.timeoutMs / 1000)}s). Please retry.`
+      );
+    }
+    throw lastErr;
   }
 
   async function getStatus(): Promise<CanvaStatusSummary> {
@@ -327,14 +375,23 @@ export function createCanvaService(
   }
 
   async function exchangeToken(bodyParams: Record<string, string>) {
-    const tokenRes = await httpFetch(`${CANVA_API_BASE}/oauth/token`, {
-      method: 'POST',
-      headers: {
-        Authorization: getBasicAuthHeader(),
-        'Content-Type': 'application/x-www-form-urlencoded',
+    const tokenRes = await fetchWithTimeout(
+      `${CANVA_API_BASE}/oauth/token`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: getBasicAuthHeader(),
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams(bodyParams).toString(),
       },
-      body: new URLSearchParams(bodyParams).toString(),
-    });
+      {
+        timeoutMs: 30_000,
+        retries: 1,
+        stageCode: 'CANVA_TOKEN_TIMEOUT',
+        stageLabel: 'connecting to Canva OAuth server',
+      }
+    );
 
     const data = (await tokenRes.json().catch(() => ({}))) as {
       access_token?: string;
@@ -714,7 +771,16 @@ export function createCanvaService(
       throw new CanvaServiceError(400, 'CANVA_SOURCE_FORBIDDEN', 'Only public HTTPS product image URLs are allowed.');
     }
 
-    const res = await httpFetch(parsed.toString(), { signal: AbortSignal.timeout(20_000) });
+    const res = await fetchWithTimeout(
+      parsed.toString(),
+      {},
+      {
+        timeoutMs: 45_000,
+        retries: 1,
+        stageCode: 'CANVA_SOURCE_TIMEOUT',
+        stageLabel: 'downloading existing product image for Canva',
+      }
+    );
     if (!res.ok) {
       throw new CanvaServiceError(400, 'CANVA_SOURCE_FETCH_FAILED', `Could not fetch source image (${res.status}).`);
     }
@@ -722,7 +788,19 @@ export function createCanvaService(
     if (!mime.startsWith('image/')) {
       throw new CanvaServiceError(400, 'CANVA_SOURCE_NOT_IMAGE', 'Source URL did not return an image.');
     }
-    const buf = Buffer.from(await res.arrayBuffer());
+    let buf: Buffer;
+    try {
+      buf = Buffer.from(await res.arrayBuffer());
+    } catch (err) {
+      if (isTimeoutError(err)) {
+        throw new CanvaServiceError(
+          504,
+          'CANVA_SOURCE_TIMEOUT',
+          'Timed out reading product source image stream. Please retry or upload the image directly.'
+        );
+      }
+      throw err;
+    }
     if (buf.length === 0 || buf.length > MAX_IMAGE_BYTES) {
       throw new CanvaServiceError(400, 'CANVA_SOURCE_SIZE_INVALID', 'Source image size must be under 15 MB.');
     }
@@ -738,15 +816,24 @@ export function createCanvaService(
       name_base64: Buffer.from(filename, 'utf8').toString('base64'),
     });
 
-    const uploadRes = await httpFetch(`${CANVA_API_BASE}/asset-uploads`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/octet-stream',
-        'Asset-Upload-Metadata': metadataHeader,
+    const uploadRes = await fetchWithTimeout(
+      `${CANVA_API_BASE}/asset-uploads`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/octet-stream',
+          'Asset-Upload-Metadata': metadataHeader,
+        },
+        body: new Uint8Array(buffer),
       },
-      body: new Uint8Array(buffer),
-    });
+      {
+        timeoutMs: 60_000,
+        retries: 0,
+        stageCode: 'CANVA_ASSET_TIMEOUT',
+        stageLabel: 'uploading source image to Canva',
+      }
+    );
 
     const uploadData = (await uploadRes.json().catch(() => ({}))) as {
       job?: { id?: string; status?: string; asset?: { id?: string }; error?: { message?: string; code?: string } };
@@ -769,9 +856,18 @@ export function createCanvaService(
     const jobId = uploadData.job.id;
     for (let attempt = 0; attempt < maxPollAttempts; attempt += 1) {
       await sleep(Math.min(pollIntervalMs + attempt * 150, 4000));
-      const pollRes = await httpFetch(`${CANVA_API_BASE}/asset-uploads/${encodeURIComponent(jobId)}`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
+      const pollRes = await fetchWithTimeout(
+        `${CANVA_API_BASE}/asset-uploads/${encodeURIComponent(jobId)}`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        },
+        {
+          timeoutMs: 30_000,
+          retries: 1,
+          stageCode: 'CANVA_ASSET_TIMEOUT',
+          stageLabel: 'checking Canva asset upload status',
+        }
+      );
       const pollJson = (await pollRes.json().catch(() => ({}))) as typeof uploadData;
       if (!pollRes.ok) {
         throw new CanvaServiceError(
@@ -838,21 +934,30 @@ export function createCanvaService(
       imagesPayload.push({ type: 'asset', asset_id: refAssetId });
     }
 
-    const genRes = await httpFetch(`${CANVA_API_BASE}/image-generations`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
+    const genRes = await fetchWithTimeout(
+      `${CANVA_API_BASE}/image-generations`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          prompt: cleanPrompt,
+          model: 'craft_v1_2k',
+          images: imagesPayload,
+          aspect_ratio: aspectRatio,
+          asset_upload: { type: 'upload' },
+          idempotency_key: crypto.randomUUID(),
+        }),
       },
-      body: JSON.stringify({
-        prompt: cleanPrompt,
-        model: 'craft_v1_2k',
-        images: imagesPayload,
-        aspect_ratio: aspectRatio,
-        asset_upload: { type: 'upload' },
-        idempotency_key: crypto.randomUUID(),
-      }),
-    });
+      {
+        timeoutMs: 45_000,
+        retries: 0,
+        stageCode: 'CANVA_GENERATION_TIMEOUT',
+        stageLabel: 'starting Canva Craft 2K image generation',
+      }
+    );
 
     const genData = (await genRes.json().catch(() => ({}))) as {
       job?: {
@@ -902,9 +1007,18 @@ export function createCanvaService(
       let completed = false;
       for (let attempt = 0; attempt < maxPollAttempts; attempt += 1) {
         await sleep(Math.min(pollIntervalMs + attempt * 250, 4500));
-        const pollRes = await httpFetch(`${CANVA_API_BASE}/image-generations/${encodeURIComponent(jobId)}`, {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        });
+        const pollRes = await fetchWithTimeout(
+          `${CANVA_API_BASE}/image-generations/${encodeURIComponent(jobId)}`,
+          {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          },
+          {
+            timeoutMs: 30_000,
+            retries: 1,
+            stageCode: 'CANVA_GENERATION_TIMEOUT',
+            stageLabel: 'polling Canva generation job',
+          }
+        );
         const pollJson = (await pollRes.json().catch(() => ({}))) as typeof genData;
         if (!pollRes.ok) {
           throw new CanvaServiceError(
@@ -968,19 +1082,39 @@ export function createCanvaService(
       throw new CanvaServiceError(400, 'CANVA_SAVE_FORBIDDEN_URL', 'Only verified Canva image URLs can be saved.');
     }
 
-    const imgRes = await httpFetch(imageUrlOrDataUrl, { signal: AbortSignal.timeout(25_000) });
-    if (!imgRes.ok) {
-      throw new CanvaServiceError(502, 'CANVA_DOWNLOAD_FAILED', `Could not download Canva image (${imgRes.status}).`);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const imgRes = await httpFetch(imageUrlOrDataUrl, {
+          signal: AbortSignal.timeout(90_000),
+        });
+        if (!imgRes.ok) {
+          throw new CanvaServiceError(502, 'CANVA_DOWNLOAD_FAILED', `Could not download Canva image (${imgRes.status}).`);
+        }
+        const mimeType = (imgRes.headers.get('content-type') || 'image/png').split(';')[0].trim().toLowerCase();
+        if (!mimeType.startsWith('image/')) {
+          throw new CanvaServiceError(502, 'CANVA_INVALID_MIME', 'Canva download did not return an image.');
+        }
+        const buffer = Buffer.from(await imgRes.arrayBuffer());
+        if (buffer.length === 0 || buffer.length > MAX_IMAGE_BYTES) {
+          throw new CanvaServiceError(400, 'CANVA_SAVE_INVALID_SIZE', 'Downloaded Canva image exceeded 25 MB.');
+        }
+        return { buffer, mimeType };
+      } catch (err) {
+        if (attempt === 0 && (isTimeoutError(err) || err instanceof TypeError)) {
+          await sleep(500);
+          continue;
+        }
+        if (isTimeoutError(err)) {
+          throw new CanvaServiceError(
+            504,
+            'CANVA_DOWNLOAD_TIMEOUT',
+            'Timed out downloading generated 2K image from Canva CDN after 90s. Please retry.'
+          );
+        }
+        throw err;
+      }
     }
-    const mimeType = (imgRes.headers.get('content-type') || 'image/png').split(';')[0].trim().toLowerCase();
-    if (!mimeType.startsWith('image/')) {
-      throw new CanvaServiceError(502, 'CANVA_INVALID_MIME', 'Canva download did not return an image.');
-    }
-    const buffer = Buffer.from(await imgRes.arrayBuffer());
-    if (buffer.length === 0 || buffer.length > MAX_IMAGE_BYTES) {
-      throw new CanvaServiceError(400, 'CANVA_SAVE_INVALID_SIZE', 'Downloaded Canva image exceeded 15 MB.');
-    }
-    return { buffer, mimeType };
+    throw new CanvaServiceError(504, 'CANVA_DOWNLOAD_TIMEOUT', 'Failed downloading Canva generated image.');
   }
 
   return {

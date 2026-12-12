@@ -65,6 +65,8 @@ async function main() {
         `[Seth And Sons Application] Listening on port ${config.port} (env=${config.nodeEnv})`
       );
     });
+    mainServer.requestTimeout = 240_000;
+    mainServer.headersTimeout = 65_000;
     servers.push(mainServer);
 
     // Only start a separate admin listener in production if ADMIN_PORT is explicitly set and distinct
@@ -74,6 +76,8 @@ async function main() {
         const adminServer = http.createServer(requestListener).listen(config.adminPort, '0.0.0.0', () => {
           console.log(`[Seth And Sons Admin Portal] Listening on http://localhost:${config.adminPort}`);
         });
+        adminServer.requestTimeout = 240_000;
+        adminServer.headersTimeout = 65_000;
         servers.push(adminServer);
       } catch (err) {
         console.warn('[Seth And Sons Admin Portal] Could not bind separate admin port:', err);
@@ -85,6 +89,8 @@ async function main() {
         `[Seth And Sons API] Listening on http://localhost:${config.apiPort} (Storefront=${config.appUrl}, Admin=${config.adminUrl}) — connecting to database...`
       );
     });
+    apiServer.requestTimeout = 240_000;
+    apiServer.headersTimeout = 65_000;
     servers.push(apiServer);
   }
 

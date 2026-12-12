@@ -663,10 +663,14 @@ export async function apiUpload<T = any>(path: string, formData: FormData): Prom
     setMemoryCsrfToken(serverCsrf);
   }
 
-  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
   if (!res.ok) {
     notifyUnauthorizedIfProtected(path, res.status);
-    throw new ApiError(data.error || `Upload failed (${res.status})`, res.status);
+    const defaultMsg =
+      res.status === 502 || res.status === 503 || res.status === 504
+        ? `Request timed out or upstream service unavailable (${res.status}). Please retry.`
+        : `Upload failed (${res.status})`;
+    throw new ApiError(data.error || defaultMsg, res.status, data.code);
   }
   return data as T;
 }
