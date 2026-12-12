@@ -17,9 +17,30 @@ export interface MediaConnectionStatus {
   detail: string;
 }
 
+export interface CloudinaryUsageMetrics {
+  ok: boolean;
+  configured: boolean;
+  cloudName: string | null;
+  plan: string | null;
+  lastUpdated: string | null;
+  creditsUsed: number | null;
+  creditsLimit: number | null;
+  creditsUsedPercent: number | null;
+  storageBytes: number | null;
+  storageCreditsUsage: number | null;
+  bandwidthBytes: number | null;
+  bandwidthCreditsUsage: number | null;
+  transformationsCount: number | null;
+  transformationsCreditsUsage: number | null;
+  requests: number | null;
+  resources: number | null;
+  error?: string;
+}
+
 export interface MediaStorageService {
   isConfigured(): boolean;
   verifyConnection?(): Promise<MediaConnectionStatus>;
+  getUsageMetrics?(): Promise<CloudinaryUsageMetrics>;
   uploadBuffer(opts: {
     buffer: Buffer;
     filename: string;
@@ -116,6 +137,115 @@ export function createCloudinaryStorage(config: AppConfig): MediaStorageService 
           configured: true,
           latencyMs: Date.now() - started,
           detail: err instanceof Error ? err.message : 'Cloudinary connection check failed.',
+        };
+      }
+    },
+
+    async getUsageMetrics(): Promise<CloudinaryUsageMetrics> {
+      if (!creds) {
+        return {
+          ok: false,
+          configured: false,
+          cloudName: null,
+          plan: null,
+          lastUpdated: null,
+          creditsUsed: null,
+          creditsLimit: null,
+          creditsUsedPercent: null,
+          storageBytes: null,
+          storageCreditsUsage: null,
+          bandwidthBytes: null,
+          bandwidthCreditsUsage: null,
+          transformationsCount: null,
+          transformationsCreditsUsage: null,
+          requests: null,
+          resources: null,
+          error: 'Cloudinary credentials are not configured.',
+        };
+      }
+      try {
+        cloudinary.config({
+          cloud_name: creds.cloudName,
+          api_key: creds.apiKey,
+          api_secret: creds.apiSecret,
+          secure: true,
+        });
+        const raw = (await Promise.race([
+          cloudinary.api.usage(),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Cloudinary usage lookup timed out')), 4500)
+          ),
+        ])) as Record<string, any>;
+
+        const creditsObj = (raw?.credits || {}) as {
+          usage?: number;
+          limit?: number;
+          used_percent?: number;
+        };
+        const storageObj = (raw?.storage || {}) as { usage?: number; credits_usage?: number };
+        const bandwidthObj = (raw?.bandwidth || {}) as { usage?: number; credits_usage?: number };
+        const transformationsObj = (raw?.transformations || {}) as {
+          usage?: number;
+          credits_usage?: number;
+        };
+
+        const creditsUsed =
+          typeof creditsObj.usage === 'number' ? Number(creditsObj.usage.toFixed(2)) : null;
+        const creditsLimit = typeof creditsObj.limit === 'number' ? creditsObj.limit : null;
+        const creditsUsedPercent =
+          typeof creditsObj.used_percent === 'number'
+            ? Number(creditsObj.used_percent.toFixed(2))
+            : creditsUsed != null && creditsLimit && creditsLimit > 0
+            ? Number(((creditsUsed / creditsLimit) * 100).toFixed(2))
+            : null;
+
+        return {
+          ok: true,
+          configured: true,
+          cloudName: creds.cloudName,
+          plan: typeof raw?.plan === 'string' ? raw.plan : null,
+          lastUpdated: typeof raw?.last_updated === 'string' ? raw.last_updated : null,
+          creditsUsed,
+          creditsLimit,
+          creditsUsedPercent,
+          storageBytes: typeof storageObj.usage === 'number' ? storageObj.usage : null,
+          storageCreditsUsage:
+            typeof storageObj.credits_usage === 'number'
+              ? Number(storageObj.credits_usage.toFixed(2))
+              : null,
+          bandwidthBytes: typeof bandwidthObj.usage === 'number' ? bandwidthObj.usage : null,
+          bandwidthCreditsUsage:
+            typeof bandwidthObj.credits_usage === 'number'
+              ? Number(bandwidthObj.credits_usage.toFixed(2))
+              : null,
+          transformationsCount:
+            typeof transformationsObj.usage === 'number' ? transformationsObj.usage : null,
+          transformationsCreditsUsage:
+            typeof transformationsObj.credits_usage === 'number'
+              ? Number(transformationsObj.credits_usage.toFixed(2))
+              : null,
+          requests: typeof raw?.requests === 'number' ? raw.requests : null,
+          resources: typeof raw?.resources === 'number' ? raw.resources : null,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          configured: true,
+          cloudName: creds.cloudName,
+          plan: null,
+          lastUpdated: null,
+          creditsUsed: null,
+          creditsLimit: null,
+          creditsUsedPercent: null,
+          storageBytes: null,
+          storageCreditsUsage: null,
+          bandwidthBytes: null,
+          bandwidthCreditsUsage: null,
+          transformationsCount: null,
+          transformationsCreditsUsage: null,
+          requests: null,
+          resources: null,
+          error: err instanceof Error ? err.message : 'Unable to fetch Cloudinary usage.',
         };
       }
     },

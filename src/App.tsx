@@ -67,6 +67,7 @@ const AdminReports = lazy(() => import('./pages/admin/AdminReports'));
 const AdminStaff = lazy(() => import('./pages/admin/AdminStaff'));
 const AdminWebsiteSettings = lazy(() => import('./pages/admin/AdminWebsiteSettings'));
 const AdminBusinessSettings = lazy(() => import('./pages/admin/AdminBusinessSettings'));
+const AdminConnectedApps = lazy(() => import('./pages/admin/AdminConnectedApps'));
 const AdminCommunications = lazy(() => import('./pages/admin/AdminCommunications'));
 const AdminMarketing = lazy(() => import('./pages/admin/AdminMarketing'));
 const AdminSupport = lazy(() => import('./pages/admin/AdminSupport'));
@@ -865,6 +866,14 @@ function AppRoutes() {
                   element={
                     <AdminRoute permission="settings">
                       <AdminBusinessSettings />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/connected-apps"
+                  element={
+                    <AdminRoute permission="settings">
+                      <AdminConnectedApps />
                     </AdminRoute>
                   }
                 />

@@ -1,0 +1,568 @@
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ExternalLink,
+  ImagePlus,
+  Layers,
+  Link2,
+  RefreshCw,
+  Save,
+  Sparkles,
+  Unplug,
+  Upload,
+  Wand2,
+} from 'lucide-react';
+import { apiRequest, ApiError, apiUpload } from '../../services/api';
+import { AdminModal } from './AdminUI';
+
+export interface CanvaStatusState {
+  configured: boolean;
+  connected: boolean;
+  redirectUri: string;
+  scope: string | null;
+  connectedAt: string | null;
+  expiresAt: string | null;
+  requiredEnvVars: string[];
+}
+
+export interface CanvaGeneratedPreview {
+  canvaImageUrl: string;
+  previewDataUrl: string;
+  mimeType: string;
+  width: number | null;
+  height: number | null;
+  canvaAssetId: string | null;
+  sourceAssetId: string;
+  prompt: string;
+  aspectRatio: 'square' | 'landscape' | 'portrait';
+}
+
+interface CanvaRedesignModalProps {
+  open: boolean;
+  onClose: () => void;
+  productId?: string | null;
+  productName?: string;
+  existingImageUrl: string;
+  onSaved: (payload: { imageUrl: string; product?: any }) => Promise<void> | void;
+}
+
+const LUXURY_PROMPT_PRESETS = [
+  {
+    label: 'Brass Bowl Studio',
+    prompt:
+      'Place this exact dry-fruit product inside a hand-hammered antique brass bowl resting on warm cream travertine stone, surrounded by subtle saffron threads and golden morning studio lighting, sharp luxury food photography.',
+  },
+  {
+    label: 'Alabaster & Heritage Gold',
+    prompt:
+      'Keep the exact product texture and color natural, studio macro food photograph on matte alabaster marble surface with soft natural shadows, warm champagne rim lighting, clean minimalist royal presentation.',
+  },
+  {
+    label: 'Kashmir Botanical',
+    prompt:
+      'Editorial product photography preserving the exact dry fruit kernels from the source photo in a dark walnut wooden tray accented with purple Kashmiri crocus petals and deodar pine sprigs on soft ivory background.',
+  },
+  {
+    label: 'Clean E-Commerce White',
+    prompt:
+      'Studio product packshot keeping the exact product kernels and details sharp and authentic on pure soft off-white porcelain backdrop with balanced natural daylight shadows.',
+  },
+];
+
+export default function CanvaRedesignModal({
+  open,
+  onClose,
+  productId,
+  productName,
+  existingImageUrl,
+  onSaved,
+}: CanvaRedesignModalProps) {
+  const [status, setStatus] = useState<CanvaStatusState | null>(null);
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+
+  const [prompt, setPrompt] = useState('');
+  const [aspectRatio, setAspectRatio] = useState<'square' | 'landscape' | 'portrait'>('square');
+  const [uploadedSourceFile, setUploadedSourceFile] = useState<File | null>(null);
+  const [uploadedSourcePreview, setUploadedSourcePreview] = useState<string | null>(null);
+  const [referenceFile, setReferenceFile] = useState<File | null>(null);
+  const [referencePreview, setReferencePreview] = useState<string | null>(null);
+
+  const [generating, setGenerating] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [generated, setGenerated] = useState<CanvaGeneratedPreview | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadCanvaStatus = async () => {
+    setStatusLoading(true);
+    try {
+      const res = await apiRequest<CanvaStatusState>('/api/admin/canva/status');
+      setStatus(res);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : 'Unable to check Canva connection status.');
+    } finally {
+      setStatusLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    setErrorMsg(null);
+    setGenerated(null);
+    setUploadedSourceFile(null);
+    setReferenceFile(null);
+    setPrompt(
+      productName
+        ? `Luxury editorial food photography of ${productName}, keeping the exact kernels natural inside a warm artisanal brass or ceramic bowl on soft cream stone with natural studio lighting.`
+        : ''
+    );
+    void loadCanvaStatus();
+  }, [open, productId, productName, existingImageUrl]);
+
+  useEffect(() => {
+    if (!uploadedSourceFile) {
+      setUploadedSourcePreview(null);
+      return;
+    }
+    const objUrl = URL.createObjectURL(uploadedSourceFile);
+    setUploadedSourcePreview(objUrl);
+    return () => URL.revokeObjectURL(objUrl);
+  }, [uploadedSourceFile]);
+
+  useEffect(() => {
+    if (!referenceFile) {
+      setReferencePreview(null);
+      return;
+    }
+    const objUrl = URL.createObjectURL(referenceFile);
+    setReferencePreview(objUrl);
+    return () => URL.revokeObjectURL(objUrl);
+  }, [referenceFile]);
+
+  const handleConnectCanva = async () => {
+    setConnecting(true);
+    setErrorMsg(null);
+    try {
+      const res = await apiRequest<{ authorizeUrl: string }>('/api/admin/canva/connect-url', {
+        method: 'POST',
+        body: {
+          returnOrigin: typeof window !== 'undefined' ? window.location.origin : '',
+          returnPath: '/admin/products',
+        },
+      });
+      if (res.authorizeUrl) {
+        window.location.href = res.authorizeUrl;
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : 'Failed to initiate Canva OAuth login.');
+      setConnecting(false);
+    }
+  };
+
+  const handleDisconnectCanva = async () => {
+    setDisconnecting(true);
+    setErrorMsg(null);
+    try {
+      await apiRequest('/api/admin/canva/disconnect', { method: 'POST' });
+      await loadCanvaStatus();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : 'Could not disconnect Canva account.');
+    } finally {
+      setDisconnecting(false);
+    }
+  };
+
+  const handleSourceFileSelect = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadedSourceFile(file);
+    e.target.value = '';
+  };
+
+  const handleReferenceFileSelect = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setReferenceFile(file);
+    e.target.value = '';
+  };
+
+  const handleGenerateRedesign = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!prompt.trim()) {
+      setErrorMsg('Please enter a redesign prompt before generating.');
+      return;
+    }
+    setGenerating(true);
+    setErrorMsg(null);
+    try {
+      const fd = new FormData();
+      fd.append('prompt', prompt.trim());
+      fd.append('aspectRatio', aspectRatio);
+      if (productId) fd.append('productId', productId);
+      if (!uploadedSourceFile && existingImageUrl) {
+        fd.append('sourceImageUrl', existingImageUrl);
+      }
+      if (uploadedSourceFile) {
+        fd.append('image', uploadedSourceFile);
+      }
+      if (referenceFile) {
+        fd.append('referenceImage', referenceFile);
+      }
+
+      const res = await apiUpload<CanvaGeneratedPreview>('/api/admin/canva/redesign', fd);
+      setGenerated(res);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.message
+          : 'Canva image redesign failed. Please verify your Canva connection and retry.'
+      );
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleSaveNewImage = async () => {
+    if (!generated) return;
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      if (productId) {
+        const res = await apiRequest<{ imageUrl: string; product: any }>(
+          `/api/admin/erp/products/${encodeURIComponent(productId)}/canva-save`,
+          {
+            method: 'POST',
+            body: {
+              imageDataUrl: generated.previewDataUrl,
+              canvaImageUrl: generated.canvaImageUrl,
+              prompt: generated.prompt,
+              canvaAssetId: generated.canvaAssetId,
+            },
+          }
+        );
+        await onSaved({ imageUrl: res.imageUrl, product: res.product });
+      } else {
+        const res = await apiRequest<{ imageUrl: string }>('/api/admin/canva/persist-preview', {
+          method: 'POST',
+          body: {
+            imageDataUrl: generated.previewDataUrl,
+            canvaImageUrl: generated.canvaImageUrl,
+            prompt: generated.prompt,
+            canvaAssetId: generated.canvaAssetId,
+          },
+        });
+        await onSaved({ imageUrl: res.imageUrl });
+      }
+      onClose();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.message
+          : 'Could not save redesigned Canva image. Please try again.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const activeSourcePreview = uploadedSourcePreview || existingImageUrl;
+
+  return (
+    <AdminModal
+      open={open}
+      onClose={onClose}
+      title="Redesign Product Image with Canva"
+      subtitle={
+        productName
+          ? `Canva AI Craft Studio • ${productName}`
+          : 'Upload or use an existing product photo and redesign it with Canva.'
+      }
+      maxWidth="max-w-4xl"
+    >
+      <div className="space-y-4 text-xs">
+        {/* Canva Connection Status Bar */}
+        <div className="p-3.5 rounded-2xl bg-[#F8F6F0] border border-[#E9E4D9] flex flex-wrap items-center justify-between gap-3">
+          {statusLoading ? (
+            <span className="text-[#5C6058] flex items-center gap-2">
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#183D32]" />
+              Checking Canva Connect status...
+            </span>
+          ) : !status?.configured ? (
+            <div className="space-y-1.5 w-full">
+              <div className="flex items-center gap-2 font-semibold text-amber-900">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Canva Connect API Credentials Required</span>
+              </div>
+              <p className="text-[11px] text-[#5C6058] leading-relaxed">
+                Add <code className="px-1.5 py-0.5 rounded bg-white border border-[#E9E4D9]">CANVA_CLIENT_ID</code>,{' '}
+                <code className="px-1.5 py-0.5 rounded bg-white border border-[#E9E4D9]">CANVA_CLIENT_SECRET</code>, and
+                register this Redirect URI in your{' '}
+                <a
+                  href="https://www.canva.dev/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#183D32] font-semibold underline inline-flex items-center gap-0.5"
+                >
+                  Canva Developer Portal <ExternalLink className="w-3 h-3" />
+                </a>
+                :
+              </p>
+              <div className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E9E4D9] font-mono text-[11px] text-[#183D32] select-all">
+                {status?.redirectUri || 'http://127.0.0.1:8000/api/admin/canva/callback'}
+              </div>
+            </div>
+          ) : status.connected ? (
+            <>
+              <div className="flex items-center gap-2 text-emerald-900 font-semibold">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Canva Account Connected</span>
+                {status.scope && (
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-800">
+                    {status.scope}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleDisconnectCanva}
+                disabled={disconnecting}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#FCECEB] text-[#8F352B] border border-[#E9E4D9] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <Unplug className="w-3.5 h-3.5" />
+                <span>{disconnecting ? 'Disconnecting...' : 'Disconnect Canva'}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="space-y-0.5">
+                <div className="font-semibold text-[#183D32] flex items-center gap-1.5">
+                  <Link2 className="w-4 h-4 text-[#C8A96B]" />
+                  <span>Connect Your Canva Account</span>
+                </div>
+                <p className="text-[11px] text-[#5C6058]">
+                  Authorize Canva once with PKCE (`asset:read asset:write`) to upload and redesign product photos.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleConnectCanva}
+                disabled={connecting}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer shadow-xs disabled:opacity-50"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#C8A96B]" />
+                <span>{connecting ? 'Redirecting to Canva...' : 'Connect Canva Account'}</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-[#FCECEB] border border-[#F2C3BE] text-[#9B372D] flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleGenerateRedesign} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left: Prompt, Upload Overrides & Generate Controls */}
+          <div className="lg:col-span-7 space-y-4">
+            {/* Source Image Selector / Upload */}
+            <div className="p-3.5 rounded-2xl bg-[#FDFBF7] border border-[#E9E4D9] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[#183D32]">
+                  1. Base Image (Existing Product Photo or Custom Upload)
+                </span>
+                {uploadedSourceFile && (
+                  <button
+                    type="button"
+                    onClick={() => setUploadedSourceFile(null)}
+                    className="text-[11px] text-[#8F352B] hover:underline cursor-pointer"
+                  >
+                    Use existing product image
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-[#F8F6F0] border border-[#E9E4D9] text-[#183D32] font-semibold cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-[#245746]" />
+                  <span>{uploadedSourceFile ? `Uploaded: ${uploadedSourceFile.name}` : 'Upload Different Base Photo'}</span>
+                  <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleSourceFileSelect} />
+                </label>
+
+                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-[#F8F6F0] border border-[#E9E4D9] text-[#5C6058] font-medium cursor-pointer">
+                  <ImagePlus className="w-3.5 h-3.5 text-[#C8A96B]" />
+                  <span>{referenceFile ? `Style Ref: ${referenceFile.name}` : '+ Optional Style Reference'}</span>
+                  <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleReferenceFileSelect} />
+                </label>
+                {referencePreview && (
+                  <img
+                    src={referencePreview}
+                    alt="Style reference"
+                    className="w-9 h-9 rounded-lg object-cover border border-[#E9E4D9]"
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Prompt Input + Presets */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="font-semibold text-[#183D32]">2. Redesign Prompt *</label>
+                <span className="text-[10px] text-[#70746B]">Model: Canva Craft (`craft_v1_2k`)</span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {LUXURY_PROMPT_PRESETS.map(preset => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setPrompt(preset.prompt)}
+                    className="px-2.5 py-1 rounded-full bg-[#F4F1EA] hover:bg-[#E7E1D3] border border-[#E4DFD5] text-[#183D32] font-medium text-[11px] cursor-pointer transition-colors"
+                  >
+                    + {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <textarea
+                rows={4}
+                required
+                value={prompt}
+                onChange={e => setPrompt(e.target.value)}
+                placeholder="Describe how Canva should redesign the background, bowl, lighting, or presentation while preserving your product..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] text-xs leading-relaxed focus:outline-none focus:border-[#183D32]"
+              />
+            </div>
+
+            {/* Aspect Ratio Selector & Generate Button */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-[#5C6058] mr-1 flex items-center gap-1">
+                  <Layers className="w-3.5 h-3.5" /> Aspect:
+                </span>
+                {(['square', 'landscape', 'portrait'] as const).map(ratio => (
+                  <button
+                    key={ratio}
+                    type="button"
+                    onClick={() => setAspectRatio(ratio)}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold capitalize border cursor-pointer transition-colors ${
+                      aspectRatio === ratio
+                        ? 'bg-[#183D32] text-white border-[#183D32]'
+                        : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:border-[#C8A96B]'
+                    }`}
+                  >
+                    {ratio}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="submit"
+                disabled={generating || !status?.connected}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer shadow-sm disabled:opacity-50"
+              >
+                {generating ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#C8A96B]" />
+                    <span>Redesigning with Canva...</span>
+                  </>
+                ) : (
+                  <>
+                    <Wand2 className="w-3.5 h-3.5 text-[#C8A96B]" />
+                    <span>{generated ? 'Regenerate with Canva' : 'Generate Redesign with Canva'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Right: Before vs New Canva Preview & Save Action */}
+          <div className="lg:col-span-5 flex flex-col justify-between gap-3 p-4 rounded-2xl bg-[#F8F6F0] border border-[#E9E4D9]">
+            <div className="grid grid-cols-2 lg:grid-cols-1 gap-3">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#70746B] mb-1">
+                  Source Image
+                </div>
+                <div className="aspect-video lg:aspect-[16/10] w-full rounded-xl overflow-hidden bg-white border border-[#E9E4D9] flex items-center justify-center">
+                  {activeSourcePreview ? (
+                    <img
+                      src={activeSourcePreview}
+                      alt="Source product"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-[11px] text-[#888B83]">No source image</span>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#183D32]">
+                    New Canva Redesign Preview
+                  </span>
+                  {generated?.width && generated?.height && (
+                    <span className="text-[10px] font-mono text-[#70746B]">
+                      {generated.width}×{generated.height}
+                    </span>
+                  )}
+                </div>
+                <div className="aspect-square w-full rounded-xl overflow-hidden bg-white border-2 border-dashed border-[#C8A96B]/60 flex items-center justify-center">
+                  {generating ? (
+                    <div className="text-center px-4 space-y-2">
+                      <RefreshCw className="w-6 h-6 animate-spin text-[#183D32] mx-auto" />
+                      <p className="text-[11px] text-[#5C6058]">
+                        Uploading source photo &amp; running Canva Craft AI...
+                      </p>
+                    </div>
+                  ) : generated ? (
+                    <img
+                      src={generated.previewDataUrl || generated.canvaImageUrl}
+                      alt="Redesigned product preview"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="text-center px-4 space-y-1">
+                      <Sparkles className="w-5 h-5 text-[#C8A96B] mx-auto" />
+                      <p className="text-[11px] text-[#70746B]">
+                        Click &ldquo;Generate Redesign with Canva&rdquo; to preview the new image here.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E9E4D9]">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl border border-[#E9E4D9] bg-white hover:bg-[#FAF8F4] text-[#5C6058] font-medium cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={!generated || saving}
+                onClick={handleSaveNewImage}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer shadow-sm disabled:opacity-40"
+              >
+                <Save className="w-3.5 h-3.5 text-[#C8A96B]" />
+                <span>
+                  {saving
+                    ? 'Saving Image...'
+                    : productId
+                    ? 'Save & Display to Users'
+                    : 'Use This New Image'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </AdminModal>
+  );
+}

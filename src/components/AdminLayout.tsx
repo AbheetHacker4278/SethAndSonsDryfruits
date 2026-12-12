@@ -40,6 +40,7 @@ import {
   CheckCheck,
   Clock,
   Trash2,
+  Plug,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../services/api';
@@ -77,6 +78,7 @@ const NAV_ITEMS: AdminNavItem[] = [
   { to: '/admin/staff', label: 'Staff Management', icon: UserCog, superAdminOnly: true },
   { to: '/admin/settings/website', label: 'Website Settings', icon: Globe, perm: 'settings' },
   { to: '/admin/settings/business', label: 'Business Settings', icon: Building2, perm: 'settings' },
+  { to: '/admin/connected-apps', label: 'Connected Apps & Credits', icon: Plug, perm: 'settings' },
 ];
 
 export default function AdminLayout({

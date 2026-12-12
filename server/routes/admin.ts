@@ -18,6 +18,8 @@ import {
   restoreNonSuratStockAtomic,
 } from '../services/dualInventoryService.ts';
 import { MediaStorageService } from '../services/cloudinaryService.ts';
+import { createCanvaService, type CanvaFetch, type CanvaService } from '../services/canvaService.ts';
+import { createConnectedAppsService } from '../services/connectedAppsService.ts';
 import { EmailTransport } from '../services/emailProvider.ts';
 import { EmailQueueService } from '../services/emailQueue.ts';
 import { CustomerRecord, EmailService, OrderEmailRecord, ShipmentRecord } from '../services/emailService.ts';
@@ -86,9 +88,21 @@ export function createAdminRouter(
   transport: EmailTransport,
   queue: EmailQueueService,
   emailService: EmailService,
-  mediaStorage: MediaStorageService
+  mediaStorage: MediaStorageService,
+  injectedCanvaService?: CanvaService,
+  connectedAppsFetch?: CanvaFetch
 ) {
   const router = Router();
+  const canvaService = injectedCanvaService || createCanvaService(db, _config);
+  const connectedAppsService = createConnectedAppsService({
+    db,
+    config: _config,
+    canvaService,
+    mediaStorage,
+    transport,
+    queue,
+    fetchImpl: connectedAppsFetch,
+  });
   router.use(requireAuth, requireAdmin);
   router.use('/overview', requirePermission('dashboard'));
   router.use('/orders', requirePermission('orders'));
@@ -2564,6 +2578,48 @@ export function createAdminRouter(
     res.json({
       message: `Campaign cancelled (${cancelledJobs} queued email job(s) aborted).`,
       campaign: updated,
+    });
+  });
+
+  const canvaBudgetSchema = z.object({
+    monthlyBudgetLimit: z
+      .number()
+      .int()
+      .min(1, 'Budget must be at least 1 credit.')
+      .max(100_000, 'Budget cannot exceed 100,000 credits.')
+      .nullable(),
+  });
+
+  router.get('/connected-apps', requirePermission('settings'), async (_req, res) => {
+    const report = await connectedAppsService.getReport();
+    res.json(report);
+  });
+
+  router.post('/connected-apps/canva-budget', requirePermission('settings'), async (req, res) => {
+    const parsed = canvaBudgetSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid Canva credit budget.' });
+      return;
+    }
+
+    const updatedUsage = await canvaService.setMonthlyBudgetLimit(parsed.data.monthlyBudgetLimit);
+    await logAudit(db, {
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: 'canva_budget_updated',
+      entityType: 'integration',
+      entityId: 'canva',
+      details: { monthlyBudgetLimit: updatedUsage.monthlyBudgetLimit },
+      ipAddress: req.ip || '',
+    });
+
+    const report = await connectedAppsService.getReport();
+    res.json({
+      message:
+        updatedUsage.monthlyBudgetLimit != null
+          ? `Monthly Canva credit allowance set to ${updatedUsage.monthlyBudgetLimit}.`
+          : 'Monthly Canva credit allowance cleared.',
+      report,
     });
   });
 

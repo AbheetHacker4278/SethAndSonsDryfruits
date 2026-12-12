@@ -16,8 +16,10 @@ import {
   CheckCircle2,
   AlertTriangle,
   Warehouse,
+  Wand2,
 } from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
+import CanvaRedesignModal from '../../components/admin/CanvaRedesignModal';
 import {
   AdminCard,
   AdminModal,
@@ -115,6 +117,12 @@ export default function AdminProducts() {
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [viewProduct, setViewProduct] = useState<any | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
+  const [canvaTarget, setCanvaTarget] = useState<{
+    productId?: string | null;
+    productName?: string;
+    existingImageUrl: string;
+    syncForm?: boolean;
+  } | null>(null);
 
   // Add/Edit Modal
   const [formOpen, setFormOpen] = useState(false);
@@ -269,6 +277,21 @@ export default function AdminProducts() {
   useEffect(() => {
     void loadData();
   }, [search, categoryFilter, statusFilter, availabilityFilter]);
+
+  useEffect(() => {
+    const canvaParam = searchParams.get('canva');
+    if (canvaParam === 'connected') {
+      setToast({
+        type: 'ok',
+        text: 'Canva account connected! Click the wand icon on any product to redesign its image.',
+      });
+    } else if (canvaParam === 'error') {
+      setToast({
+        type: 'err',
+        text: searchParams.get('message') || 'Canva connection did not complete.',
+      });
+    }
+  }, [searchParams]);
 
   const openMakeAvailableModal = (
     mode: 'single' | 'bulk',
@@ -888,6 +911,19 @@ export default function AdminProducts() {
                               <Eye className="w-3.5 h-3.5" />
                             </button>
                             <button
+                              onClick={() =>
+                                setCanvaTarget({
+                                  productId: p.id,
+                                  productName: p.name,
+                                  existingImageUrl: p.image || '',
+                                })
+                              }
+                              title="Redesign Image with Canva"
+                              className="p-1.5 rounded-lg hover:bg-[#E9E4D9]/60 text-[#7D5A1C] cursor-pointer"
+                            >
+                              <Wand2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
                               onClick={() => openEdit(p)}
                               title="Edit"
                               className="p-1.5 rounded-lg hover:bg-[#E9E4D9]/60 text-[#183D32] cursor-pointer"
@@ -1215,6 +1251,21 @@ export default function AdminProducts() {
                 <span>Upload Image</span>
                 <input type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
               </label>
+              <button
+                type="button"
+                onClick={() =>
+                  setCanvaTarget({
+                    productId: editingId,
+                    productName: form.name || 'New Product',
+                    existingImageUrl: form.image || '',
+                    syncForm: true,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer shadow-xs"
+              >
+                <Wand2 className="w-3.5 h-3.5 text-[#C8A96B]" />
+                <span>Redesign with Canva</span>
+              </button>
             </div>
 
             {/* Weight Variants Builder */}
@@ -1404,7 +1455,23 @@ export default function AdminProducts() {
             return (
               <div className="space-y-4 text-xs">
                 <div className="flex gap-4 items-start">
-                  <img src={viewProduct.image} alt={viewProduct.name} className="w-24 h-24 rounded-xl object-cover border border-[#E9E4D9]" />
+                  <div className="space-y-2 shrink-0">
+                    <img src={viewProduct.image} alt={viewProduct.name} className="w-24 h-24 rounded-xl object-cover border border-[#E9E4D9]" />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCanvaTarget({
+                          productId: viewProduct.id,
+                          productName: viewProduct.name,
+                          existingImageUrl: viewProduct.image || '',
+                        })
+                      }
+                      className="w-full inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white text-[10px] font-semibold cursor-pointer"
+                    >
+                      <Wand2 className="w-3 h-3 text-[#C8A96B]" />
+                      <span>Redesign</span>
+                    </button>
+                  </div>
                   <div className="space-y-1.5 flex-1">
                     <div className="font-semibold text-base text-[#183D32]">{viewProduct.name}</div>
                     <div className="text-[#888B83]">SKU: {viewProduct.sku} • Origin: {viewProduct.origin}</div>
@@ -1546,6 +1613,32 @@ export default function AdminProducts() {
             </div>
           </form>
         </AdminModal>
+        {/* Canva Product Image Redesign Studio */}
+        <CanvaRedesignModal
+          open={Boolean(canvaTarget)}
+          onClose={() => setCanvaTarget(null)}
+          productId={canvaTarget?.productId}
+          productName={canvaTarget?.productName}
+          existingImageUrl={canvaTarget?.existingImageUrl || ''}
+          onSaved={async ({ imageUrl, product: updatedProd }) => {
+            if (canvaTarget?.syncForm) {
+              setForm(f => ({ ...f, image: imageUrl }));
+            }
+            if (updatedProd && viewProduct && viewProduct.id === updatedProd.id) {
+              setViewProduct(updatedProd);
+            }
+            setToast({
+              type: 'ok',
+              text: updatedProd
+                ? `Saved new Canva image for "${updatedProd.name}" — now displayed across storefront.`
+                : 'New Canva image ready in product form.',
+            });
+            if (updatedProd) {
+              await loadData();
+              await refreshProducts();
+            }
+          }}
+        />
       </div>
     </AdminLayout>
   );

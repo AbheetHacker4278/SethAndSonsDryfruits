@@ -215,7 +215,7 @@ export function createSecurityHeaders(config?: AppConfig) {
       `script-src ${scriptSrc}`,
       `style-src ${styleSrc}`,
       "font-src 'self' https://fonts.gstatic.com data:",
-      "img-src 'self' data: blob: https://res.cloudinary.com https://images.unsplash.com https://*.razorpay.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://*.clarity.ms https://c.bing.com",
+      "img-src 'self' data: blob: https://res.cloudinary.com https://*.canva.com https://*.canva-static.com https://images.unsplash.com https://*.razorpay.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://*.clarity.ms https://c.bing.com",
       "media-src 'self' data: blob: https://res.cloudinary.com",
       "connect-src 'self' blob: data: https://api.razorpay.com https://lumberjack.razorpay.com https://res.cloudinary.com https://accounts.google.com https://*.clarity.ms https://c.bing.com",
       "worker-src 'self' blob:",

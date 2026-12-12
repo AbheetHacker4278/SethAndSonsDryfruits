@@ -45,6 +45,9 @@ export interface AppConfig {
   googleClientId: string;
   googleClientSecret: string;
   googleRedirectUri: string;
+  canvaClientId: string;
+  canvaClientSecret: string;
+  canvaRedirectUri: string;
   adminSeedEmail: string;
   adminSeedPassword: string;
 }
@@ -145,6 +148,14 @@ export function loadConfig(): AppConfig {
     googleClientId: get('GOOGLE_CLIENT_ID', ''),
     googleClientSecret: get('GOOGLE_CLIENT_SECRET', ''),
     googleRedirectUri: get('GOOGLE_REDIRECT_URI', `${appUrl}/api/auth/google/callback`),
+    canvaClientId: get('CANVA_CLIENT_ID', ''),
+    canvaClientSecret: get('CANVA_CLIENT_SECRET', ''),
+    canvaRedirectUri: get(
+      'CANVA_REDIRECT_URI',
+      nodeEnv === 'production'
+        ? `${adminUrl}/api/admin/canva/callback`
+        : `http://127.0.0.1:${Number(get('ADMIN_PORT', '8000') || 8000)}/api/admin/canva/callback`
+    ),
     adminSeedEmail: get('ADMIN_SEED_EMAIL', 'aseth9588@gmail.com'),
     adminSeedPassword: get('ADMIN_SEED_PASSWORD', 'RoyalAdmin@2026!'),
   };

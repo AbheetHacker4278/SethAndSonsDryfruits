@@ -14,7 +14,9 @@ import {
 } from './middleware/security.ts';
 import { createAccountRouter } from './routes/account.ts';
 import { createAdminRouter } from './routes/admin.ts';
+import { createAdminCanvaRouter } from './routes/canvaAdmin.ts';
 import { createAdminErpRouter } from './routes/adminErp.ts';
+import { createCanvaService, type CanvaFetch, type CanvaService } from './services/canvaService.ts';
 import { createAdminQuickNotesRouter } from './routes/adminQuickNotes.ts';
 import { createDualInventoryRouter } from './routes/dualInventory.ts';
 import {
@@ -98,6 +100,9 @@ export async function createApp(overrides?: {
   config?: Partial<AppConfig>;
   emailTransport?: EmailTransport;
   mediaStorage?: MediaStorageService;
+  canvaService?: CanvaService;
+  canvaFetch?: CanvaFetch;
+  connectedAppsFetch?: CanvaFetch;
   startQueueWorker?: boolean;
 }): Promise<AppInstance> {
   const baseConfig = loadConfig();
@@ -162,6 +167,19 @@ export async function createApp(overrides?: {
     app.use('/uploads', express.static(uploadsRoot));
   }
 
+  const canvaService =
+    overrides?.canvaService ||
+    createCanvaService(
+      db,
+      config,
+      overrides?.canvaFetch
+        ? {
+            fetchImpl: overrides.canvaFetch,
+            pollIntervalMs: 1,
+          }
+        : undefined
+    );
+
   // API Routes (wrapped to forward async/await rejections cleanly into Express 4 error middleware)
   app.use('/api', wrapRouterAsync(createPublicRouter(db, config, { transport, queue, mediaStorage, cache })));
   app.use('/api/auth', wrapRouterAsync(createAuthRouter(db, config, emailService)));
@@ -173,7 +191,22 @@ export async function createApp(overrides?: {
   app.use('/api', wrapRouterAsync(createDualInventoryRouter(db, emailService)));
   app.use('/api/admin/abandoned-carts', wrapRouterAsync(createAdminAbandonedCartsRouter(db)));
   app.use('/api/admin/segments', wrapRouterAsync(createAdminSegmentsRouter(db)));
-  app.use('/api/admin', wrapRouterAsync(createAdminRouter(db, config, transport, queue, emailService, mediaStorage)));
+  app.use('/api/admin', wrapRouterAsync(createAdminCanvaRouter(db, config, mediaStorage, canvaService)));
+  app.use(
+    '/api/admin',
+    wrapRouterAsync(
+      createAdminRouter(
+        db,
+        config,
+        transport,
+        queue,
+        emailService,
+        mediaStorage,
+        canvaService,
+        overrides?.connectedAppsFetch
+      )
+    )
+  );
   app.use('/api/admin', wrapRouterAsync(createAdminErpRouter(db, transport, queue, mediaStorage, emailService, config)));
   app.use('/api/admin/support', wrapRouterAsync(createAdminSupportRouter(db, mediaStorage, emailService)));
   app.use('/api/admin/quick-notes', wrapRouterAsync(createAdminQuickNotesRouter(db)));
