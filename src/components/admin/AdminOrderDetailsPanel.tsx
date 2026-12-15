@@ -111,7 +111,7 @@ export default function AdminOrderDetailsPanel({
   const addr = order.deliveryAddressObj || {};
   const cust = order.customerObj || {};
   const displayStatus = order.status === 'placed' ? 'pending' : order.status;
-  const canEditOrderBill = !['delivered', 'completed', 'cancelled', 'returned'].includes(
+  const canEditOrderBill = !['cancelled', 'returned'].includes(
     String(order.status || '').toLowerCase()
   );
   const resolvedTrackingUrl =

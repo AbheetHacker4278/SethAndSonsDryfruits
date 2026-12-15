@@ -623,6 +623,7 @@ export async function adjustNonSuratStockAtomic(
     unitCost?: number;
     batchNumber?: string | null;
     expiryDate?: string | null;
+    relatedOrderId?: string | null;
     performedBy: string;
     adminId: string;
     transactionType?: InventoryTxType;
@@ -720,6 +721,7 @@ export async function adjustNonSuratStockAtomic(
     newReservedQuantity: prevReserved,
     unitCost: params.unitCost ?? Number(prod.purchasePrice || 0),
     batchNumber: params.batchNumber || null,
+    relatedOrderId: params.relatedOrderId || null,
     reason: `[Non-Surat] ${params.reason}`,
     adminId: params.adminId,
     performedBy: params.performedBy,

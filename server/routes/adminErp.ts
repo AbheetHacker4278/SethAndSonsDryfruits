@@ -2870,6 +2870,8 @@ export function createAdminErpRouter(
         quantity: ri.quantity,
         stockQuantity: ri.stockQuantity,
         subtotal: ri.subtotal,
+        allocationStatus: 'ALLOCATED',
+        allocatedQuantity: ri.quantity,
       });
 
       const deductAmt = ri.stockQuantity !== null ? ri.stockQuantity : ri.quantity;
@@ -3044,8 +3046,8 @@ export function createAdminErpRouter(
       res.status(404).json({ error: 'Order not found.' });
       return;
     }
-    if (order.status === 'cancelled' || order.status === 'returned' || order.status === 'delivered' || order.status === 'completed') {
-      res.status(400).json({ error: `Cannot edit an existing completed (${order.status}) order. Historical order data and revenue are locked.` });
+    if (order.status === 'cancelled' || order.status === 'returned') {
+      res.status(400).json({ error: `Cannot edit a ${order.status} order because its inventory has already been restored.` });
       return;
     }
 
@@ -3121,6 +3123,9 @@ export function createAdminErpRouter(
     const restoredQtyByProduct = new Map<string, number>();
     const existingProductMeta = new Map<string, { name: string; unitCost: number }>();
     for (const ei of existingItems) {
+      if ((ei as any).allocationStatus === 'PENDING_PROCUREMENT') {
+        continue;
+      }
       const pid = String(ei.productId);
       const qtyToRestore = ei.stockQuantity !== null && ei.stockQuantity !== undefined
         ? Number(ei.stockQuantity)
@@ -3282,6 +3287,8 @@ export function createAdminErpRouter(
         quantity: ri.quantity,
         stockQuantity: ri.stockQuantity,
         subtotal: ri.subtotal,
+        allocationStatus: 'ALLOCATED',
+        allocatedQuantity: ri.quantity,
       });
     }
 
@@ -3321,6 +3328,7 @@ export function createAdminErpRouter(
               movementType: 'stock_out',
               quantity: deductAmt,
               unitCost: chg.unitCost,
+              relatedOrderId: orderNumber,
               reason: `Order #${orderNumber} bill modified (-${deductAmt} ${chg.unit})`,
               performedBy: req.user?.email || 'admin',
               adminId: req.user?.id || 'admin',

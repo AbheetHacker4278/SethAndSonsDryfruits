@@ -259,6 +259,7 @@ export default function AdminOrders() {
     weightLabel?: string;
     quantity: number;
     stockQuantity?: number | null;
+    allocationStatus?: string;
   }>>([]);
   const [editReplacingIndex, setEditReplacingIndex] = useState<number | null>(null);
 
@@ -776,6 +777,7 @@ export default function AdminOrders() {
         weightLabel: it.weightLabel || undefined,
         quantity: it.quantity,
         stockQuantity: it.stockQuantity ?? null,
+        allocationStatus: it.allocationStatus || 'ALLOCATED',
       }))
     );
     setEditReplacingIndex(null);
@@ -2510,6 +2512,19 @@ export default function AdminOrders() {
                                     <RefreshCw className="w-3.5 h-3.5 text-[#C8A96B]" />
                                     <span>Refresh Tracking</span>
                                   </button>
+                                  {!['cancelled', 'returned'].includes(String(ord.status || '').toLowerCase()) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenRowMenuId(null);
+                                        openEditManualModal(ord);
+                                      }}
+                                      className="w-full px-3 py-1.5 hover:bg-[#F8F6F0] flex items-center gap-2 text-[#183D32] cursor-pointer"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5 text-[#C8A96B]" />
+                                      <span>Edit Bill / Items</span>
+                                    </button>
+                                  )}
                                   {ord.status !== 'cancelled' && String(ord.status) !== 'returned' && (
                                     <button
                                       type="button"
@@ -3632,6 +3647,20 @@ export default function AdminOrders() {
           maxWidth="max-w-3xl"
         >
           <form onSubmit={handleSaveEditManualOrder} className="space-y-4 text-xs">
+            {['delivered', 'completed'].includes(String(editingOrder?.status || '').toLowerCase()) && (
+              <div className="p-3 rounded-xl bg-[#FAF3E3] border border-[#E8D5A7] text-[#183D32] flex items-start gap-2 text-[11px]">
+                <AlertTriangle className="w-4 h-4 text-[#8F6C2B] shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold">Editing Delivered Order:</span> Replacing, removing, or adjusting items will automatically update your{' '}
+                  <span className="font-semibold">
+                    {(editingOrder?.fulfillmentSource || (isSuratCity(editCity || editingOrder?.shippingCity) ? 'SURAT' : 'NON_SURAT')) === 'NON_SURAT'
+                      ? 'Non-Surat Inventory'
+                      : 'Surat Inventory'}
+                  </span>{' '}
+                  and send the updated bill to the customer.
+                </div>
+              </div>
+            )}
             {/* Customer Information */}
             <div className="p-3.5 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] space-y-2.5">
               <div className="font-semibold text-[#183D32] flex items-center gap-1.5">
@@ -4071,6 +4100,7 @@ export default function AdminOrders() {
                 const origMap = new Map<string, { name: string; unit: string; qty: number }>();
                 const nextMap = new Map<string, { name: string; unit: string; qty: number }>();
                 for (const oi of editOriginalItems) {
+                  if (oi.allocationStatus === 'PENDING_PROCUREMENT') continue;
                   const prod = catalogProducts.find(p => p.id === oi.productId);
                   const unit = (prod?.unit as any) || 'kg';
                   const units =
@@ -4119,7 +4149,10 @@ export default function AdminOrders() {
                   <div className="p-2.5 rounded-xl bg-white border border-[#DFD6C2] space-y-1.5">
                     <div className="text-[10px] font-bold uppercase tracking-wide text-[#5C6058]">
                       Parallel Inventory Adjustment on Save (
-                      {editingOrder?.fulfillmentSource === 'NON_SURAT' ? 'Non-Surat Pool' : 'Surat Pool'})
+                      {(editingOrder?.fulfillmentSource || (isSuratCity(editCity || editingOrder?.shippingCity) ? 'SURAT' : 'NON_SURAT')) === 'NON_SURAT'
+                        ? 'Non-Surat Pool'
+                        : 'Surat Pool'}
+                      )
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {deltas.map(d => (
