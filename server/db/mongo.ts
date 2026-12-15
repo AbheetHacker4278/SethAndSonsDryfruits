@@ -2338,9 +2338,12 @@ export async function seedDatabase(db: MongoDatabase, config: AppConfig): Promis
       { upsert: true }
     );
 
-    // Sync product image and gallery to seed
+    // Backfill image/gallery only if a product has an empty/missing image (never overwrite Admin or Canva image updates across deploys)
     await models.Product.updateOne(
-      { id: p.id },
+      {
+        id: p.id,
+        $or: [{ image: { $exists: false } }, { image: '' }, { image: null }],
+      },
       {
         $set: {
           image: p.image,

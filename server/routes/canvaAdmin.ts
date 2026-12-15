@@ -235,6 +235,12 @@ export function createAdminCanvaRouter(
       return uploaded.url;
     }
 
+    // In production without Cloudinary, local container disk is ephemeral across deploys;
+    // persist the compressed (<1.5 MB) data URI directly in MongoDB so images survive restarts.
+    if (config.isProduction) {
+      return `data:${mimeType};base64,${buffer.toString('base64')}`;
+    }
+
     // Fallback when Cloudinary is unconfigured in local dev so Admin preview save still works seamlessly
     const uploadsDir = path.resolve(process.cwd(), 'public/uploads/products');
     fs.mkdirSync(uploadsDir, { recursive: true });

@@ -463,4 +463,82 @@ describe('Admin Products Canva Connect Integration — OAuth PKCE, Redesign & Sa
     expect(cdnAttempts).toBe(2);
     expect(res.body.previewDataUrl).toMatch(/^data:image\/png;base64,/);
   }, 20_000);
+
+  it('preserves Canva and Admin-updated seeded product images across full server restarts and seedDatabase redeploys', async () => {
+    const persistentUri = `${mongod.getUri()}rh_canva_redeploy_${dbCounter}`;
+    const spyTransport = createSpyTransport();
+    const { fetchImpl } = createSpyCanvaFetch();
+
+    // 1. Initial boot (seeds catalog including 'kaju')
+    instance = await createApp({
+      config: {
+        mongodbUri: persistentUri,
+        nodeEnv: 'test',
+        isProduction: false,
+        canvaClientId: 'canva_client_id_test',
+        canvaClientSecret: 'canva_client_secret_test',
+        canvaRedirectUri: 'http://127.0.0.1:8000/api/admin/canva/callback',
+      },
+      emailTransport: spyTransport,
+      mediaStorage: createSpyMediaStorage(),
+      canvaFetch: fetchImpl,
+      startQueueWorker: false,
+    });
+
+    const { agent, csrf } = await getCsrf(instance.app);
+    await loginAdminViaOtp(agent, csrf, spyTransport.sent);
+
+    const saveRes = await agent
+      .post('/api/admin/erp/products/kaju/canva-save')
+      .set('x-csrf-token', csrf)
+      .set('x-portal-scope', 'admin')
+      .send({
+        imageDataUrl: `data:image/png;base64,${TINY_PNG.toString('base64')}`,
+        prompt: 'Redesigned saffron brass bowl cashew image',
+        canvaAssetId: 'MAAE_REDEPLOY_TEST',
+      });
+    expect(saveRes.status).toBe(200);
+    const savedCanvaUrl = saveRes.body.imageUrl;
+    expect(savedCanvaUrl).toContain('https://res.cloudinary.com/asulesh-test/image/upload/');
+
+    // Also update 'badam' directly via ERP product update
+    const badamDoc = await instance.db.models.Product.findOne({ id: 'badam' }).lean();
+    const customBadamUrl = 'https://res.cloudinary.com/asulesh-test/image/upload/v99/products/custom_badam.webp';
+    await instance.db.models.Product.updateOne(
+      { id: badamDoc!.id },
+      { $set: { image: customBadamUrl, images: [customBadamUrl], gallery: [customBadamUrl] } }
+    );
+
+    // 2. Shut down and boot a fresh server instance against the exact same DB (simulates GitHub push + Render redeploy)
+    await instance.close();
+    instance = null;
+
+    instance = await createApp({
+      config: {
+        mongodbUri: persistentUri,
+        nodeEnv: 'test',
+        isProduction: false,
+        canvaClientId: 'canva_client_id_test',
+        canvaClientSecret: 'canva_client_secret_test',
+        canvaRedirectUri: 'http://127.0.0.1:8000/api/admin/canva/callback',
+      },
+      emailTransport: createSpyTransport(),
+      mediaStorage: createSpyMediaStorage(),
+      canvaFetch: fetchImpl,
+      startQueueWorker: false,
+    });
+
+    // 3. Verify storefront API and DB still serve the Admin / Canva images instead of reverting to seed defaults
+    const publicRes = await request(instance.app).get('/api/products');
+    expect(publicRes.status).toBe(200);
+    const kajuAfterDeploy = (publicRes.body.products || []).find((p: any) => p.id === 'kaju');
+    const badamAfterDeploy = (publicRes.body.products || []).find((p: any) => p.id === 'badam');
+
+    expect(kajuAfterDeploy).toBeDefined();
+    expect(kajuAfterDeploy.image).toBe(savedCanvaUrl);
+    expect(kajuAfterDeploy.gallery[0]).toBe(savedCanvaUrl);
+    expect(badamAfterDeploy).toBeDefined();
+    expect(badamAfterDeploy.image).toBe(customBadamUrl);
+    expect(badamAfterDeploy.gallery[0]).toBe(customBadamUrl);
+  }, 30_000);
 });
