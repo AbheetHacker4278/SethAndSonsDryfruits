@@ -12,7 +12,10 @@ import {
   getVariantBaseCost,
   getVariantStockUnits,
   isSuratCity,
+  OTHER_CITY_MARGIN_PERCENT,
   parseWeightGrams,
+  resolveTierSellingPrice,
+  SURAT_MARGIN_PERCENT,
 } from '../../shared/catalogSeed.ts';
 import { buildNoOrderFollowUpCopy, computeDaysSinceCreated } from '../../shared/customerFollowUp.ts';
 import { normalizeInventoryType } from '../../shared/dualInventory.ts';
@@ -2773,6 +2776,7 @@ export function createAdminErpRouter(
     }> = [];
 
     let totalCostOfGoods = 0;
+    const manualCityMargin = isSuratCity(city) ? SURAT_MARGIN_PERCENT : OTHER_CITY_MARGIN_PERCENT;
 
     for (const rawItem of rawItems) {
       const prodId = String(rawItem.productId || '').trim();
@@ -2785,9 +2789,24 @@ export function createAdminErpRouter(
         return;
       }
 
+      const prodBaseUnit = ((product.unit as string) === 'gram' || (product.unit as string) === 'ml' || (product.unit as string) === 'piece'
+        ? product.unit
+        : 'kg') as 'kg' | 'gram' | 'ml' | 'piece';
+      const prodWeightGrams = parseWeightGrams(product.weightLabel || (prodBaseUnit === 'gram' ? '1g' : '1kg')) || (prodBaseUnit === 'gram' ? 1 : 1000);
+      const basePackUnits = product.weightLabel ? getVariantStockUnits(product.weightLabel, prodBaseUnit) : 1;
+
       let variantId: string | null = null;
       let weightLabel: string | null = rawItem.weightLabel || null;
-      let unitPrice = typeof rawItem.unitPrice === 'number' && rawItem.unitPrice > 0 ? rawItem.unitPrice : Number(product.price);
+      const hasCustomUnitPrice = typeof rawItem.unitPrice === 'number' && rawItem.unitPrice > 0;
+      let unitPrice = hasCustomUnitPrice
+        ? Number(rawItem.unitPrice)
+        : resolveTierSellingPrice({
+            storedSellingPrice: product.price,
+            storedSuratPrice: (product as any).suratPrice ?? null,
+            baseCost: getProductBaseCost(product as any),
+            marginPercent: manualCityMargin,
+            weightInGrams: prodWeightGrams,
+          });
       let purchasePrice = Number(product.purchasePrice || 0);
       let variantStockRemaining: number | null = null;
 
@@ -2796,14 +2815,35 @@ export function createAdminErpRouter(
         if (variant) {
           variantId = variant.id;
           weightLabel = variant.weightLabel;
-          if (!rawItem.unitPrice) {
-            unitPrice = Number(variant.sellingPrice || product.price);
-          }
+          const varWeightGrams = parseWeightGrams(variant.weightLabel) || 1000;
           if (variant.purchasePrice) {
             purchasePrice = Number(variant.purchasePrice);
           }
+          if (!hasCustomUnitPrice) {
+            const vCost = getVariantBaseCost(variant as any) || Number(((getProductBaseCost(product as any) / prodWeightGrams) * varWeightGrams).toFixed(2));
+            unitPrice = resolveTierSellingPrice({
+              storedSellingPrice: variant.sellingPrice || product.price,
+              storedSuratPrice: (variant as any).suratPrice ?? null,
+              baseCost: vCost,
+              marginPercent: manualCityMargin,
+              weightInGrams: varWeightGrams,
+            });
+          }
           variantStockRemaining = Math.max(0, Number(((variant.stock || 0) - qty).toFixed(2)));
         }
+      } else if (!hasCustomUnitPrice && weightLabel) {
+        const itemWeightGrams = parseWeightGrams(weightLabel) || prodWeightGrams;
+        const stockUnitsPerPack = getVariantStockUnits(weightLabel, prodBaseUnit);
+        const priceRatio = stockUnitsPerPack / basePackUnits;
+        const itemCost = Number((getProductBaseCost(product as any) * priceRatio).toFixed(2));
+        const configuredTierBase =
+          manualCityMargin === OTHER_CITY_MARGIN_PERCENT
+            ? Number(product.price || 0)
+            : Number((product as any).suratPrice || 0);
+        unitPrice =
+          configuredTierBase > 0
+            ? Math.round(configuredTierBase * priceRatio)
+            : calculateDynamicSellingPrice(itemCost, manualCityMargin, itemWeightGrams);
       }
 
       const baseUnitsToDeduct = weightLabel
@@ -2896,6 +2936,7 @@ export function createAdminErpRouter(
       orderType: 'standard',
       fulfillmentSource: manualFulfillmentSource,
       shippingCity: city,
+      appliedProfitMargin: manualCityMargin,
       status: 'confirmed',
       orderSource,
       paymentMethod,
@@ -3228,9 +3269,19 @@ export function createAdminErpRouter(
         productCache.set(prodId, product);
       }
 
+      const prodWeightGrams = parseWeightGrams(product.weightLabel || (product.unit === 'gram' ? '1g' : '1kg')) || (product.unit === 'gram' ? 1 : 1000);
+      const hasCustomEditPrice = typeof rawItem.unitPrice === 'number' && rawItem.unitPrice >= 0;
       let variantId: string | null = null;
       let weightLabel: string | null = rawItem.weightLabel || null;
-      let unitPrice = typeof rawItem.unitPrice === 'number' && rawItem.unitPrice >= 0 ? rawItem.unitPrice : Number(product.price);
+      let unitPrice = hasCustomEditPrice
+        ? Number(rawItem.unitPrice)
+        : resolveTierSellingPrice({
+            storedSellingPrice: product.price,
+            storedSuratPrice: (product as any).suratPrice ?? null,
+            baseCost: getProductBaseCost(product as any),
+            marginPercent: orderMargin,
+            weightInGrams: prodWeightGrams,
+          });
       let purchasePrice = Number(product.purchasePrice || 0);
 
       if (rawItem.variantId) {
@@ -3238,10 +3289,18 @@ export function createAdminErpRouter(
         if (variant) {
           variantId = variant.id;
           weightLabel = variant.weightLabel;
-          if (rawItem.unitPrice === undefined || rawItem.unitPrice === null) {
-            unitPrice = Number(variant.sellingPrice || product.price);
-          }
+          const varWeightGrams = parseWeightGrams(variant.weightLabel) || 1000;
           if (variant.purchasePrice) purchasePrice = Number(variant.purchasePrice);
+          if (!hasCustomEditPrice) {
+            const vCost = getVariantBaseCost(variant as any) || Number(((getProductBaseCost(product as any) / prodWeightGrams) * varWeightGrams).toFixed(2));
+            unitPrice = resolveTierSellingPrice({
+              storedSellingPrice: variant.sellingPrice || product.price,
+              storedSuratPrice: (variant as any).suratPrice ?? null,
+              baseCost: vCost,
+              marginPercent: orderMargin,
+              weightInGrams: varWeightGrams,
+            });
+          }
         }
       }
 

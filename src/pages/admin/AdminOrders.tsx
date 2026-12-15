@@ -343,6 +343,7 @@ export default function AdminOrders() {
     const weight = parseWeightGrams(prod.weightLabel || (prod.unit === 'gram' ? '1g' : '1kg')) || (prod.unit === 'gram' ? 1 : 1000);
     return resolveTierSellingPrice({
       storedSellingPrice: prod.price,
+      storedSuratPrice: prod.suratPrice ?? null,
       baseCost,
       marginPercent: margin,
       weightInGrams: weight,
@@ -355,6 +356,7 @@ export default function AdminOrders() {
     const weight = parseWeightGrams(variant.weightLabel) || 1000;
     return resolveTierSellingPrice({
       storedSellingPrice: variant.sellingPrice,
+      storedSuratPrice: variant.suratPrice ?? null,
       baseCost,
       marginPercent: margin,
       weightInGrams: weight,
@@ -363,6 +365,15 @@ export default function AdminOrders() {
 
   const getCustomTierPrice = (prod: any, grams: number, tier: 'surat' | 'non_surat') => {
     const margin = getTierMargin(tier);
+    const baseUnit = prod.unit || 'kg';
+    const baseWeightGrams =
+      baseUnit === 'gram'
+        ? parseWeightGrams(prod.weightLabel || '1g') || 1
+        : parseWeightGrams(prod.weightLabel || '1kg') || 1000;
+    const configuredTierBase = tier === 'surat' ? Number(prod.suratPrice || 0) : Number(prod.price || 0);
+    if (configuredTierBase > 0 && baseWeightGrams > 0 && (tier === 'non_surat' || Number(prod.suratPrice || 0) > 0)) {
+      return Math.round((configuredTierBase / baseWeightGrams) * grams);
+    }
     const calc = calculateCustomWeightPrice(prod, grams, margin);
     return calc.unitPrice;
   };
@@ -423,6 +434,7 @@ export default function AdminOrders() {
 
   useEffect(() => {
     if (createModalOpen) {
+      void refreshCatalogProducts();
       apiRequest<{ customers: any[] }>('/api/admin/customers')
         .then(res => setExistingCustomers(res.customers || []))
         .catch(() => { });
@@ -534,7 +546,9 @@ export default function AdminOrders() {
       variantId = variant?.id;
       weightLabel = variant?.weightLabel || (prod.unit ? `1 ${prod.unit}` : undefined);
       if (!unitPrice || unitPrice <= 0) {
-        unitPrice = Number(variant?.sellingPrice || prod.price);
+        unitPrice = variant
+          ? getVariantTierPrice(variant, pricingTier)
+          : getProductTierPrice(prod, pricingTier);
       }
     }
 
@@ -745,6 +759,7 @@ export default function AdminOrders() {
   };
 
   const openEditManualModal = (ord: any) => {
+    void refreshCatalogProducts();
     setEditingOrder(ord);
     const addr = ord.deliveryAddressObj || {};
     const cust = ord.customerObj || {};
@@ -831,12 +846,7 @@ export default function AdminOrders() {
       )
   );
 
-  const getDefaultPriceForOrderMargin = (cost: number, weightGrams: number, fallbackSellingPrice: number) => {
-    if (editActiveMargin === 25) {
-      return calculateDynamicSellingPrice(cost, 25, weightGrams);
-    }
-    return fallbackSellingPrice || calculateDynamicSellingPrice(cost, 40, weightGrams);
-  };
+  const editPricingTier: 'surat' | 'non_surat' = editActiveMargin === 25 ? 'surat' : 'non_surat';
 
   const handleEditProductSelect = (prodId: string) => {
     setEditPickerProductId(prodId);
@@ -849,16 +859,10 @@ export default function AdminOrders() {
     if (prod.weightVariants && prod.weightVariants.length > 0) {
       const firstVar = prod.weightVariants[0];
       setEditPickerVariantId(firstVar.id);
-      const cost = getVariantBaseCost(firstVar);
-      const wGrams = parseWeightGrams(firstVar.weightLabel) || 1000;
-      setEditPickerUnitPrice(
-        String(getDefaultPriceForOrderMargin(cost, wGrams, Number(firstVar.sellingPrice || prod.price)))
-      );
+      setEditPickerUnitPrice(String(getVariantTierPrice(firstVar, editPricingTier)));
     } else {
       setEditPickerVariantId('');
-      const cost = getProductBaseCost(prod);
-      const wGrams = parseWeightGrams(prod.weightLabel || (prod.unit === 'gram' ? '1g' : '1kg')) || (prod.unit === 'gram' ? 1 : 1000);
-      setEditPickerUnitPrice(String(getDefaultPriceForOrderMargin(cost, wGrams, Number(prod.price))));
+      setEditPickerUnitPrice(String(getProductTierPrice(prod, editPricingTier)));
     }
   };
 
@@ -869,19 +873,14 @@ export default function AdminOrders() {
     if (varId === 'custom') {
       const g = Math.max(1, Number(editPickerCustomGrams) || (prod.unit === 'gram' ? 10 : 350));
       setEditPickerCustomGrams(String(g));
-      const calc = calculateCustomWeightPrice(prod, g);
-      setEditPickerUnitPrice(String(getDefaultPriceForOrderMargin(calc.baseCost, g, calc.unitPrice)));
+      setEditPickerUnitPrice(String(getCustomTierPrice(prod, g, editPricingTier)));
       return;
     }
     const variant = prod.weightVariants?.find((v: any) => v.id === varId);
     if (variant) {
-      const cost = getVariantBaseCost(variant);
-      const wGrams = parseWeightGrams(variant.weightLabel) || 1000;
-      setEditPickerUnitPrice(
-        String(getDefaultPriceForOrderMargin(cost, wGrams, Number(variant.sellingPrice || prod.price)))
-      );
+      setEditPickerUnitPrice(String(getVariantTierPrice(variant, editPricingTier)));
     } else {
-      setEditPickerUnitPrice(String(prod.price));
+      setEditPickerUnitPrice(String(getProductTierPrice(prod, editPricingTier)));
     }
   };
 
@@ -891,8 +890,7 @@ export default function AdminOrders() {
     if (!prod) return;
     const g = Number(gramsStr);
     if (g > 0) {
-      const calc = calculateCustomWeightPrice(prod, g);
-      setEditPickerUnitPrice(String(getDefaultPriceForOrderMargin(calc.baseCost, g, calc.unitPrice)));
+      setEditPickerUnitPrice(String(getCustomTierPrice(prod, g, editPricingTier)));
     }
   };
 
@@ -921,18 +919,16 @@ export default function AdminOrders() {
       weightLabel = calc.weightLabel;
       variantId = undefined;
       if (!unitPrice || unitPrice <= 0) {
-        unitPrice = getDefaultPriceForOrderMargin(calc.baseCost, g, calc.unitPrice);
+        unitPrice = getCustomTierPrice(prod, g, editPricingTier);
       }
     } else {
       const variant = prod.weightVariants?.find(v => v.id === editPickerVariantId);
       variantId = variant?.id;
       weightLabel = variant?.weightLabel || (prod.unit ? `1 ${prod.unit}` : undefined);
       if (!unitPrice || unitPrice <= 0) {
-        const cost = variant ? getVariantBaseCost(variant) : getProductBaseCost(prod);
-        const wGrams = variant
-          ? parseWeightGrams(variant.weightLabel) || 1000
-          : parseWeightGrams(prod.weightLabel || (prod.unit === 'gram' ? '1g' : '1kg')) || (prod.unit === 'gram' ? 1 : 1000);
-        unitPrice = getDefaultPriceForOrderMargin(cost, wGrams, Number(variant?.sellingPrice || prod.price));
+        unitPrice = variant
+          ? getVariantTierPrice(variant, editPricingTier)
+          : getProductTierPrice(prod, editPricingTier);
       }
     }
 
@@ -2998,7 +2994,7 @@ export default function AdminOrders() {
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-semibold text-[#8F6C2B] bg-[#FAF3E3] border border-[#DEC48C] px-2 py-0.5 rounded-md">
-                    {pricingTier === 'surat' ? 'Surat Pricing (25% Margin)' : 'Non-Surat Pricing (40% Margin)'}
+                    {pricingTier === 'surat' ? 'Surat Pricing Rate' : 'Non-Surat Pricing Rate'}
                   </span>
                   <span className="text-[11px] text-[#888B83]">{orderItems.length} item(s) selected</span>
                 </div>
@@ -3031,7 +3027,7 @@ export default function AdminOrders() {
                   <div className="flex items-center justify-between mb-0.5">
                     <label className="block text-[11px] font-medium text-[#5C6058]">Product</label>
                     <span className="text-[10px] text-[#8F6C2B] font-semibold">
-                      {pricingTier === 'surat' ? '25% rate' : '40% rate'}
+                      {pricingTier === 'surat' ? 'Surat rate' : 'Non-Surat rate'}
                     </span>
                   </div>
                   <select
@@ -3159,9 +3155,8 @@ export default function AdminOrders() {
                     if (pickerVariantId === 'custom') {
                       const g = Math.max(1, Number(pickerCustomGrams) || (prod.unit === 'gram' ? 10 : 350));
                       const calc = calculateCustomWeightPrice(prod, g);
-                      const cost = calc.baseCost;
-                      const p40 = calculateDynamicSellingPrice(cost, 40, g);
-                      const p25 = calculateDynamicSellingPrice(cost, 25, g);
+                      const pNonSurat = getCustomTierPrice(prod, g, 'non_surat');
+                      const pSurat = getCustomTierPrice(prod, g, 'surat');
                       return (
                         <div className="space-y-1 mt-1">
                           <div className="text-[10px] text-[#245746] font-medium truncate" title={calc.formula}>
@@ -3170,19 +3165,19 @@ export default function AdminOrders() {
                           <div className="flex items-center gap-1.5 text-[10px]">
                             <button
                               type="button"
-                              onClick={() => setPickerUnitPrice(String(p40))}
-                              className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold hover:bg-emerald-100 cursor-pointer"
-                              title="Set to 40% profit rate"
+                              onClick={() => setPickerUnitPrice(String(pSurat))}
+                              className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-bold hover:bg-amber-100 cursor-pointer"
+                              title="Set to configured Surat rate"
                             >
-                              40%: ₹{p40}
+                              Surat: ₹{pSurat}
                             </button>
                             <button
                               type="button"
-                              onClick={() => setPickerUnitPrice(String(p25))}
-                              className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-bold hover:bg-amber-100 cursor-pointer"
-                              title="Set to 25% profit rate"
+                              onClick={() => setPickerUnitPrice(String(pNonSurat))}
+                              className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold hover:bg-emerald-100 cursor-pointer"
+                              title="Set to configured Non-Surat rate"
                             >
-                              25%: ₹{p25}
+                              Non-Surat: ₹{pNonSurat}
                             </button>
                           </div>
                         </div>
@@ -3190,27 +3185,29 @@ export default function AdminOrders() {
                     }
 
                     const variant = prod.weightVariants?.find((v: any) => v.id === pickerVariantId);
-                    const cost = variant ? getVariantBaseCost(variant) : getProductBaseCost(prod);
-                    const vWeight = variant ? (parseWeightGrams(variant.weightLabel) || 1000) : (parseWeightGrams(prod.weightLabel || (prod.unit === 'gram' ? '1g' : '1kg')) || (prod.unit === 'gram' ? 1 : 1000));
-                    const p40 = variant?.sellingPrice ? Number(variant.sellingPrice) : calculateDynamicSellingPrice(cost, 40, vWeight);
-                    const p25 = calculateDynamicSellingPrice(cost, 25, vWeight);
+                    const pNonSurat = variant
+                      ? getVariantTierPrice(variant, 'non_surat')
+                      : getProductTierPrice(prod, 'non_surat');
+                    const pSurat = variant
+                      ? getVariantTierPrice(variant, 'surat')
+                      : getProductTierPrice(prod, 'surat');
                     return (
                       <div className="flex items-center gap-1.5 mt-1 text-[10px]">
                         <button
                           type="button"
-                          onClick={() => setPickerUnitPrice(String(p40))}
-                          className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold hover:bg-emerald-100 cursor-pointer"
-                          title="Set to 40% profit rate"
+                          onClick={() => setPickerUnitPrice(String(pSurat))}
+                          className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-bold hover:bg-amber-100 cursor-pointer"
+                          title="Set to configured Surat rate"
                         >
-                          40%: ₹{p40}
+                          Surat: ₹{pSurat}
                         </button>
                         <button
                           type="button"
-                          onClick={() => setPickerUnitPrice(String(p25))}
-                          className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-bold hover:bg-amber-100 cursor-pointer"
-                          title="Set to 25% profit rate"
+                          onClick={() => setPickerUnitPrice(String(pNonSurat))}
+                          className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold hover:bg-emerald-100 cursor-pointer"
+                          title="Set to configured Non-Surat rate"
                         >
-                          25%: ₹{p25}
+                          Non-Surat: ₹{pNonSurat}
                         </button>
                       </div>
                     );
@@ -3810,7 +3807,7 @@ export default function AdminOrders() {
                               handleEditVariantSelect(prod.weightVariants[0].id);
                             } else {
                               setEditPickerVariantId('');
-                              setEditPickerUnitPrice(String(prod?.price || ''));
+                              setEditPickerUnitPrice(String(getProductTierPrice(prod, editPricingTier)));
                             }
                           } else {
                             handleEditVariantSelect('custom');
@@ -3877,17 +3874,18 @@ export default function AdminOrders() {
                       >
                         {prod.weightVariants && prod.weightVariants.length > 0 ? (
                           prod.weightVariants.map((v: any) => {
-                            const vCost = getVariantBaseCost(v);
-                            const p40 = v.sellingPrice || calculateDynamicSellingPrice(vCost, 40);
-                            const p25 = calculateDynamicSellingPrice(vCost, 25);
+                            const pNonSurat = getVariantTierPrice(v, 'non_surat');
+                            const pSurat = getVariantTierPrice(v, 'surat');
                             return (
                               <option key={v.id} value={v.id}>
-                                {v.weightLabel} — 40%: ₹{p40} | 25%: ₹{p25}
+                                {v.weightLabel} — Surat: ₹{pSurat} | Non-Surat: ₹{pNonSurat}
                               </option>
                             );
                           })
                         ) : (
-                          <option value="">Standard ({prod.unit}) — ₹{prod.price}</option>
+                          <option value="">
+                            Standard ({prod.unit}) — Surat: ₹{getProductTierPrice(prod, 'surat')} | Non-Surat: ₹{getProductTierPrice(prod, 'non_surat')}
+                          </option>
                         )}
                         <option value="custom">✨ Custom Weight (Enter Grams)...</option>
                       </select>
@@ -3913,9 +3911,8 @@ export default function AdminOrders() {
                     if (editPickerVariantId === 'custom') {
                       const g = Math.max(1, Number(editPickerCustomGrams) || (prod.unit === 'gram' ? 10 : 350));
                       const calc = calculateCustomWeightPrice(prod, g);
-                      const cost = calc.baseCost;
-                      const p40 = calculateDynamicSellingPrice(cost, 40, g);
-                      const p25 = calculateDynamicSellingPrice(cost, 25, g);
+                      const pNonSurat = getCustomTierPrice(prod, g, 'non_surat');
+                      const pSurat = getCustomTierPrice(prod, g, 'surat');
                       return (
                         <div className="space-y-1 mt-1">
                           <div className="text-[10px] text-[#245746] font-medium truncate" title={calc.formula}>
@@ -3924,19 +3921,19 @@ export default function AdminOrders() {
                           <div className="flex items-center gap-1.5 text-[10px]">
                             <button
                               type="button"
-                              onClick={() => setEditPickerUnitPrice(String(p40))}
-                              className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold hover:bg-emerald-100 cursor-pointer"
-                              title="Set to 40% profit rate"
+                              onClick={() => setEditPickerUnitPrice(String(pSurat))}
+                              className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-bold hover:bg-amber-100 cursor-pointer"
+                              title="Set to configured Surat rate"
                             >
-                              40%: ₹{p40}
+                              Surat: ₹{pSurat}
                             </button>
                             <button
                               type="button"
-                              onClick={() => setEditPickerUnitPrice(String(p25))}
-                              className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-bold hover:bg-amber-100 cursor-pointer"
-                              title="Set to 25% profit rate"
+                              onClick={() => setEditPickerUnitPrice(String(pNonSurat))}
+                              className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold hover:bg-emerald-100 cursor-pointer"
+                              title="Set to configured Non-Surat rate"
                             >
-                              25%: ₹{p25}
+                              Non-Surat: ₹{pNonSurat}
                             </button>
                           </div>
                         </div>
@@ -3944,27 +3941,29 @@ export default function AdminOrders() {
                     }
 
                     const variant = prod.weightVariants?.find(v => v.id === editPickerVariantId);
-                    const cost = variant ? getVariantBaseCost(variant) : getProductBaseCost(prod);
-                    const vWeight = variant ? (parseWeightGrams(variant.weightLabel) || 1000) : (parseWeightGrams(prod.weightLabel || (prod.unit === 'gram' ? '1g' : '1kg')) || (prod.unit === 'gram' ? 1 : 1000));
-                    const p40 = variant?.sellingPrice ? Number(variant.sellingPrice) : calculateDynamicSellingPrice(cost, 40, vWeight);
-                    const p25 = calculateDynamicSellingPrice(cost, 25, vWeight);
+                    const pNonSurat = variant
+                      ? getVariantTierPrice(variant, 'non_surat')
+                      : getProductTierPrice(prod, 'non_surat');
+                    const pSurat = variant
+                      ? getVariantTierPrice(variant, 'surat')
+                      : getProductTierPrice(prod, 'surat');
                     return (
                       <div className="flex items-center gap-1.5 mt-1 text-[10px]">
                         <button
                           type="button"
-                          onClick={() => setEditPickerUnitPrice(String(p40))}
-                          className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold hover:bg-emerald-100 cursor-pointer"
-                          title="Set to 40% profit rate"
+                          onClick={() => setEditPickerUnitPrice(String(pSurat))}
+                          className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-bold hover:bg-amber-100 cursor-pointer"
+                          title="Set to configured Surat rate"
                         >
-                          40%: ₹{p40}
+                          Surat: ₹{pSurat}
                         </button>
                         <button
                           type="button"
-                          onClick={() => setEditPickerUnitPrice(String(p25))}
-                          className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-bold hover:bg-amber-100 cursor-pointer"
-                          title="Set to 25% profit rate"
+                          onClick={() => setEditPickerUnitPrice(String(pNonSurat))}
+                          className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold hover:bg-emerald-100 cursor-pointer"
+                          title="Set to configured Non-Surat rate"
                         >
-                          25%: ₹{p25}
+                          Non-Surat: ₹{pNonSurat}
                         </button>
                       </div>
                     );
