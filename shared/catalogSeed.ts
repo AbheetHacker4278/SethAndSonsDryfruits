@@ -13,6 +13,7 @@ export interface ProductWeightVariant {
   weightLabel: string;
   sku: string;
   purchasePrice?: number;
+  suratPrice?: number | null;
   sellingPrice: number;
   discountPrice?: number | null;
   stock: number;
@@ -36,6 +37,7 @@ export interface Product {
   subtitle: string;
   sku?: string;
   price: number;
+  suratPrice?: number | null;
   discountPrice?: number | null;
   appliedProfitMargin?: number;
   stock?: number;
@@ -410,20 +412,44 @@ export function calculateDynamicSellingPrice(
 }
 
 /**
+ * Calculate exact profit ₹ and profit % from selling price and cost price (Admin-only metric).
+ */
+export function calculateProfitMetrics(
+  sellingPrice: number,
+  costPrice: number
+): { profitAmount: number; profitPercent: number } {
+  const safeSell = Number(sellingPrice) || 0;
+  const safeCost = Number(costPrice) || 0;
+  const profitAmount = Number((safeSell - safeCost).toFixed(2));
+  const profitPercent =
+    safeCost > 0 ? Number((((safeSell - safeCost) / safeCost) * 100).toFixed(2)) : 0;
+  return { profitAmount, profitPercent };
+}
+
+/**
  * Resolve exact storefront & order selling price matching the Admin Product Section:
  * - For 40% Non-Surat tier: honor configured storedSellingPrice (Product.price / Variant.sellingPrice) when present,
  *   falling back to calculateDynamicSellingPrice(..., 40, weightInGrams) only if unset.
- * - For 25% Surat & Guest default tier: compute calculateDynamicSellingPrice(baseCost, 25, weightInGrams).
+ * - For 25% Surat & Guest default tier: honor Admin-configured storedSuratPrice (Product.suratPrice / Variant.suratPrice)
+ *   when present, falling back to calculateDynamicSellingPrice(baseCost, marginPercent, weightInGrams).
  */
 export function resolveTierSellingPrice(params: {
   storedSellingPrice?: number | null;
+  storedSuratPrice?: number | null;
   baseCost: number;
   marginPercent: number;
   weightInGrams?: number | string | null;
 }): number {
   const safeStored = Number(params.storedSellingPrice || 0);
-  if (params.marginPercent === OTHER_CITY_MARGIN_PERCENT && Number.isFinite(safeStored) && safeStored > 0) {
-    return safeStored;
+  const safeSurat = Number(params.storedSuratPrice || 0);
+  if (params.marginPercent === OTHER_CITY_MARGIN_PERCENT) {
+    if (Number.isFinite(safeStored) && safeStored > 0) {
+      return safeStored;
+    }
+    return calculateDynamicSellingPrice(params.baseCost, OTHER_CITY_MARGIN_PERCENT, params.weightInGrams);
+  }
+  if (Number.isFinite(safeSurat) && safeSurat > 0) {
+    return safeSurat;
   }
   return calculateDynamicSellingPrice(params.baseCost, params.marginPercent, params.weightInGrams);
 }

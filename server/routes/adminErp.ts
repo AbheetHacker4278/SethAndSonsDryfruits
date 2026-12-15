@@ -3,7 +3,17 @@ import path from 'node:path';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
-import { BRAND_CONFIG, parseWeightGrams, calculateOrderShippingCharge, getVariantStockUnits, isSuratCity } from '../../shared/catalogSeed.ts';
+import {
+  BRAND_CONFIG,
+  calculateDynamicSellingPrice,
+  calculateOrderShippingCharge,
+  calculateProfitMetrics,
+  getProductBaseCost,
+  getVariantBaseCost,
+  getVariantStockUnits,
+  isSuratCity,
+  parseWeightGrams,
+} from '../../shared/catalogSeed.ts';
 import { buildNoOrderFollowUpCopy, computeDaysSinceCreated } from '../../shared/customerFollowUp.ts';
 import { normalizeInventoryType } from '../../shared/dualInventory.ts';
 import { isSafeNavPath, normalizeNavbarItems } from '../../shared/navbarDefaults.ts';
@@ -270,7 +280,8 @@ const erpProductSchema = z.object({
   sku: z.string().trim().optional().default(''),
   barcode: z.string().trim().optional().nullable(),
   purchasePrice: z.number().min(0).default(0),
-  price: z.number().positive('Selling price must be positive'),
+  suratPrice: z.number().nonnegative().optional().nullable(),
+  price: z.number().positive('Non-Surat selling price must be positive'),
   discountPrice: z.number().min(0).optional().nullable(),
   gstRate: z.number().min(0).max(28).default(0),
   stock: z.number().min(0).default(0),
@@ -294,6 +305,7 @@ const erpProductSchema = z.object({
         weightLabel: z.string().trim().min(1),
         sku: z.string().trim().min(1),
         purchasePrice: z.number().min(0),
+        suratPrice: z.number().nonnegative().optional().nullable(),
         sellingPrice: z.number().positive(),
         discountPrice: z.number().min(0).optional().nullable(),
         stock: z.number().min(0),
@@ -486,6 +498,7 @@ export function createAdminErpRouter(
           weightLabel: v.weightLabel,
           sku: v.sku,
           purchasePrice: v.purchasePrice,
+          suratPrice: typeof v.suratPrice === 'number' && v.suratPrice > 0 ? v.suratPrice : null,
           sellingPrice: v.sellingPrice,
           discountPrice: v.discountPrice ?? null,
           stock: v.stock,
@@ -1425,8 +1438,30 @@ export function createAdminErpRouter(
       const nonSuratMode = (ns?.availabilityMode as string) || 'ON_DEMAND';
       const isAvailableSurat = (suratStock > 0 && r.inStock !== false) || suratOnDemand;
       const isAvailableNonSurat = nonSuratEnabled && nonSuratMode !== 'UNAVAILABLE' && nonSuratStock > 0;
+      const baseCost = getProductBaseCost(base);
+      const prodWeight =
+        parseWeightGrams(base.weightLabel || (r.unit === 'gram' ? '1g' : '1kg')) ||
+        (r.unit === 'gram' ? 1 : 1000);
+      const effectiveNonSuratPrice = Number(base.price || 0) || calculateDynamicSellingPrice(baseCost, 40, prodWeight);
+      const effectiveSuratPrice =
+        r.suratPrice != null && Number(r.suratPrice) > 0
+          ? Number(r.suratPrice)
+          : calculateDynamicSellingPrice(baseCost, 25, prodWeight);
+      const prodSuratMetrics = calculateProfitMetrics(effectiveSuratPrice, baseCost);
+      const prodNonSuratMetrics = calculateProfitMetrics(effectiveNonSuratPrice, baseCost);
+
       return {
         ...base,
+        suratPrice: r.suratPrice != null && Number(r.suratPrice) > 0 ? Number(r.suratPrice) : null,
+        profitSummary: {
+          costPrice: baseCost,
+          suratPrice: effectiveSuratPrice,
+          nonSuratPrice: effectiveNonSuratPrice,
+          suratProfitAmount: prodSuratMetrics.profitAmount,
+          suratProfitPercent: prodSuratMetrics.profitPercent,
+          nonSuratProfitAmount: prodNonSuratMetrics.profitAmount,
+          nonSuratProfitPercent: prodNonSuratMetrics.profitPercent,
+        },
         suratStock,
         suratOnDemand,
         suratMode: sInv?.availabilityMode || (suratStock > 0 ? 'READY_STOCK' : 'UNAVAILABLE'),
@@ -1437,7 +1472,34 @@ export function createAdminErpRouter(
         isAvailableSurat,
         isAvailableNonSurat,
         categoryName: r.categoryId ? catMap.get(String(r.categoryId)) || String(r.category) : String(r.category),
-        weightVariants: prodVariants.map(v => ({ ...v, active: Boolean(v.active) })),
+        weightVariants: prodVariants.map(v => {
+          const vw = parseWeightGrams(String(v.weightLabel)) || 1000;
+          let vCost = getVariantBaseCost(v as any);
+          if ((!vCost || vCost <= 0) && baseCost > 0) {
+            vCost = Number(((baseCost / prodWeight) * vw).toFixed(2));
+          }
+          const vNonSurat = Number(v.sellingPrice || 0) || calculateDynamicSellingPrice(vCost, 40, vw);
+          const vSurat =
+            v.suratPrice != null && Number(v.suratPrice) > 0
+              ? Number(v.suratPrice)
+              : calculateDynamicSellingPrice(vCost, 25, vw);
+          const vSuratMetrics = calculateProfitMetrics(vSurat, vCost);
+          const vNonSuratMetrics = calculateProfitMetrics(vNonSurat, vCost);
+          return {
+            ...v,
+            suratPrice: v.suratPrice != null && Number(v.suratPrice) > 0 ? Number(v.suratPrice) : null,
+            active: Boolean(v.active),
+            profitSummary: {
+              costPrice: vCost,
+              suratPrice: vSurat,
+              nonSuratPrice: vNonSurat,
+              suratProfitAmount: vSuratMetrics.profitAmount,
+              suratProfitPercent: vSuratMetrics.profitPercent,
+              nonSuratProfitAmount: vNonSuratMetrics.profitAmount,
+              nonSuratProfitPercent: vNonSuratMetrics.profitPercent,
+            },
+          };
+        }),
       };
     });
 
@@ -1709,6 +1771,7 @@ export function createAdminErpRouter(
       sku,
       barcode: d.barcode || null,
       purchasePrice: d.purchasePrice,
+      suratPrice: typeof d.suratPrice === 'number' && d.suratPrice > 0 ? d.suratPrice : null,
       price: d.price,
       discountPrice: d.discountPrice ?? null,
       gstRate: d.gstRate,
@@ -1769,9 +1832,10 @@ export function createAdminErpRouter(
       action: 'product_created',
       entityType: 'product',
       entityId: id,
-      details: { name: d.name, sku, price: d.price, stock: d.stock },
+      details: { name: d.name, sku, price: d.price, suratPrice: d.suratPrice ?? null, stock: d.stock },
       ipAddress: req.ip || '',
     });
+    invalidatePublicCache();
 
     res.status(201).json({ message: 'Product created.', id });
   });
@@ -1805,6 +1869,7 @@ export function createAdminErpRouter(
           sku: d.sku || existing.sku || null,
           barcode: d.barcode || null,
           purchasePrice: d.purchasePrice,
+          suratPrice: typeof d.suratPrice === 'number' && d.suratPrice > 0 ? d.suratPrice : null,
           price: d.price,
           discountPrice: d.discountPrice ?? null,
           gstRate: d.gstRate,
@@ -1868,9 +1933,10 @@ export function createAdminErpRouter(
       action: 'product_updated',
       entityType: 'product',
       entityId: req.params.id,
-      details: { name: d.name, price: d.price, stock: d.stock },
+      details: { name: d.name, price: d.price, suratPrice: d.suratPrice ?? null, stock: d.stock },
       ipAddress: req.ip || '',
     });
+    invalidatePublicCache();
 
     res.json({ message: 'Product updated.' });
   });
@@ -1910,6 +1976,7 @@ export function createAdminErpRouter(
       res.status(404).json({ error: 'Product not found.' });
       return;
     }
+    invalidatePublicCache();
     res.json({ message: `Product ${status === 'published' ? 'activated' : 'deactivated'}.`, status });
   });
 
@@ -1946,6 +2013,7 @@ export function createAdminErpRouter(
       db.models.InventoryBatch.deleteMany({ productId: req.params.id }),
       recordDeletedSeedId('deleted_seed_product_ids', req.params.id),
     ]);
+    invalidatePublicCache();
     await logAudit(db, {
       actorId: req.user!.id,
       actorEmail: req.user!.email,

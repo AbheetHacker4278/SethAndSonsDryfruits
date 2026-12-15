@@ -422,6 +422,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         let itemWeightGrams = prodWeight;
         let effectivePrice = resolveTierSellingPrice({
           storedSellingPrice: prod.price,
+          storedSuratPrice: (prod as any).suratPrice ?? null,
           baseCost: prodBaseCost,
           marginPercent: appliedProfitMargin,
           weightInGrams: prodWeight,
@@ -444,6 +445,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           effectiveCost = variantBaseCost;
           effectivePrice = resolveTierSellingPrice({
             storedSellingPrice: matchedVariant.sellingPrice,
+            storedSuratPrice: (matchedVariant as any).suratPrice ?? null,
             baseCost: variantBaseCost,
             marginPercent: appliedProfitMargin,
             weightInGrams: itemWeightGrams,
@@ -471,9 +473,13 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           const priceRatio = stockUnitsPerPack / basePackUnits;
           itemBaseCost = Number((prodBaseCost * priceRatio).toFixed(2));
           effectiveCost = itemBaseCost;
+          const configuredTierBase =
+            appliedProfitMargin === OTHER_CITY_MARGIN_PERCENT
+              ? Number(prod.price || 0)
+              : Number((prod as any).suratPrice || 0);
           effectivePrice =
-            appliedProfitMargin === OTHER_CITY_MARGIN_PERCENT && Number(prod.price) > 0
-              ? Number((Number(prod.price) * priceRatio).toFixed(2))
+            configuredTierBase > 0
+              ? Number((configuredTierBase * priceRatio).toFixed(2))
               : calculateDynamicSellingPrice(itemBaseCost, appliedProfitMargin, itemWeightGrams);
 
           if (prod.discountPrice && prod.discountPrice > 0 && prod.discountPrice < prod.price) {

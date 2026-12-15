@@ -34,6 +34,7 @@ import { apiRequest, ApiError, apiUpload } from '../../services/api';
 import {
   formatINR,
   calculateKgMarginTiers,
+  calculateProfitMetrics,
   parseWeightGrams,
   getProductBaseCost,
   getVariantBaseCost,
@@ -46,6 +47,7 @@ interface WeightVariantInput {
   weightLabel: string;
   sku: string;
   purchasePrice: number;
+  suratPrice: number;
   sellingPrice: number;
   discountPrice?: number | null;
   stock: number;
@@ -136,7 +138,8 @@ export default function AdminProducts() {
     sku: '',
     barcode: '',
     purchasePrice: '600',
-    price: '750',
+    suratPrice: '750',
+    price: '840',
     discountPrice: '',
     gstRate: '5',
     stock: '25',
@@ -171,6 +174,7 @@ export default function AdminProducts() {
           nextVariants[idx] = {
             ...nextVariants[idx],
             purchasePrice: tier.purchasePrice,
+            suratPrice: tier.suratPrice,
             sellingPrice: tier.sellingPrice,
             sku: nextVariants[idx].sku || tier.sku,
           };
@@ -189,6 +193,7 @@ export default function AdminProducts() {
           return {
             ...v,
             purchasePrice: vCost,
+            suratPrice: Math.round(vCost * 1.25),
             sellingPrice: Math.round(vCost * mult),
           };
         }
@@ -203,6 +208,7 @@ export default function AdminProducts() {
       const next = { ...f, purchasePrice: val };
       if (autoCalcMargin && !isNaN(cost) && cost >= 0) {
         const mult = 1 + marginPercent / 100;
+        next.suratPrice = String(Math.round(cost * 1.25));
         next.price = String(Math.round(cost * mult));
         next.weightLabel = '1kg';
       }
@@ -221,11 +227,16 @@ export default function AdminProducts() {
       return;
     }
     const mult = 1 + marginPercent / 100;
-    setForm(f => ({ ...f, price: String(Math.round(cost * mult)), weightLabel: '1kg' }));
+    setForm(f => ({
+      ...f,
+      suratPrice: String(Math.round(cost * 1.25)),
+      price: String(Math.round(cost * mult)),
+      weightLabel: '1kg',
+    }));
     applyMarginCalculations(cost, form.sku, marginPercent);
     setToast({
       type: 'ok',
-      text: `Calculated 250g (₹${Math.round(cost * 0.25)} cost, ₹${Math.round(cost * 0.25 * mult)} sell), 500g (₹${Math.round(cost * 0.5)} cost, ₹${Math.round(cost * 0.5 * mult)} sell), and 1kg (₹${cost} cost, ₹${Math.round(cost * mult)} sell) with ${marginPercent}% margin.`,
+      text: `Calculated 250g, 500g, and 1kg tiers from ₹${cost} cost (Surat default +25%: ₹${Math.round(cost * 1.25)}/kg, Non-Surat default +${marginPercent}%: ₹${Math.round(cost * mult)}/kg).`,
     });
   };
 
@@ -236,11 +247,40 @@ export default function AdminProducts() {
         const updated = { ...x, purchasePrice: newCost };
         if (autoCalcMargin) {
           const mult = 1 + marginPercent / 100;
+          updated.suratPrice = Math.round(newCost * 1.25);
           updated.sellingPrice = Math.round(newCost * mult);
         }
         return updated;
       })
     );
+  };
+
+  const toggleStandardVariant = (weightLabel: '100g' | '250g' | '500g' | '1kg' | '2kg') => {
+    const norm = weightLabel.toLowerCase().replace(/\s+/g, '');
+    setVariants(prev => {
+      const exists = prev.some(v => v.weightLabel.toLowerCase().replace(/\s+/g, '') === norm);
+      if (exists) {
+        return prev.filter(v => v.weightLabel.toLowerCase().replace(/\s+/g, '') !== norm);
+      }
+      const kgCost = Number(form.purchasePrice || 0);
+      const grams = parseWeightGrams(weightLabel) || 1000;
+      const ratio = grams / 1000;
+      const vCost = Math.round(kgCost * ratio);
+      const cleanBaseSku = (form.sku || 'AS-PROD').replace(/-(?:100G|250G|500G|1KG|1000G|2KG|\d+G)$/i, '');
+      const next = [
+        ...prev,
+        {
+          weightLabel,
+          sku: `${cleanBaseSku}-${weightLabel.toUpperCase()}`,
+          purchasePrice: vCost,
+          suratPrice: Math.round(vCost * 1.25),
+          sellingPrice: Math.round(vCost * (1 + marginPercent / 100)),
+          stock: Number(form.stock || 20),
+          active: true,
+        },
+      ];
+      return next.sort((a, b) => (parseWeightGrams(a.weightLabel) || 0) - (parseWeightGrams(b.weightLabel) || 0));
+    });
   };
 
   const loadData = async () => {
@@ -358,6 +398,7 @@ export default function AdminProducts() {
       sku: '',
       barcode: '',
       purchasePrice: String(initialCost),
+      suratPrice: String(Math.round(initialCost * 1.25)),
       price: String(Math.round(initialCost * (1 + marginPercent / 100))),
       discountPrice: '',
       gstRate: '5',
@@ -381,16 +422,35 @@ export default function AdminProducts() {
 
   const openEdit = (p: any) => {
     const pCost = Number(p.purchasePrice ?? 0);
-    const existingVariants: WeightVariantInput[] = (p.weightVariants || []).map((v: any) => ({
-      id: v.id,
-      weightLabel: v.weightLabel,
-      sku: v.sku,
-      purchasePrice: Number(v.purchasePrice || 0),
-      sellingPrice: Number(v.sellingPrice || 0),
-      discountPrice: v.discountPrice ? Number(v.discountPrice) : null,
-      stock: Number(v.stock || 0),
-      active: Boolean(v.active),
-    }));
+    const prodWeight = parseWeightGrams(p.weightLabel || (p.unit === 'gram' ? '1g' : '1kg')) || (p.unit === 'gram' ? 1 : 1000);
+    const baseCost = getProductBaseCost(p);
+    const resolvedBaseSurat =
+      p.suratPrice != null && Number(p.suratPrice) > 0
+        ? Number(p.suratPrice)
+        : calculateDynamicSellingPrice(baseCost, 25, prodWeight);
+
+    const existingVariants: WeightVariantInput[] = (p.weightVariants || []).map((v: any) => {
+      const vWeight = parseWeightGrams(v.weightLabel) || 1000;
+      let vCost = getVariantBaseCost(v);
+      if ((!vCost || vCost <= 0) && baseCost > 0) {
+        vCost = Math.round((baseCost / prodWeight) * vWeight);
+      }
+      const vSurat =
+        v.suratPrice != null && Number(v.suratPrice) > 0
+          ? Number(v.suratPrice)
+          : calculateDynamicSellingPrice(vCost, 25, vWeight);
+      return {
+        id: v.id,
+        weightLabel: v.weightLabel,
+        sku: v.sku,
+        purchasePrice: Number(v.purchasePrice || vCost || 0),
+        suratPrice: vSurat,
+        sellingPrice: Number(v.sellingPrice || 0),
+        discountPrice: v.discountPrice ? Number(v.discountPrice) : null,
+        stock: Number(v.stock || 0),
+        active: Boolean(v.active),
+      };
+    });
 
     // If product has no weight variants configured yet, generate standard 250g, 500g, 1kg tiers
     let finalVariants = existingVariants;
@@ -406,6 +466,7 @@ export default function AdminProducts() {
       sku: p.sku || '',
       barcode: p.barcode || '',
       purchasePrice: String(p.purchasePrice ?? 0),
+      suratPrice: String(resolvedBaseSurat || 0),
       price: String(p.price ?? 0),
       discountPrice: p.discountPrice ? String(p.discountPrice) : '',
       gstRate: String(p.gstRate ?? 5),
@@ -447,13 +508,18 @@ export default function AdminProducts() {
     const payload = {
       ...form,
       purchasePrice: Number(form.purchasePrice || 0),
+      suratPrice: form.suratPrice !== '' && Number(form.suratPrice) > 0 ? Number(form.suratPrice) : null,
       price: Number(form.price || 0),
       discountPrice: form.discountPrice ? Number(form.discountPrice) : null,
       gstRate: Number(form.gstRate || 5),
       stock: Number(form.stock || 0),
       minStockAlert: Number(form.minStockAlert || 5),
       expiryDate: form.expiryDate || null,
-      weightVariants: variants,
+      weightVariants: variants.map(v => ({
+        ...v,
+        suratPrice: Number(v.suratPrice) > 0 ? Number(v.suratPrice) : null,
+        sellingPrice: Number(v.sellingPrice || 0),
+      })),
     };
     try {
       if (editingId) {
@@ -809,34 +875,80 @@ export default function AdminProducts() {
                           {(() => {
                             const prodWeight = parseWeightGrams(p.weightLabel || (p.unit === 'gram' ? '1g' : '1kg')) || (p.unit === 'gram' ? 1 : 1000);
                             const baseCost = getProductBaseCost(p);
-                            const price40 = p.price ? Number(p.price) : calculateDynamicSellingPrice(baseCost, 40, prodWeight);
-                            const price25 = calculateDynamicSellingPrice(baseCost, 25, prodWeight);
+                            const suratVal =
+                              p.suratPrice != null && Number(p.suratPrice) > 0
+                                ? Number(p.suratPrice)
+                                : calculateDynamicSellingPrice(baseCost, 25, prodWeight);
+                            const nonSuratVal = p.price ? Number(p.price) : calculateDynamicSellingPrice(baseCost, 40, prodWeight);
+                            const suratProfit = p.profitSummary
+                              ? { profitPercent: p.profitSummary.suratProfitPercent, profitAmount: p.profitSummary.suratProfitAmount }
+                              : calculateProfitMetrics(suratVal, baseCost);
+                            const nonSuratProfit = p.profitSummary
+                              ? { profitPercent: p.profitSummary.nonSuratProfitPercent, profitAmount: p.profitSummary.nonSuratProfitAmount }
+                              : calculateProfitMetrics(nonSuratVal, baseCost);
                             const unitSuffix = formatPriceUnitSuffix(p);
+                            const savedVariants: any[] = Array.isArray(p.weightVariants) ? p.weightVariants : [];
 
                             return (
-                              <div className="space-y-1 py-0.5">
+                              <div className="space-y-1.5 py-0.5">
                                 <div
                                   className="flex items-center gap-1.5 whitespace-nowrap"
-                                  title="40% Profit Margin (Domestic / Other Cities)"
-                                >
-                                  <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-800 border border-emerald-300">
-                                    40%
-                                  </span>
-                                  <span className="font-bold text-[#183D32]">
-                                    {formatINR(price40)}/{unitSuffix}
-                                  </span>
-                                </div>
-                                <div
-                                  className="flex items-center gap-1.5 whitespace-nowrap"
-                                  title="25% Profit Margin (Surat / Guest Baseline)"
+                                  title={`Surat Price Profit: +${formatINR(suratProfit.profitAmount)} (${suratProfit.profitPercent}%)`}
                                 >
                                   <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-900 border border-amber-300">
-                                    25%
+                                    Surat +{suratProfit.profitPercent}%
                                   </span>
-                                  <span className="font-semibold text-[#8F6C2B]">
-                                    {formatINR(price25)}/{unitSuffix}
+                                  <span className="font-bold text-[#8F6C2B]">
+                                    {formatINR(suratVal)}/{unitSuffix}
                                   </span>
                                 </div>
+                                <div
+                                  className="flex items-center gap-1.5 whitespace-nowrap"
+                                  title={`Non-Surat Price Profit: +${formatINR(nonSuratProfit.profitAmount)} (${nonSuratProfit.profitPercent}%)`}
+                                >
+                                  <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-800 border border-emerald-300">
+                                    Non-Surat +{nonSuratProfit.profitPercent}%
+                                  </span>
+                                  <span className="font-bold text-[#183D32]">
+                                    {formatINR(nonSuratVal)}/{unitSuffix}
+                                  </span>
+                                </div>
+                                {savedVariants.length > 0 && (
+                                  <div className="pt-1 border-t border-[#E9E4D9]/70 space-y-0.5">
+                                    {savedVariants.map((v: any, vIdx: number) => {
+                                      const vw = parseWeightGrams(v.weightLabel) || 1000;
+                                      let vc = getVariantBaseCost(v);
+                                      if ((!vc || vc <= 0) && baseCost > 0) {
+                                        vc = Math.round((baseCost / prodWeight) * vw);
+                                      }
+                                      const vSurat =
+                                        v.suratPrice != null && Number(v.suratPrice) > 0
+                                          ? Number(v.suratPrice)
+                                          : calculateDynamicSellingPrice(vc, 25, vw);
+                                      const vNonSurat = v.sellingPrice
+                                        ? Number(v.sellingPrice)
+                                        : calculateDynamicSellingPrice(vc, 40, vw);
+                                      const vsProfit = v.profitSummary
+                                        ? { profitPercent: v.profitSummary.suratProfitPercent }
+                                        : calculateProfitMetrics(vSurat, vc);
+                                      const vnsProfit = v.profitSummary
+                                        ? { profitPercent: v.profitSummary.nonSuratProfitPercent }
+                                        : calculateProfitMetrics(vNonSurat, vc);
+                                      return (
+                                        <div key={v.id || vIdx} className="text-[10px] text-[#5C6058] flex items-center gap-1 whitespace-nowrap">
+                                          <span className="font-semibold text-[#183D32] w-9 shrink-0">{v.weightLabel}:</span>
+                                          <span className="text-[#8F6C2B]" title="Surat variant price & profit">
+                                            S {formatINR(vSurat)} ({vsProfit.profitPercent >= 0 ? `+${vsProfit.profitPercent}%` : `${vsProfit.profitPercent}%`})
+                                          </span>
+                                          <span>·</span>
+                                          <span className="text-[#183D32]" title="Non-Surat variant price & profit">
+                                            NS {formatINR(vNonSurat)} ({vnsProfit.profitPercent >= 0 ? `+${vnsProfit.profitPercent}%` : `${vnsProfit.profitPercent}%`})
+                                          </span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                               </div>
                             );
                           })()}
@@ -1032,144 +1144,156 @@ export default function AdminProducts() {
               />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="font-medium text-[#183D32]">Purchase Price (₹)</label>
-                  <span className="text-[10px] text-[#70746B] font-medium">1 kg Cost</span>
-                </div>
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  value={form.purchasePrice}
-                  onChange={e => handlePurchasePriceChange(e.target.value)}
-                  placeholder="e.g. 800"
-                  className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#183D32]"
-                />
-              </div>
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="font-medium text-[#183D32]">Selling Price (₹) *</label>
-                  {autoCalcMargin && Number(form.purchasePrice || 0) > 0 && (
-                    <span className="text-[10px] font-bold text-[#183D32] bg-[#E2ECE7] px-1.5 py-0.5 rounded">
-                      {marginPercent}% Margin
-                    </span>
+            {(() => {
+              const costNum = Number(form.purchasePrice || 0);
+              const suratProfit = calculateProfitMetrics(Number(form.suratPrice || 0), costNum);
+              const nonSuratProfit = calculateProfitMetrics(Number(form.price || 0), costNum);
+              const previewTiers =
+                variants.length > 0
+                  ? variants
+                  : costNum > 0
+                    ? calculateKgMarginTiers(costNum, marginPercent, form.sku || 'AS-PROD')
+                    : [];
+
+              return (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-medium text-[#183D32]">Purchase Cost (₹)</label>
+                        <span className="text-[10px] text-[#70746B] font-medium">1 kg</span>
+                      </div>
+                      <input
+                        type="number"
+                        min={0}
+                        required
+                        value={form.purchasePrice}
+                        onChange={e => handlePurchasePriceChange(e.target.value)}
+                        placeholder="e.g. 1800"
+                        className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#183D32]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-medium text-[#8F6C2B]">Surat Price (₹) *</label>
+                        {costNum > 0 && (
+                          <span className="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                            {suratProfit.profitPercent >= 0 ? `+${suratProfit.profitPercent}%` : `${suratProfit.profitPercent}%`}
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={form.suratPrice}
+                        onChange={e => setForm({ ...form, suratPrice: e.target.value })}
+                        placeholder="Surat Price"
+                        className="w-full px-3 py-2 rounded-xl bg-[#FDFBF7] border border-amber-300/70 focus:outline-none focus:border-[#8F6C2B]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-medium text-[#183D32]">Non-Surat Price (₹) *</label>
+                        {costNum > 0 && (
+                          <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                            {nonSuratProfit.profitPercent >= 0 ? `+${nonSuratProfit.profitPercent}%` : `${nonSuratProfit.profitPercent}%`}
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={form.price}
+                        onChange={e => setForm({ ...form, price: e.target.value })}
+                        placeholder="Non-Surat Price"
+                        className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#183D32]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium mb-1">Discount Price (₹)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={form.discountPrice}
+                        onChange={e => setForm({ ...form, discountPrice: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium mb-1">GST Rate (%)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={28}
+                        value={form.gstRate}
+                        onChange={e => setForm({ ...form, gstRate: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Auto-calculation toolbar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F4F1EA] border border-[#E4DFD5] text-xs">
+                    <label className="flex items-center gap-2 cursor-pointer font-medium text-[#183D32]">
+                      <input
+                        type="checkbox"
+                        checked={autoCalcMargin}
+                        onChange={e => setAutoCalcMargin(e.target.checked)}
+                        className="accent-[#183D32] rounded"
+                      />
+                      <span>Auto-fill Surat (25%) &amp; Non-Surat ({marginPercent}%) tiers when Purchase Cost changes</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleTriggerAutoCalc}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white font-semibold text-[11px] cursor-pointer shadow-sm"
+                    >
+                      <Sparkles className="w-3 h-3 text-[#E2C375]" />
+                      <span>Reset Default Tiers (25% / {marginPercent}%)</span>
+                    </button>
+                  </div>
+
+                  {/* Live Dual Margin Summary Engine */}
+                  {(costNum > 0 || previewTiers.length > 0) && (
+                    <div className="p-3 rounded-xl bg-[#FDFBF7] border border-[#E8E3D8] space-y-2 text-xs">
+                      <div className="flex items-center justify-between font-semibold text-[#183D32]">
+                        <div className="flex items-center gap-1.5">
+                          <Calculator className="w-3.5 h-3.5 text-[#245746]" />
+                          <span>Live Profit Summary (Admin Only — Hidden From Storefront Users)</span>
+                        </div>
+                        <span className="text-[11px] font-normal text-[#5C6058]">
+                          Base Cost: <strong>{formatINR(costNum)}</strong>
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
+                        {previewTiers.map((tier, tIdx) => {
+                          const tSurat = calculateProfitMetrics(Number(tier.suratPrice || 0), Number(tier.purchasePrice || 0));
+                          const tNonSurat = calculateProfitMetrics(Number(tier.sellingPrice || 0), Number(tier.purchasePrice || 0));
+                          return (
+                            <div key={`${tier.weightLabel}-${tIdx}`} className="p-2.5 rounded-lg bg-white border border-[#E9E4D9] space-y-1">
+                              <div className="font-bold text-[#183D32] flex items-center justify-between">
+                                <span>{tier.weightLabel} Variant</span>
+                                <span className="text-[10px] text-[#5C6058]">Cost: {formatINR(tier.purchasePrice)}</span>
+                              </div>
+                              <div className="flex items-center justify-between text-amber-900">
+                                <span>Surat ({tSurat.profitPercent >= 0 ? `+${tSurat.profitPercent}%` : `${tSurat.profitPercent}%`}):</span>
+                                <strong>{formatINR(tier.suratPrice)}</strong>
+                              </div>
+                              <div className="flex items-center justify-between text-emerald-800">
+                                <span>Non-Surat ({tNonSurat.profitPercent >= 0 ? `+${tNonSurat.profitPercent}%` : `${tNonSurat.profitPercent}%`}):</span>
+                                <strong>{formatINR(tier.sellingPrice)}</strong>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
-                </div>
-                <input
-                  type="number"
-                  min={1}
-                  required
-                  value={form.price}
-                  onChange={e => setForm({ ...form, price: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#183D32]"
-                />
-              </div>
-              <div>
-                <label className="block font-medium mb-1">Discount Price (₹)</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={form.discountPrice}
-                  onChange={e => setForm({ ...form, discountPrice: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]"
-                />
-              </div>
-              <div>
-                <label className="block font-medium mb-1">GST Rate (%)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={28}
-                  value={form.gstRate}
-                  onChange={e => setForm({ ...form, gstRate: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]"
-                />
-              </div>
-            </div>
-
-            {/* Auto-calculation toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F4F1EA] border border-[#E4DFD5] text-xs">
-              <label className="flex items-center gap-2 cursor-pointer font-medium text-[#183D32]">
-                <input
-                  type="checkbox"
-                  checked={autoCalcMargin}
-                  onChange={e => setAutoCalcMargin(e.target.checked)}
-                  className="accent-[#183D32] rounded"
-                />
-                <span>Auto-calculate {marginPercent}% margin &amp; weight tiers (250g, 500g, 1kg) from 1 kg cost</span>
-              </label>
-              <button
-                type="button"
-                onClick={handleTriggerAutoCalc}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white font-semibold text-[11px] cursor-pointer shadow-sm"
-              >
-                <Sparkles className="w-3 h-3 text-[#E2C375]" />
-                <span>Recalculate Tiers ({marginPercent}% Margin)</span>
-              </button>
-            </div>
-
-            {/* Dual Margin Pricing Breakdown Cards (40% & 25%) */}
-            {Number(form.purchasePrice || 0) > 0 && (
-              <div className="p-3 rounded-xl bg-[#FDFBF7] border border-[#E8E3D8] space-y-2 text-xs">
-                <div className="flex items-center justify-between font-semibold text-[#183D32]">
-                  <div className="flex items-center gap-1.5">
-                    <Calculator className="w-3.5 h-3.5 text-[#245746]" />
-                    <span>Dual Profit Margin Engine (40% &amp; 25%)</span>
-                  </div>
-                  <span className="text-[11px] font-normal text-[#5C6058]">
-                    1 kg Cost: <strong>{formatINR(Number(form.purchasePrice))}</strong>
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
-                  <div className="p-2.5 rounded-lg bg-white border border-[#E9E4D9] space-y-1">
-                    <div className="font-bold text-[#183D32] flex items-center justify-between">
-                      <span>250g Tier (Cost ÷ 4)</span>
-                      <span className="text-[9px] text-[#5C6058]">Cost: {formatINR(Math.round(Number(form.purchasePrice) * 0.25))}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-emerald-800">
-                      <span>40% Profit (Other Cities):</span>
-                      <strong>{formatINR(Math.round(Number(form.purchasePrice) * 0.25 * 1.40))}</strong>
-                    </div>
-                    <div className="flex items-center justify-between text-amber-900">
-                      <span>25% Profit (Surat/Guest):</span>
-                      <strong>{formatINR(Math.round(Number(form.purchasePrice) * 0.25 * 1.25))}</strong>
-                    </div>
-                  </div>
-
-                  <div className="p-2.5 rounded-lg bg-white border border-[#E9E4D9] space-y-1">
-                    <div className="font-bold text-[#183D32] flex items-center justify-between">
-                      <span>500g Tier (Cost ÷ 2)</span>
-                      <span className="text-[9px] text-[#5C6058]">Cost: {formatINR(Math.round(Number(form.purchasePrice) * 0.5))}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-emerald-800">
-                      <span>40% Profit (Other Cities):</span>
-                      <strong>{formatINR(Math.round(Number(form.purchasePrice) * 0.5 * 1.40))}</strong>
-                    </div>
-                    <div className="flex items-center justify-between text-amber-900">
-                      <span>25% Profit (Surat/Guest):</span>
-                      <strong>{formatINR(Math.round(Number(form.purchasePrice) * 0.5 * 1.25))}</strong>
-                    </div>
-                  </div>
-
-                  <div className="p-2.5 rounded-lg bg-white border border-[#E9E4D9] space-y-1">
-                    <div className="font-bold text-[#183D32] flex items-center justify-between">
-                      <span>1000g (1 kg) Tier</span>
-                      <span className="text-[9px] text-[#5C6058]">Cost: {formatINR(Math.round(Number(form.purchasePrice)))}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-emerald-800">
-                      <span>40% Profit (Other Cities):</span>
-                      <strong>{formatINR(Math.round(Number(form.purchasePrice) * 1.40))}</strong>
-                    </div>
-                    <div className="flex items-center justify-between text-amber-900">
-                      <span>25% Profit (Surat/Guest):</span>
-                      <strong>{formatINR(Math.round(Number(form.purchasePrice) * 1.25))}</strong>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
+                </>
+              );
+            })()}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
@@ -1273,10 +1397,10 @@ export default function AdminProducts() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="font-semibold text-[#183D32] block">
-                    Weight Variations & Multi-Tier Pricing
+                    Weight Variations &amp; Separate City Pricing
                   </span>
                   <span className="text-[11px] text-[#70746B]">
-                    Automatically synced with 250g, 500g, and 1kg cost and 25% margin selling prices.
+                    Select variants (250g, 500g, 1kg, etc.), set Surat Price first and Non-Surat Price second, and view exact Profit %.
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1285,19 +1409,21 @@ export default function AdminProducts() {
                     onClick={handleTriggerAutoCalc}
                     className="text-[11px] font-semibold text-[#183D32] bg-[#E9E4D9] hover:bg-[#DDD7CD] px-2.5 py-1 rounded-lg cursor-pointer"
                   >
-                    ⚡ Sync 25% Margin
+                    ⚡ Reset Default Margins
                   </button>
                   <button
                     type="button"
                     onClick={() => {
                       const cost = Number(form.purchasePrice || 0);
+                      const vCost = Math.round(cost * 0.1);
                       setVariants(v => [
                         ...v,
                         {
                           weightLabel: '100g',
-                          sku: `${(form.sku || 'AS').replace(/-(?:250G|500G|1KG|1000G|\d+G)$/i, '')}-100G`,
-                          purchasePrice: Math.round(cost * 0.1),
-                          sellingPrice: Math.round(cost * 0.1 * 1.25),
+                          sku: `${(form.sku || 'AS').replace(/-(?:100G|250G|500G|1KG|1000G|2KG|\d+G)$/i, '')}-100G`,
+                          purchasePrice: vCost,
+                          suratPrice: Math.round(vCost * 1.25),
+                          sellingPrice: Math.round(vCost * (1 + marginPercent / 100)),
                           stock: 10,
                           active: true,
                         },
@@ -1305,23 +1431,50 @@ export default function AdminProducts() {
                     }}
                     className="text-[11px] font-semibold text-[#245746] hover:underline cursor-pointer"
                   >
-                    + Add Variant
+                    + Add Custom Variant
                   </button>
                 </div>
+              </div>
+
+              {/* Select Variants Toggle Bar */}
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="font-semibold text-[#5C6058] mr-1">Select Variants:</span>
+                {(['100g', '250g', '500g', '1kg', '2kg'] as const).map(preset => {
+                  const selected = variants.some(
+                    v => v.weightLabel.toLowerCase().replace(/\s+/g, '') === preset.toLowerCase()
+                  );
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => toggleStandardVariant(preset)}
+                      className={`px-2.5 py-1 rounded-full font-semibold border transition cursor-pointer ${
+                        selected
+                          ? 'bg-[#183D32] text-white border-[#183D32]'
+                          : 'bg-white text-[#5C6058] border-[#D8D1C5] hover:border-[#183D32]'
+                      }`}
+                    >
+                      {selected ? '✓ ' : '+ '}
+                      {preset}
+                    </button>
+                  );
+                })}
               </div>
 
               {variants.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="grid grid-cols-12 gap-2 text-[11px] font-bold text-[#5C6058] px-2">
                     <div className="col-span-2">Weight</div>
-                    <div className="col-span-3">SKU</div>
+                    <div className="col-span-2">SKU</div>
                     <div className="col-span-2">Cost (₹)</div>
-                    <div className="col-span-2">Selling (₹)</div>
-                    <div className="col-span-2">Stock</div>
+                    <div className="col-span-2 text-[#8F6C2B]">Surat Price (₹)</div>
+                    <div className="col-span-2 text-[#183D32]">Non-Surat Price (₹)</div>
+                    <div className="col-span-1">Stock</div>
                     <div className="col-span-1 text-right">Action</div>
                   </div>
                   {variants.map((v, i) => {
-                    const is25Pct = v.purchasePrice > 0 && Math.round(v.purchasePrice * 1.25) === v.sellingPrice;
+                    const sMetrics = calculateProfitMetrics(Number(v.suratPrice || 0), Number(v.purchasePrice || 0));
+                    const nsMetrics = calculateProfitMetrics(Number(v.sellingPrice || 0), Number(v.purchasePrice || 0));
                     return (
                       <div
                         key={i}
@@ -1336,7 +1489,7 @@ export default function AdminProducts() {
                             )
                           }
                           placeholder="e.g. 250g"
-                          className="col-span-2 px-2 py-1.5 text-xs rounded-lg bg-[#F8F6F0] border border-[#E9E4D9]"
+                          className="col-span-2 px-2 py-1.5 text-xs rounded-lg bg-[#F8F6F0] border border-[#E9E4D9] font-semibold text-[#183D32]"
                         />
                         <input
                           type="text"
@@ -1345,7 +1498,7 @@ export default function AdminProducts() {
                             setVariants(arr => arr.map((x, idx) => (idx === i ? { ...x, sku: e.target.value } : x)))
                           }
                           placeholder="SKU"
-                          className="col-span-3 px-2 py-1.5 text-xs rounded-lg bg-[#F8F6F0] border border-[#E9E4D9]"
+                          className="col-span-2 px-2 py-1.5 text-xs rounded-lg bg-[#F8F6F0] border border-[#E9E4D9] font-mono"
                         />
                         <input
                           type="number"
@@ -1355,7 +1508,29 @@ export default function AdminProducts() {
                           placeholder="Cost"
                           className="col-span-2 px-2 py-1.5 text-xs rounded-lg bg-[#F8F6F0] border border-[#E9E4D9]"
                         />
-                        <div className="col-span-2 relative">
+                        <div className="col-span-2 space-y-0.5">
+                          <input
+                            type="number"
+                            min={0}
+                            value={v.suratPrice}
+                            onChange={e =>
+                              setVariants(arr =>
+                                arr.map((x, idx) =>
+                                  idx === i ? { ...x, suratPrice: Number(e.target.value) } : x
+                                )
+                              )
+                            }
+                            placeholder="Surat ₹"
+                            className="w-full px-2 py-1 text-xs rounded-lg bg-[#FDFBF7] border border-amber-300/70 focus:outline-none focus:border-[#8F6C2B]"
+                          />
+                          <div
+                            className="text-[10px] font-bold text-amber-900 px-1"
+                            title={`Surat Profit: +${formatINR(sMetrics.profitAmount)}`}
+                          >
+                            Profit: {sMetrics.profitPercent >= 0 ? `+${sMetrics.profitPercent}%` : `${sMetrics.profitPercent}%`}
+                          </div>
+                        </div>
+                        <div className="col-span-2 space-y-0.5">
                           <input
                             type="number"
                             min={0}
@@ -1367,17 +1542,15 @@ export default function AdminProducts() {
                                 )
                               )
                             }
-                            placeholder="Selling"
-                            className="w-full px-2 py-1.5 text-xs rounded-lg bg-[#F8F6F0] border border-[#E9E4D9]"
+                            placeholder="Non-Surat ₹"
+                            className="w-full px-2 py-1 text-xs rounded-lg bg-[#F8F6F0] border border-emerald-300/70 focus:outline-none focus:border-[#183D32]"
                           />
-                          {is25Pct && (
-                            <span
-                              className="absolute right-1 top-1.5 text-[8px] font-bold text-[#183D32] bg-[#E2ECE7] px-1 py-0.5 rounded"
-                              title="25% Margin Active"
-                            >
-                              25%
-                            </span>
-                          )}
+                          <div
+                            className="text-[10px] font-bold text-emerald-800 px-1"
+                            title={`Non-Surat Profit: +${formatINR(nsMetrics.profitAmount)}`}
+                          >
+                            Profit: {nsMetrics.profitPercent >= 0 ? `+${nsMetrics.profitPercent}%` : `${nsMetrics.profitPercent}%`}
+                          </div>
                         </div>
                         <input
                           type="number"
@@ -1389,7 +1562,7 @@ export default function AdminProducts() {
                             )
                           }
                           placeholder="Stock"
-                          className="col-span-2 px-2 py-1.5 text-xs rounded-lg bg-[#F8F6F0] border border-[#E9E4D9]"
+                          className="col-span-1 px-2 py-1.5 text-xs rounded-lg bg-[#F8F6F0] border border-[#E9E4D9]"
                         />
                         <div className="col-span-1 text-right">
                           <button
@@ -1448,8 +1621,15 @@ export default function AdminProducts() {
           {viewProduct && (() => {
             const prodWeight = parseWeightGrams(viewProduct.weightLabel || (viewProduct.unit === 'gram' ? '1g' : '1kg')) || (viewProduct.unit === 'gram' ? 1 : 1000);
             const baseCost = getProductBaseCost(viewProduct);
-            const price40 = viewProduct.price ? Number(viewProduct.price) : calculateDynamicSellingPrice(baseCost, 40, prodWeight);
-            const price25 = calculateDynamicSellingPrice(baseCost, 25, prodWeight);
+            const suratPrice =
+              viewProduct.suratPrice != null && Number(viewProduct.suratPrice) > 0
+                ? Number(viewProduct.suratPrice)
+                : calculateDynamicSellingPrice(baseCost, 25, prodWeight);
+            const nonSuratPrice = viewProduct.price
+              ? Number(viewProduct.price)
+              : calculateDynamicSellingPrice(baseCost, 40, prodWeight);
+            const baseSuratProfit = calculateProfitMetrics(suratPrice, baseCost);
+            const baseNonSuratProfit = calculateProfitMetrics(nonSuratPrice, baseCost);
             const unitSuffix = formatPriceUnitSuffix(viewProduct);
 
             return (
@@ -1476,11 +1656,11 @@ export default function AdminProducts() {
                     <div className="font-semibold text-base text-[#183D32]">{viewProduct.name}</div>
                     <div className="text-[#888B83]">SKU: {viewProduct.sku} • Origin: {viewProduct.origin}</div>
                     <div className="flex flex-wrap items-center gap-2 py-1">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300 font-medium">
-                        <span className="font-bold">40% Profit:</span> {formatINR(price40)}/{unitSuffix}
-                      </span>
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-300 font-medium">
-                        <span className="font-bold">25% Profit:</span> {formatINR(price25)}/{unitSuffix}
+                        <span className="font-bold">Surat:</span> {formatINR(suratPrice)}/{unitSuffix} ({baseSuratProfit.profitPercent >= 0 ? `+${baseSuratProfit.profitPercent}%` : `${baseSuratProfit.profitPercent}%`})
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300 font-medium">
+                        <span className="font-bold">Non-Surat:</span> {formatINR(nonSuratPrice)}/{unitSuffix} ({baseNonSuratProfit.profitPercent >= 0 ? `+${baseNonSuratProfit.profitPercent}%` : `${baseNonSuratProfit.profitPercent}%`})
                       </span>
                       <span className="text-[#5C6058] ml-1">
                         Cost: <strong>{formatINR(viewProduct.purchasePrice || baseCost)}</strong>
@@ -1494,15 +1674,15 @@ export default function AdminProducts() {
                 {Array.isArray(viewProduct.weightVariants) && viewProduct.weightVariants.length > 0 && (
                   <div className="mt-3 p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
                     <div className="font-semibold text-[#183D32] mb-2 flex items-center justify-between">
-                      <span>Weight Variations &amp; Dual Profit Margins</span>
-                      <span className="text-[10px] text-[#70746B]">{viewProduct.weightVariants.length} tiers configured</span>
+                      <span>Weight Variations &amp; Profit Percentages</span>
+                      <span className="text-[10px] text-[#70746B]">{viewProduct.weightVariants.length} variants configured</span>
                     </div>
                     <div className="grid grid-cols-5 gap-2 text-[11px] font-bold text-[#5C6058] border-b border-[#E9E4D9] pb-1">
                       <div>Weight</div>
                       <div>Cost Price</div>
-                      <div>Selling (40% Profit)</div>
-                      <div>Selling (25% Profit)</div>
-                      <div>Profit Spread</div>
+                      <div>Surat Price</div>
+                      <div>Non-Surat Price</div>
+                      <div>Profit (Surat / Non-Surat)</div>
                     </div>
                     {viewProduct.weightVariants.map((v: any, idx: number) => {
                       const vWeight = parseWeightGrams(v.weightLabel) || 1000;
@@ -1510,16 +1690,23 @@ export default function AdminProducts() {
                       if ((!vCost || vCost <= 0) && baseCost > 0) {
                         vCost = Number(((baseCost / prodWeight) * vWeight).toFixed(2));
                       }
-                      const vPrice40 = v.sellingPrice ? Number(v.sellingPrice) : calculateDynamicSellingPrice(vCost, 40, vWeight);
-                      const vPrice25 = calculateDynamicSellingPrice(vCost, 25, vWeight);
+                      const vSurat =
+                        v.suratPrice != null && Number(v.suratPrice) > 0
+                          ? Number(v.suratPrice)
+                          : calculateDynamicSellingPrice(vCost, 25, vWeight);
+                      const vNonSurat = v.sellingPrice
+                        ? Number(v.sellingPrice)
+                        : calculateDynamicSellingPrice(vCost, 40, vWeight);
+                      const vsMetrics = calculateProfitMetrics(vSurat, vCost);
+                      const vnsMetrics = calculateProfitMetrics(vNonSurat, vCost);
                       return (
                         <div key={idx} className="grid grid-cols-5 gap-2 text-[11px] py-1.5 border-b border-[#E9E4D9]/40 items-center">
                           <div className="font-semibold text-[#183D32]">{v.weightLabel}</div>
                           <div className="text-[#5C6058]">{formatINR(vCost)}</div>
-                          <div className="font-bold text-emerald-800">{formatINR(vPrice40)}</div>
-                          <div className="font-bold text-amber-900">{formatINR(vPrice25)}</div>
+                          <div className="font-bold text-amber-900">{formatINR(vSurat)}</div>
+                          <div className="font-bold text-emerald-800">{formatINR(vNonSurat)}</div>
                           <div className="text-[#245746] font-semibold text-[10px]">
-                            +{formatINR(vPrice40 - vCost)} (40%) / +{formatINR(vPrice25 - vCost)} (25%)
+                            +{formatINR(vsMetrics.profitAmount)} ({vsMetrics.profitPercent}%) / +{formatINR(vnsMetrics.profitAmount)} ({vnsMetrics.profitPercent}%)
                           </div>
                         </div>
                       );

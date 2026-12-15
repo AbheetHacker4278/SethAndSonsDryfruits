@@ -64,6 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(false);
   const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false);
   const [rawProducts, setRawProducts] = useState<CatalogProduct[]>(PRODUCTS);
+  const [productsLoadedFromApi, setProductsLoadedFromApi] = useState(false);
   const [categories, setCategories] = useState<PublicCategory[]>([]);
   const [publicSettings, setPublicSettings] = useState<PublicSettingsPayload | null>(null);
   const [sessionChecked, setSessionChecked] = useState(false);
@@ -91,8 +92,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const products = useMemo(() => {
+    if (productsLoadedFromApi) {
+      return rawProducts;
+    }
     return adjustProductListForMargin(rawProducts, profitMargin);
-  }, [rawProducts, profitMargin]);
+  }, [rawProducts, profitMargin, productsLoadedFromApi]);
 
   const applyBrowserBranding = useCallback((settings: PublicSettingsPayload | null) => {
     if (typeof document === 'undefined' || !settings?.website) return;
@@ -128,7 +132,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         withTransientRetry(() => fetchPublishedProducts()),
         withTransientRetry(() => fetchPublicCategories()).catch(() => []),
       ]);
-      if (list.length > 0) setRawProducts(list);
+      if (list.length > 0) {
+        setRawProducts(list);
+        setProductsLoadedFromApi(true);
+      }
       if (cats.length > 0) setCategories(cats);
     } catch {
       // retain static fallback if backend unreachable
@@ -165,7 +172,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     void withTransientRetry(() => fetchPublishedProducts(), isCancelled)
       .then(list => {
-        if (!cancelled && list.length > 0) setRawProducts(list);
+        if (!cancelled && list.length > 0) {
+          setRawProducts(list);
+          setProductsLoadedFromApi(true);
+        }
       })
       .catch(() => {
         // retain fallback catalog when offline

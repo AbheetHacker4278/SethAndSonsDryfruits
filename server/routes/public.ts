@@ -64,6 +64,7 @@ function parseProductRow(row: Record<string, any>) {
     price: Number(row.price),
     discountPrice: row.discountPrice ? Number(row.discountPrice) : null,
     gstRate: Number(row.gstRate ?? 0),
+    suratPrice: row.suratPrice != null ? Number(row.suratPrice) : null,
     stock: Number(row.stock ?? 0),
     minStockAlert: Number(row.minStockAlert ?? 5),
     unit: row.unit,
@@ -249,7 +250,7 @@ export function createPublicRouter(
       db.models.Product.find({ status: 'published' }).sort({ createdAt: 1 }).lean(),
       db.models.ProductVariant.find(
         { active: true },
-        { id: 1, productId: 1, weightLabel: 1, sku: 1, sellingPrice: 1, discountPrice: 1, stock: 1, active: 1, purchasePrice: 1, _id: 0 }
+        { id: 1, productId: 1, weightLabel: 1, sku: 1, suratPrice: 1, sellingPrice: 1, discountPrice: 1, stock: 1, active: 1, purchasePrice: 1, _id: 0 }
       )
         .sort({ sellingPrice: 1 })
         .lean(),
@@ -326,6 +327,7 @@ export function createPublicRouter(
       const prodWeight = parseWeightGrams(base.weightLabel || (base.unit === 'gram' ? '1g' : '1kg')) || (base.unit === 'gram' ? 1 : 1000);
       const dynamicPrice = resolveTierSellingPrice({
         storedSellingPrice: base.price,
+        storedSuratPrice: base.suratPrice ?? null,
         baseCost,
         marginPercent: userMargin,
         weightInGrams: prodWeight,
@@ -359,6 +361,7 @@ export function createPublicRouter(
           }
           const vDynamicPrice = resolveTierSellingPrice({
             storedSellingPrice: v.sellingPrice,
+            storedSuratPrice: (v as any).suratPrice ?? null,
             baseCost: vBaseCost,
             marginPercent: userMargin,
             weightInGrams: vWeight,
@@ -399,7 +402,6 @@ export function createPublicRouter(
             productId: String(v.productId),
             weightLabel: String(v.weightLabel),
             sku: String(v.sku),
-            appliedProfitMargin: userMargin,
             sellingPrice: vDynamicPrice,
             discountPrice: vDynamicDiscount,
             stock: vStock,
@@ -410,6 +412,7 @@ export function createPublicRouter(
       const {
         purchasePrice: _sensitivePurchasePrice,
         minStockAlert: _sensitiveMinStockAlert,
+        suratPrice: _sensitiveSuratPrice,
         ...publicBase
       } = base;
 
@@ -417,7 +420,6 @@ export function createPublicRouter(
         ...publicBase,
         stock: isAuthenticated || suratOnDemand ? effectiveStock : base.stock,
         inStock: effectiveInStock,
-        appliedProfitMargin: userMargin,
         price: dynamicPrice,
         discountPrice: dynamicDiscountPrice,
         categoryName: r.categoryId ? catMap.get(String(r.categoryId)) || String(r.category) : String(r.category),

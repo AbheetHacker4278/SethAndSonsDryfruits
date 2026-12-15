@@ -24,6 +24,7 @@ import {
   calculateDynamicSellingPrice,
   calculateUniversalSellingPrice,
   calculateProductSellingPrice,
+  calculateProfitMetrics,
   resolveTierSellingPrice,
 } from '../data/products';
 
@@ -49,6 +50,7 @@ export {
   calculateDynamicSellingPrice,
   calculateUniversalSellingPrice,
   calculateProductSellingPrice,
+  calculateProfitMetrics,
   resolveTierSellingPrice,
 };
 
@@ -71,6 +73,7 @@ export function adjustProductPricingForMargin<T extends CatalogProduct | Product
     (!product.appliedProfitMargin || product.appliedProfitMargin === OTHER_CITY_MARGIN_PERCENT);
   const adjustedPrice = resolveTierSellingPrice({
     storedSellingPrice: preserveStored40 ? product.price : null,
+    storedSuratPrice: marginPercent !== OTHER_CITY_MARGIN_PERCENT ? (product as any).suratPrice : null,
     baseCost,
     marginPercent,
     weightInGrams: prodWeight,
@@ -107,6 +110,7 @@ export function adjustProductPricingForMargin<T extends CatalogProduct | Product
       appliedProfitMargin: marginPercent,
       sellingPrice: resolveTierSellingPrice({
         storedSellingPrice: vPreserveStored40 ? v.sellingPrice : null,
+        storedSuratPrice: marginPercent !== OTHER_CITY_MARGIN_PERCENT ? (v as any).suratPrice : null,
         baseCost: vBaseCost,
         marginPercent,
         weightInGrams: vWeight,
@@ -166,6 +170,7 @@ export interface CalculatedWeightTier {
   weightLabel: string;
   sku: string;
   purchasePrice: number;
+  suratPrice: number;
   sellingPrice: number;
   stock: number;
   active: boolean;
@@ -317,11 +322,16 @@ export function calculateKgMarginTiers(
   const sell500g = calculateProductSellingPrice(cost500g, 500, marginPercent);
   const sell1kg = calculateProductSellingPrice(cost1kg, 1000, marginPercent);
 
+  const surat250g = calculateProductSellingPrice(cost250g, 250, SURAT_MARGIN_PERCENT);
+  const surat500g = calculateProductSellingPrice(cost500g, 500, SURAT_MARGIN_PERCENT);
+  const surat1kg = calculateProductSellingPrice(cost1kg, 1000, SURAT_MARGIN_PERCENT);
+
   return [
     {
       weightLabel: '250g',
       sku: `${cleanSku}-250G`,
       purchasePrice: cost250g,
+      suratPrice: surat250g,
       sellingPrice: sell250g,
       stock: defaultStock,
       active: true,
@@ -330,6 +340,7 @@ export function calculateKgMarginTiers(
       weightLabel: '500g',
       sku: `${cleanSku}-500G`,
       purchasePrice: cost500g,
+      suratPrice: surat500g,
       sellingPrice: sell500g,
       stock: Math.max(5, Math.round(defaultStock * 0.75)),
       active: true,
@@ -338,6 +349,7 @@ export function calculateKgMarginTiers(
       weightLabel: '1kg',
       sku: `${cleanSku}-1KG`,
       purchasePrice: cost1kg,
+      suratPrice: surat1kg,
       sellingPrice: sell1kg,
       stock: Math.max(5, Math.round(defaultStock * 0.5)),
       active: true,
