@@ -195,11 +195,11 @@ export default function Login() {
             {(googleOneTapEnabled || googleOAuthEnabled) && (
               <div className="mt-6">
                 <div className="relative flex items-center justify-center my-5">
-                  <div className="border-t border-[#3d2a1d] w-full" />
-                  <span className="bg-[#FFFDF8]/68 dark:bg-[#140C08]/68 rounded-full px-3.5 text-[11px] uppercase tracking-[0.2em] text-[#d5c4b4]/70 font-semibold shrink-0">
+                  <div className="border-t border-[#543d2c]/30 dark:border-[#3d2a1d] w-full" />
+                  <span className="bg-[#FFFDF8]/85 dark:bg-[#140C08]/78 rounded-full px-3.5 py-0.5 text-[11px] uppercase tracking-[0.2em] text-[#5C4634] dark:text-[#d5c4b4]/85 font-semibold shrink-0">
                     Or Continue With
                   </span>
-                  <div className="border-t border-[#3d2a1d] w-full" />
+                  <div className="border-t border-[#543d2c]/30 dark:border-[#3d2a1d] w-full" />
                 </div>
                 <GoogleSignInButton mode="signin" />
               </div>

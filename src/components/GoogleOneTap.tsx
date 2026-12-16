@@ -322,7 +322,7 @@ export function GoogleSignInButton({
             className="min-h-[42px] flex items-center justify-center"
           />
           {gsiReady && (
-            <p className="text-[10px] text-[#d5c4b4]/75 tracking-wide mt-1.5">
+            <p className="text-[11px] text-[#5C4634] dark:text-[#d5c4b4]/85 font-medium tracking-wide mt-1.5">
               Instant One-Tap authentication powered by Google
             </p>
           )}
@@ -332,7 +332,7 @@ export function GoogleSignInButton({
       {!gsiReady && googleOAuthEnabled && (
         <a
           href={toApiUrl('/api/auth/google')}
-          className="w-full py-3.5 px-6 rounded-full text-xs font-bold tracking-wider uppercase bg-[#FFFDF8]/58 hover:bg-[#FFFDF8]/78 dark:bg-[#21150E]/62 dark:hover:bg-[#281A12]/78 backdrop-blur-xs text-[#faf6f0] border-2 border-[#543d2c] hover:border-[#dfc471]/70 transition-all flex items-center justify-center gap-3 shadow-sm hover:shadow-[0_0_20px_rgba(223,196,113,0.15)]"
+          className="w-full py-3.5 px-6 rounded-full text-xs font-bold tracking-wider uppercase bg-white/90 hover:bg-white dark:bg-[#21150E]/80 dark:hover:bg-[#281A12]/90 backdrop-blur-xs text-[#281A12] dark:text-[#faf6f0] border-2 border-[#543d2c]/45 dark:border-[#543d2c] hover:border-[#dfc471] transition-all flex items-center justify-center gap-3 shadow-sm hover:shadow-[0_0_20px_rgba(223,196,113,0.18)]"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
             <path

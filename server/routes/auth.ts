@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { AppConfig } from '../config.ts';
+import { AppConfig, loadConfig } from '../config.ts';
 import { DEFAULT_EMAIL_PREFERENCES, MongoDatabase } from '../db/mongo.ts';
 import {
   clearSessionCookie,
@@ -98,11 +98,28 @@ export function createAuthRouter(
     keyPrefix: 'auth-strict',
   });
 
+  const resolveGoogleRuntimeConfig = () => {
+    if (config.nodeEnv === 'test') {
+      return {
+        clientId: config.googleClientId,
+        clientSecret: config.googleClientSecret,
+        redirectUri: config.googleRedirectUri,
+      };
+    }
+    const fresh = loadConfig();
+    return {
+      clientId: config.googleClientId || fresh.googleClientId,
+      clientSecret: config.googleClientSecret || fresh.googleClientSecret,
+      redirectUri: fresh.googleRedirectUri || config.googleRedirectUri,
+    };
+  };
+
   router.get('/config', (_req, res) => {
+    const g = resolveGoogleRuntimeConfig();
     res.json({
-      googleOAuthEnabled: Boolean(config.googleClientId && config.googleClientSecret),
-      googleOneTapEnabled: Boolean(config.googleClientId),
-      googleClientId: config.googleClientId || null,
+      googleOAuthEnabled: Boolean(g.clientId && g.clientSecret),
+      googleOneTapEnabled: Boolean(g.clientId),
+      googleClientId: g.clientId || null,
       emailVerificationRequired: true,
     });
   });
@@ -1069,7 +1086,8 @@ export function createAuthRouter(
 
   // Google One-Tap Sign-In (verifies signed Google Identity Services JWT credential)
   router.post('/google/one-tap', authRateLimit, async (req, res) => {
-    if (!config.googleClientId) {
+    const g = resolveGoogleRuntimeConfig();
+    if (!g.clientId) {
       res.status(501).json({ error: 'Google One-Tap Sign-In is not configured on this server.' });
       return;
     }
@@ -1081,7 +1099,7 @@ export function createAuthRouter(
     }
 
     try {
-      const identity = await resolveGoogleIdToken(parsed.data.credential, config.googleClientId);
+      const identity = await resolveGoogleIdToken(parsed.data.credential, g.clientId);
       const outcome = await upsertGoogleCustomerAccount(identity, req, 'google_one_tap_login');
       if (!outcome.ok) {
         const errOutcome = outcome as { ok: false; status: number; code: string; error: string };
@@ -1110,7 +1128,8 @@ export function createAuthRouter(
 
   // Google OAuth 2.0
   router.get('/google', (_req, res) => {
-    if (!config.googleClientId || !config.googleClientSecret) {
+    const g = resolveGoogleRuntimeConfig();
+    if (!g.clientId || !g.clientSecret) {
       res.status(501).json({ error: 'Google OAuth is not configured on this server.' });
       return;
     }
@@ -1124,8 +1143,8 @@ export function createAuthRouter(
     });
 
     const params = new URLSearchParams({
-      client_id: config.googleClientId,
-      redirect_uri: config.googleRedirectUri,
+      client_id: g.clientId,
+      redirect_uri: g.redirectUri,
       response_type: 'code',
       scope: 'openid email profile',
       state,
@@ -1137,7 +1156,8 @@ export function createAuthRouter(
   });
 
   router.get('/google/callback', async (req, res) => {
-    if (!config.googleClientId || !config.googleClientSecret) {
+    const g = resolveGoogleRuntimeConfig();
+    if (!g.clientId || !g.clientSecret) {
       res.redirect(`${config.appUrl}/login?error=oauth_not_configured`);
       return;
     }
@@ -1158,9 +1178,9 @@ export function createAuthRouter(
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
           code,
-          client_id: config.googleClientId,
-          client_secret: config.googleClientSecret,
-          redirect_uri: config.googleRedirectUri,
+          client_id: g.clientId,
+          client_secret: g.clientSecret,
+          redirect_uri: g.redirectUri,
           grant_type: 'authorization_code',
         }),
       });

@@ -204,12 +204,12 @@ export default function Register() {
 
             {/* Quick One-Tap Google Sign-Up Option */}
             {(googleOneTapEnabled || googleOAuthEnabled) && (
-              <div className="mb-6 p-4 rounded-2xl bg-[#FFFDF8]/45 dark:bg-[#160D09]/50 border border-[#dfc471]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="mb-6 p-4 rounded-2xl bg-[#FFFDF8]/75 dark:bg-[#160D09]/55 border border-[#dfc471]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
                 <div>
-                  <div className="text-xs font-bold uppercase tracking-wider text-[#dfc471]">
+                  <div className="text-xs font-bold uppercase tracking-wider text-[#7A5B12] dark:text-[#dfc471]">
                     Express Registration
                   </div>
-                  <p className="text-[11px] sm:text-xs text-[#d5c4b4] mt-0.5">
+                  <p className="text-xs text-[#4A3B2C] dark:text-[#d5c4b4] mt-0.5">
                     Create your Users account in one tap using your verified Google profile.
                   </p>
                 </div>
