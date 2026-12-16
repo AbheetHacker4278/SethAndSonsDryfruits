@@ -21,13 +21,14 @@ import {
 import ScrollReveal from '../components/ScrollReveal';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
 import AuthMountainBackdrop from '../components/AuthMountainBackdrop';
+import { GoogleSignInButton } from '../components/GoogleOneTap';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest, ApiError, AuthUser } from '../services/api';
 import { evaluatePasswordStrength } from '../utils/passwordStrength';
 
 export default function Register() {
   const navigate = useNavigate();
-  const { setUser } = useAuth();
+  const { setUser, googleOneTapEnabled, googleOAuthEnabled } = useAuth();
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -198,6 +199,23 @@ export default function Register() {
               <div className="mb-5 p-3.5 rounded-2xl bg-emerald-950/80 border-2 border-emerald-500/50 text-emerald-200 text-xs sm:text-sm flex items-start gap-3 shadow-lg">
                 <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                 <span className="leading-relaxed font-medium">{successMsg} Redirecting to verification...</span>
+              </div>
+            )}
+
+            {/* Quick One-Tap Google Sign-Up Option */}
+            {(googleOneTapEnabled || googleOAuthEnabled) && (
+              <div className="mb-6 p-4 rounded-2xl bg-[#FFFDF8]/45 dark:bg-[#160D09]/50 border border-[#dfc471]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-[#dfc471]">
+                    Express Registration
+                  </div>
+                  <p className="text-[11px] sm:text-xs text-[#d5c4b4] mt-0.5">
+                    Create your Users account in one tap using your verified Google profile.
+                  </p>
+                </div>
+                <div className="shrink-0">
+                  <GoogleSignInButton mode="signup" />
+                </div>
               </div>
             )}
 

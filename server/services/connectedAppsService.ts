@@ -519,21 +519,27 @@ export function createConnectedAppsService(deps: {
   }
 
   async function buildGoogleOAuthReport(nowIso: string): Promise<ConnectedAppReport> {
-    const configured = Boolean(config.googleClientId && config.googleClientSecret);
+    const oneTapConfigured = Boolean(config.googleClientId);
+    const fullOAuthConfigured = Boolean(config.googleClientId && config.googleClientSecret);
+    const configured = oneTapConfigured;
     const linkedUsers = await db.models.Customer.countDocuments({
       googleId: { $nin: [null, ''] },
     });
 
     return {
       id: 'google_oauth',
-      name: 'Google OAuth 2.0 Sign-In',
+      name: 'Google One-Tap & OAuth Sign-In',
       category: 'Customer Authentication',
       description:
-        'Enables one-click Google sign-in & account creation on the customer Storefront.',
+        'Enables floating Google One-Tap Sign-In & instant Google account creation on the customer Storefront.',
       configured,
       connected: configured,
       status: configured ? 'connected' : 'not_configured',
-      statusLabel: configured ? 'Active & Enabled' : 'Not Configured',
+      statusLabel: fullOAuthConfigured
+        ? 'One-Tap & OAuth Active'
+        : oneTapConfigured
+          ? 'Google One-Tap Active'
+          : 'Not Configured',
       planName: 'Google Identity Services',
       billingModel: 'free_tier',
       credits: {
@@ -543,7 +549,7 @@ export function createConnectedAppsService(deps: {
         limit: null,
         remaining: null,
         usedPercent: null,
-        note: 'Google OAuth 2.0 authentication is free with no per-login credit consumption.',
+        note: 'Google One-Tap & OAuth 2.0 authentication is free with no per-login credit consumption.',
       },
       metrics: [
         {
@@ -554,15 +560,17 @@ export function createConnectedAppsService(deps: {
         {
           label: 'Billing Model',
           value: 'Unlimited Free',
-          sublabel: 'Standard OAuth 2.0 tier',
+          sublabel: 'Google Identity Services',
         },
       ],
       highlights: configured
         ? [
             `Client ID: ${maskIdentifier(config.googleClientId, 10, 12)}`,
-            `Callback URI: ${config.googleRedirectUri}`,
+            fullOAuthConfigured
+              ? `Callback URI: ${config.googleRedirectUri}`
+              : 'One-Tap active (add GOOGLE_CLIENT_SECRET for redirect fallback)',
           ]
-        : ['Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to enable Google sign-in'],
+        : ['Set GOOGLE_CLIENT_ID (and optional GOOGLE_CLIENT_SECRET) to enable Google One-Tap Sign-In'],
       portalUrl: 'https://console.cloud.google.com/apis/credentials',
       lastCheckedAt: nowIso,
     };

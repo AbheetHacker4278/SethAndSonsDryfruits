@@ -24,6 +24,7 @@ import {
   createAdminSegmentsRouter,
 } from './routes/adminSegmentation.ts';
 import { createAuthRouter } from './routes/auth.ts';
+import type { GoogleTokenVerifier } from './services/googleOneTapService.ts';
 import { createCartRouter } from './routes/cart.ts';
 import { createOrdersRouter } from './routes/orders.ts';
 import { createPaymentsRouter } from './routes/payments.ts';
@@ -103,6 +104,7 @@ export async function createApp(overrides?: {
   canvaService?: CanvaService;
   canvaFetch?: CanvaFetch;
   connectedAppsFetch?: CanvaFetch;
+  googleTokenVerifier?: GoogleTokenVerifier;
   startQueueWorker?: boolean;
 }): Promise<AppInstance> {
   const baseConfig = loadConfig();
@@ -182,7 +184,14 @@ export async function createApp(overrides?: {
 
   // API Routes (wrapped to forward async/await rejections cleanly into Express 4 error middleware)
   app.use('/api', wrapRouterAsync(createPublicRouter(db, config, { transport, queue, mediaStorage, cache })));
-  app.use('/api/auth', wrapRouterAsync(createAuthRouter(db, config, emailService)));
+  app.use(
+    '/api/auth',
+    wrapRouterAsync(
+      createAuthRouter(db, config, emailService, {
+        googleTokenVerifier: overrides?.googleTokenVerifier,
+      })
+    )
+  );
   app.use('/api/account', wrapRouterAsync(createAccountRouter(db, config, emailService, mediaStorage)));
   app.use('/api/cart', wrapRouterAsync(createCartRouter(db)));
   app.use('/api/orders', wrapRouterAsync(createOrdersRouter(db, emailService)));

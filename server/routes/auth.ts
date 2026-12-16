@@ -15,6 +15,12 @@ import {
 } from '../middleware/security.ts';
 import { EmailService } from '../services/emailService.ts';
 import {
+  GoogleTokenVerificationError,
+  verifyGoogleIdToken,
+  type GoogleTokenVerifier,
+  type VerifiedGoogleIdentity,
+} from '../services/googleOneTapService.ts';
+import {
   generateSecureToken,
   hashPassword,
   hashToken,
@@ -72,8 +78,18 @@ const adminOtpVerifySchema = z.object({
   rememberMe: z.boolean().optional().default(true),
 });
 
-export function createAuthRouter(db: MongoDatabase, config: AppConfig, emailService: EmailService) {
+const googleOneTapSchema = z.object({
+  credential: z.string().trim().min(10, 'Invalid Google credential token'),
+});
+
+export function createAuthRouter(
+  db: MongoDatabase,
+  config: AppConfig,
+  emailService: EmailService,
+  options?: { googleTokenVerifier?: GoogleTokenVerifier }
+) {
   const router = Router();
+  const resolveGoogleIdToken = options?.googleTokenVerifier || verifyGoogleIdToken;
 
   const authRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30, keyPrefix: 'auth' });
   const strictAuthRateLimit = createRateLimiter({
@@ -85,6 +101,8 @@ export function createAuthRouter(db: MongoDatabase, config: AppConfig, emailServ
   router.get('/config', (_req, res) => {
     res.json({
       googleOAuthEnabled: Boolean(config.googleClientId && config.googleClientSecret),
+      googleOneTapEnabled: Boolean(config.googleClientId),
+      googleClientId: config.googleClientId || null,
       emailVerificationRequired: true,
     });
   });
@@ -929,6 +947,167 @@ export function createAuthRouter(db: MongoDatabase, config: AppConfig, emailServ
     });
   });
 
+  async function upsertGoogleCustomerAccount(
+    profile: VerifiedGoogleIdentity,
+    req: any,
+    method: 'google_oauth_login' | 'google_one_tap_login'
+  ): Promise<
+    | { ok: true; customer: any; defaultAddr: any; isNewUser: boolean }
+    | { ok: false; status: number; code: string; error: string }
+  > {
+    const cleanEmail = normalizeEmail(profile.email);
+    const now = new Date().toISOString();
+
+    let existing =
+      (await db.models.Customer.findOne({ googleId: profile.sub }).lean()) ||
+      (await db.models.Customer.findOne({ email: cleanEmail }).lean());
+
+    if (existing) {
+      if (existing.role === 'admin') {
+        return {
+          ok: false,
+          status: 403,
+          code: 'admin_otp_required',
+          error: 'Administrator accounts must sign in using Email OTP on the Admin Portal.',
+        };
+      }
+      if (existing.isActive === false) {
+        return {
+          ok: false,
+          status: 403,
+          code: 'account_deactivated',
+          error: 'This account has been deactivated. Contact the Super Admin for assistance.',
+        };
+      }
+
+      const nextUpdates: Record<string, unknown> = {
+        googleId: existing.googleId || profile.sub,
+        emailVerified: profile.emailVerified ? true : existing.emailVerified,
+        emailVerifiedAt: existing.emailVerifiedAt || (profile.emailVerified ? now : null),
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        updatedAt: now,
+      };
+      if (!existing.profilePicture && profile.picture) {
+        nextUpdates.profilePicture = profile.picture;
+      }
+      await db.models.Customer.updateOne({ id: existing.id }, { $set: nextUpdates });
+      existing = await db.models.Customer.findOne({ id: existing.id }).lean();
+
+      const defaultAddr =
+        (await db.models.CustomerAddress.findOne({ customerId: existing!.id, isDefault: true }).lean()) ||
+        (await db.models.CustomerAddress.findOne({ customerId: existing!.id }).sort({ createdAt: -1 }).lean());
+
+      await logAudit(db, {
+        actorId: existing!.id,
+        actorEmail: existing!.email,
+        action: method,
+        entityType: 'customer',
+        entityId: existing!.id,
+        details: { isNewUser: false },
+        ipAddress: req.ip || '',
+      });
+
+      return { ok: true, customer: existing, defaultAddr, isNewUser: false };
+    }
+
+    const custId = `cust_${crypto.randomUUID()}`;
+    const displayName = profile.name || cleanEmail.split('@')[0];
+    const createdDoc = await db.models.Customer.create({
+      id: custId,
+      name: displayName,
+      email: cleanEmail,
+      emailVerified: Boolean(profile.emailVerified),
+      emailVerifiedAt: profile.emailVerified ? now : null,
+      phone: '',
+      passwordHash: '',
+      role: 'customer',
+      isActive: true,
+      profilePicture: profile.picture || null,
+      tier: 'Privileged Patron',
+      loyaltyPoints: 0,
+      marketingConsent: false,
+      emailPreferences: DEFAULT_EMAIL_PREFERENCES,
+      googleId: profile.sub,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const createdObj = createdDoc.toObject ? createdDoc.toObject() : createdDoc;
+
+    await createAdminNotification(db, {
+      type: 'new_customer',
+      title: `New Customer Registered via Google: ${displayName}`,
+      message: `${displayName} (${cleanEmail}) joined via Google Sign-In.`,
+      severity: 'info',
+      entityType: 'customer',
+      entityId: custId,
+    });
+
+    if (profile.emailVerified) {
+      try {
+        await emailService.sendWelcomeEmail(
+          { id: custId, name: displayName, email: cleanEmail },
+          getRequestOrigin(req, config.appUrl)
+        );
+      } catch {
+        // non-fatal welcome email failure
+      }
+    }
+
+    await logAudit(db, {
+      actorId: custId,
+      actorEmail: cleanEmail,
+      action: method,
+      entityType: 'customer',
+      entityId: custId,
+      details: { isNewUser: true },
+      ipAddress: req.ip || '',
+    });
+
+    return { ok: true, customer: createdObj, defaultAddr: null, isNewUser: true };
+  }
+
+  // Google One-Tap Sign-In (verifies signed Google Identity Services JWT credential)
+  router.post('/google/one-tap', authRateLimit, async (req, res) => {
+    if (!config.googleClientId) {
+      res.status(501).json({ error: 'Google One-Tap Sign-In is not configured on this server.' });
+      return;
+    }
+
+    const parsed = googleOneTapSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Google credential is required.' });
+      return;
+    }
+
+    try {
+      const identity = await resolveGoogleIdToken(parsed.data.credential, config.googleClientId);
+      const outcome = await upsertGoogleCustomerAccount(identity, req, 'google_one_tap_login');
+      if (!outcome.ok) {
+        const errOutcome = outcome as { ok: false; status: number; code: string; error: string };
+        res.status(errOutcome.status).json({ error: errOutcome.error, code: errOutcome.code });
+        return;
+      }
+
+      const rawSession = await createSessionRecord(db, outcome.customer.id, true, req);
+      setSessionCookie(res, config, rawSession, true);
+
+      res.json({
+        message: outcome.isNewUser
+          ? 'Welcome! Your account has been created with Google.'
+          : 'Signed in with Google successfully.',
+        user: mapCustomerRow(outcome.customer, outcome.defaultAddr),
+        isNewUser: outcome.isNewUser,
+      });
+    } catch (err) {
+      if (err instanceof GoogleTokenVerificationError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(401).json({ error: 'Google One-Tap verification failed. Please try again.' });
+    }
+  });
+
   // Google OAuth 2.0
   router.get('/google', (_req, res) => {
     if (!config.googleClientId || !config.googleClientSecret) {
@@ -1007,47 +1186,24 @@ export function createAuthRouter(db: MongoDatabase, config: AppConfig, emailServ
         return;
       }
 
-      const cleanEmail = normalizeEmail(profile.email);
-      const now = new Date().toISOString();
-      let existing = await db.models.Customer.findOne({ email: cleanEmail }).lean();
-
-      if (!existing) {
-        const custId = `cust_${crypto.randomUUID()}`;
-        existing = (
-          await db.models.Customer.create({
-            id: custId,
-            name: profile.name || cleanEmail.split('@')[0],
-            email: cleanEmail,
-            emailVerified: Boolean(profile.email_verified),
-            emailVerifiedAt: profile.email_verified ? now : null,
-            phone: '',
-            passwordHash: '',
-            role: 'customer',
-            isActive: true,
-            profilePicture: profile.picture || null,
-            tier: 'Privileged Patron',
-            loyaltyPoints: 0,
-            marketingConsent: false,
-            emailPreferences: DEFAULT_EMAIL_PREFERENCES,
-            googleId: profile.sub,
-            createdAt: now,
-            updatedAt: now,
-          })
-        ).toObject();
-      } else {
-        await db.models.Customer.updateOne(
-          { id: existing.id },
-          {
-            $set: {
-              googleId: existing.googleId || profile.sub,
-              emailVerified: profile.email_verified ? true : existing.emailVerified,
-              updatedAt: now,
-            },
-          }
-        );
+      const outcome = await upsertGoogleCustomerAccount(
+        {
+          sub: profile.sub,
+          email: profile.email,
+          emailVerified: Boolean(profile.email_verified),
+          name: profile.name || '',
+          picture: profile.picture || null,
+        },
+        req,
+        'google_oauth_login'
+      );
+      if (!outcome.ok) {
+        const errOutcome = outcome as { ok: false; status: number; code: string; error: string };
+        res.redirect(`${config.appUrl}/login?error=${encodeURIComponent(errOutcome.code)}`);
+        return;
       }
 
-      const rawSession = await createSessionRecord(db, existing.id, true, req);
+      const rawSession = await createSessionRecord(db, outcome.customer.id, true, req);
       setSessionCookie(res, config, rawSession, true);
       res.redirect(`${config.appUrl}/account`);
     } catch {

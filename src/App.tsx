@@ -74,6 +74,7 @@ const AdminSupport = lazy(() => import('./pages/admin/AdminSupport'));
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import AnalyticsConsentBanner from './components/AnalyticsConsentBanner';
+import { GoogleOneTapPrompt } from './components/GoogleOneTap';
 import { syncClarityLifecycle } from './services/analytics/clarity';
 import { trackAddToCart, trackRemoveFromCart } from './services/analytics/analytics';
 
@@ -548,6 +549,7 @@ function AppRoutes() {
       )}
       {!isAdminPath && (
         <>
+          <GoogleOneTapPrompt />
           <Navbar selectedCount={activeSelectedCount} onOpenCart={handleOpenCart} />
           <CartDrawer
             isOpen={isCartOpen}

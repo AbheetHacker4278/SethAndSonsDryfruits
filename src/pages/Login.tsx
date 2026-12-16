@@ -13,14 +13,15 @@ import {
 } from 'lucide-react';
 import ScrollReveal from '../components/ScrollReveal';
 import AuthMountainBackdrop from '../components/AuthMountainBackdrop';
+import { GoogleSignInButton } from '../components/GoogleOneTap';
 import { useAuth } from '../context/AuthContext';
-import { apiRequest, ApiError, AuthUser, toApiUrl } from '../services/api';
+import { apiRequest, ApiError, AuthUser } from '../services/api';
 
 export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const { user, loading, setUser, googleOAuthEnabled } = useAuth();
+  const { user, loading, setUser, googleOAuthEnabled, googleOneTapEnabled } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -190,8 +191,8 @@ export default function Login() {
               </button>
             </form>
 
-            {/* Google OAuth Option */}
-            {googleOAuthEnabled && (
+            {/* Google One-Tap / OAuth Option */}
+            {(googleOneTapEnabled || googleOAuthEnabled) && (
               <div className="mt-6">
                 <div className="relative flex items-center justify-center my-5">
                   <div className="border-t border-[#3d2a1d] w-full" />
@@ -200,30 +201,7 @@ export default function Login() {
                   </span>
                   <div className="border-t border-[#3d2a1d] w-full" />
                 </div>
-                <a
-                  href={toApiUrl('/api/auth/google')}
-                  className="w-full py-3.5 px-6 rounded-full text-xs font-bold tracking-wider uppercase bg-[#FFFDF8]/58 hover:bg-[#FFFDF8]/78 dark:bg-[#21150E]/62 dark:hover:bg-[#281A12]/78 backdrop-blur-xs text-[#faf6f0] border-2 border-[#543d2c] hover:border-[#dfc471]/70 transition-all flex items-center justify-center gap-3 shadow-sm hover:shadow-[0_0_20px_rgba(223,196,113,0.15)]"
-                >
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="#EA4335"
-                      d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.8 14.8 1 12 1 7.5 1 3.7 3.6 1.9 7.3l3.7 2.9C6.5 7.4 9 5 12 5z"
-                    />
-                    <path
-                      fill="#4285F4"
-                      d="M23.5 12.3c0-.8-.1-1.7-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5 3.7-8.8z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.6 14.8c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3L1.9 7.3C.7 9.7 0 12.3 0 15s.7 5.3 1.9 7.7l3.7-2.9c-.2-.7-.4-1.5-.4-2.3z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3 0-5.5-2-6.4-4.8L1.9 16.4C3.7 20.1 7.5 23 12 23z"
-                    />
-                  </svg>
-                  <span>Continue with Google</span>
-                </a>
+                <GoogleSignInButton mode="signin" />
               </div>
             )}
 

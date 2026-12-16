@@ -17,6 +17,8 @@ interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
   googleOAuthEnabled: boolean;
+  googleOneTapEnabled: boolean;
+  googleClientId: string | null;
   products: CatalogProduct[];
   categories: PublicCategory[];
   publicSettings: PublicSettingsPayload | null;
@@ -28,6 +30,7 @@ interface AuthContextValue {
   refreshProducts: () => Promise<void>;
   refreshPublicSettings: () => Promise<void>;
   refreshUser: () => Promise<AuthUser | null>;
+  signInWithGoogleCredential: (credential: string) => Promise<{ user: AuthUser; isNewUser: boolean }>;
   setUser: (user: AuthUser | null) => void;
   logout: () => Promise<void>;
 }
@@ -63,6 +66,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(false);
   const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false);
+  const [googleOneTapEnabled, setGoogleOneTapEnabled] = useState(false);
+  const [googleClientId, setGoogleClientId] = useState<string | null>(null);
   const [rawProducts, setRawProducts] = useState<CatalogProduct[]>(PRODUCTS);
   const [productsLoadedFromApi, setProductsLoadedFromApi] = useState(false);
   const [categories, setCategories] = useState<PublicCategory[]>([]);
@@ -201,14 +206,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
     void withTransientRetry(
-      () => apiRequest<{ googleOAuthEnabled: boolean }>('/api/auth/config'),
+      () =>
+        apiRequest<{
+          googleOAuthEnabled: boolean;
+          googleOneTapEnabled?: boolean;
+          googleClientId?: string | null;
+        }>('/api/auth/config'),
       isCancelled
     )
       .then(cfg => {
-        if (!cancelled) setGoogleOAuthEnabled(Boolean(cfg.googleOAuthEnabled));
+        if (!cancelled) {
+          setGoogleOAuthEnabled(Boolean(cfg.googleOAuthEnabled));
+          setGoogleOneTapEnabled(Boolean(cfg.googleOneTapEnabled ?? cfg.googleClientId));
+          setGoogleClientId(cfg.googleClientId || null);
+        }
       })
       .catch(() => {
-        if (!cancelled) setGoogleOAuthEnabled(false);
+        if (!cancelled) {
+          setGoogleOAuthEnabled(false);
+          setGoogleOneTapEnabled(false);
+          setGoogleClientId(null);
+        }
       });
 
     return () => {
@@ -231,6 +249,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('as:session-expired', onExpired);
   }, []);
 
+  const signInWithGoogleCredential = useCallback(async (credential: string) => {
+    const res = await apiRequest<{ user: AuthUser; isNewUser?: boolean }>('/api/auth/google/one-tap', {
+      method: 'POST',
+      body: { credential },
+    });
+    setUser(res.user);
+    return { user: res.user, isNewUser: Boolean(res.isNewUser) };
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' });
@@ -245,6 +272,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user,
     loading,
     googleOAuthEnabled,
+    googleOneTapEnabled,
+    googleClientId,
     products,
     categories,
     publicSettings,
@@ -256,9 +285,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refreshProducts,
     refreshPublicSettings,
     refreshUser,
+    signInWithGoogleCredential,
     setUser,
     logout,
-  }), [user, loading, googleOAuthEnabled, products, categories, publicSettings, profitMargin, shippingFee, shippingCity, isSurat, hasCompleteShippingAddress, refreshProducts, refreshPublicSettings, refreshUser, setUser, logout]);
+  }), [user, loading, googleOAuthEnabled, googleOneTapEnabled, googleClientId, products, categories, publicSettings, profitMargin, shippingFee, shippingCity, isSurat, hasCompleteShippingAddress, refreshProducts, refreshPublicSettings, refreshUser, signInWithGoogleCredential, setUser, logout]);
 
   return (
     <AuthContext.Provider
