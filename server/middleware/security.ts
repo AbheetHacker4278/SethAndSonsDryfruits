@@ -30,6 +30,8 @@ export interface AuthenticatedUser {
   marketingConsentAt: string | null;
   consentSource: string | null;
   unsubscribedAt: string | null;
+  googleConnected?: boolean;
+  googleLinkedAt?: string | null;
   emailPreferences: Record<string, Record<string, boolean>>;
   shippingAddress?: {
     id?: string;
@@ -379,6 +381,8 @@ export function mapCustomerRow(row: Record<string, any>, defaultAddress?: Record
     marketingConsentAt: row.marketingConsentAt ? String(row.marketingConsentAt) : null,
     consentSource: row.consentSource ? String(row.consentSource) : null,
     unsubscribedAt: row.unsubscribedAt ? String(row.unsubscribedAt) : null,
+    googleConnected: Boolean(row.googleId),
+    googleLinkedAt: row.googleLinkedAt ? String(row.googleLinkedAt) : null,
     emailPreferences: prefs,
     shippingAddress,
     profitMargin,

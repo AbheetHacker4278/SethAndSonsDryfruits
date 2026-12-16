@@ -38,6 +38,8 @@ export interface AuthUser {
   marketingConsentAt: string | null;
   consentSource: string | null;
   unsubscribedAt: string | null;
+  googleConnected?: boolean;
+  googleLinkedAt?: string | null;
   shippingAddress?: AddressItem | null;
   profitMargin?: number;
   shippingFee?: number;

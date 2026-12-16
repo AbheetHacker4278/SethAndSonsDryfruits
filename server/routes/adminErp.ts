@@ -4568,8 +4568,17 @@ export function createAdminErpRouter(
       custFilter.isOneTime = true;
     }
 
+    const resolveCustomerGoogleCategory = (r: any): 'google_direct' | 'google_linked' | 'email_only' => {
+      const hasGoogle = Boolean(
+        (r.googleId && String(r.googleId).trim()) || String(r.source || '').toLowerCase() === 'google'
+      );
+      if (!hasGoogle) return 'email_only';
+      const hasPassword = Boolean(r.passwordHash && String(r.passwordHash).trim());
+      return hasPassword ? 'google_linked' : 'google_direct';
+    };
+
     const [rows, orders, addresses] = await Promise.all([
-      db.models.Customer.find(custFilter, { passwordHash: 0, _id: 0 })
+      db.models.Customer.find(custFilter, { _id: 0 })
         .sort({ createdAt: -1 })
         .lean(),
       db.models.Order.find({}, { customerId: 1, status: 1, totalAmount: 1, createdAt: 1, shippingAddress: 1, _id: 0 }).sort({ createdAt: -1 }).lean(),
@@ -4614,9 +4623,8 @@ export function createAdminErpRouter(
       .map(r => {
         const st = statsMap.get(r.id) || { totalOrders: 0, totalSpent: 0, lastOrderAt: null };
         const addr = addressMap.get(r.id) || null;
-        const signedUpWithGoogle = Boolean(
-          (r.googleId && String(r.googleId).trim()) || String(r.source || '').toLowerCase() === 'google'
-        );
+        const googleAuthCategory = resolveCustomerGoogleCategory(r);
+        const signedUpWithGoogle = googleAuthCategory !== 'email_only';
         return {
           id: String(r.id),
           name: String(r.name),
@@ -4634,7 +4642,17 @@ export function createAdminErpRouter(
           isOneTime: Boolean(r.isOneTime),
           source: String(r.source || 'web'),
           signedUpWithGoogle,
-          authProvider: signedUpWithGoogle ? 'google' : r.isOneTime ? String(r.source || 'manual') : 'email',
+          googleAuthCategory,
+          hasGoogleLinked: googleAuthCategory === 'google_linked',
+          googleLinkedAt: r.googleLinkedAt ? String(r.googleLinkedAt) : null,
+          authProvider:
+            googleAuthCategory === 'google_linked'
+              ? 'email_google_linked'
+              : googleAuthCategory === 'google_direct'
+              ? 'google'
+              : r.isOneTime
+              ? String(r.source || 'manual')
+              : 'email',
           totalOrders: st.totalOrders,
           totalSpent: st.totalSpent,
           address: addr,
@@ -4642,6 +4660,8 @@ export function createAdminErpRouter(
       })
       .filter(c => {
         if (segment === 'google' && !c.signedUpWithGoogle) return false;
+        if (segment === 'google_direct' && c.googleAuthCategory !== 'google_direct') return false;
+        if (segment === 'google_linked' && c.googleAuthCategory !== 'google_linked') return false;
         if (segment === 'non_google' && c.signedUpWithGoogle) return false;
         if (segment === 'new' && String(c.createdAt) < thirtyDaysAgo) return false;
         if (segment === 'no_orders' && c.totalOrders > 0) return false;
@@ -4676,7 +4696,7 @@ export function createAdminErpRouter(
 
   router.get('/customers/stats', requirePermission('customers'), async (_req, res) => {
     const [customers, orders] = await Promise.all([
-      db.models.Customer.find({ role: 'customer' }, { passwordHash: 0, _id: 0 }).lean(),
+      db.models.Customer.find({ role: 'customer' }, { _id: 0 }).lean(),
       db.models.Order.find({}, { customerId: 1, status: 1, totalAmount: 1, createdAt: 1, _id: 0 }).lean(),
     ]);
 
@@ -4693,9 +4713,22 @@ export function createAdminErpRouter(
     const registeredCustomers = customers.filter(c => !c.isOneTime);
     const oneTimeCustomersCount = customers.filter(c => Boolean(c.isOneTime)).length;
     const totalCustomers = registeredCustomers.length;
-    const googleSignupCount = registeredCustomers.filter(
-      c => Boolean((c.googleId && String(c.googleId).trim()) || String(c.source || '').toLowerCase() === 'google')
-    ).length;
+    let googleDirectCount = 0;
+    let googleLinkedCount = 0;
+    for (const c of registeredCustomers) {
+      const hasGoogle = Boolean(
+        (c.googleId && String(c.googleId).trim()) || String(c.source || '').toLowerCase() === 'google'
+      );
+      if (hasGoogle) {
+        const hasPassword = Boolean(c.passwordHash && String(c.passwordHash).trim());
+        if (hasPassword) {
+          googleLinkedCount += 1;
+        } else {
+          googleDirectCount += 1;
+        }
+      }
+    }
+    const googleSignupCount = googleDirectCount + googleLinkedCount;
     const nonGoogleSignupCount = Math.max(0, totalCustomers - googleSignupCount);
     let verifiedCount = 0;
     let unverifiedCount = 0;
@@ -4759,6 +4792,8 @@ export function createAdminErpRouter(
       totalCustomers,
       oneTimeCustomersCount,
       googleSignupCount,
+      googleDirectCount,
+      googleLinkedCount,
       nonGoogleSignupCount,
       verifiedCount,
       unverifiedCount,
@@ -5375,11 +5410,17 @@ export function createAdminErpRouter(
         email: c.email,
         phone: c.phone || '',
         emailVerified: c.emailVerified ? 'Yes' : 'No',
-        signUpMethod: Boolean((c.googleId && String(c.googleId).trim()) || String(c.source || '').toLowerCase() === 'google')
-          ? 'Google'
-          : c.isOneTime
-          ? `Manual (${String(c.source || 'Direct')})`
-          : 'Email',
+        signUpMethod: (() => {
+          const hasGoogle = Boolean(
+            (c.googleId && String(c.googleId).trim()) || String(c.source || '').toLowerCase() === 'google'
+          );
+          if (hasGoogle) {
+            return Boolean(c.passwordHash && String(c.passwordHash).trim())
+              ? 'Email + Google Connected'
+              : 'Google Sign-Up';
+          }
+          return c.isOneTime ? `Manual (${String(c.source || 'Direct')})` : 'Email Only';
+        })(),
         isActive: c.isActive !== false ? 'Active' : 'Inactive',
         totalOrders: s.orders,
         totalSpent: s.spent,
@@ -5441,6 +5482,14 @@ export function createAdminErpRouter(
         signedUpWithGoogle: Boolean(
           (cust.googleId && String(cust.googleId).trim()) || String(cust.source || '').toLowerCase() === 'google'
         ),
+        googleAuthCategory: (() => {
+          const hasGoogle = Boolean(
+            (cust.googleId && String(cust.googleId).trim()) || String(cust.source || '').toLowerCase() === 'google'
+          );
+          if (!hasGoogle) return 'email_only';
+          return Boolean(cust.passwordHash && String(cust.passwordHash).trim()) ? 'google_linked' : 'google_direct';
+        })(),
+        googleLinkedAt: (cust as any).googleLinkedAt ? String((cust as any).googleLinkedAt) : null,
         source: String(cust.source || 'web'),
         internalNotes: cust.internalNotes || '',
         createdAt: cust.createdAt,

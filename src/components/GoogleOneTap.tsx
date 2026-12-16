@@ -61,6 +61,7 @@ const DISMISS_COOLDOWN_MS = 30 * 60 * 1000;
 let gsiLoadPromise: Promise<boolean> | null = null;
 let initializedKey: string | null = null;
 let credentialSubscribers = new Set<(credential: string) => void>();
+let linkCredentialSubscribers = new Set<(credential: string) => void>();
 
 export function loadGoogleIdentityScript(): Promise<boolean> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -106,7 +107,7 @@ export function loadGoogleIdentityScript(): Promise<boolean> {
 
 function ensureGoogleInitialized(
   clientId: string,
-  mode: 'prompt_fedcm' | 'redirect_button'
+  mode: 'prompt_fedcm' | 'redirect_button' | 'link_popup'
 ) {
   const gsi = window.google?.accounts?.id;
   if (!gsi || !clientId) return false;
@@ -119,6 +120,21 @@ function ensureGoogleInitialized(
         login_uri: toApiUrl('/api/auth/google/gsi-redirect'),
         cancel_on_tap_outside: true,
         context: 'signin',
+        itp_support: true,
+      });
+    } else if (mode === 'link_popup') {
+      gsi.initialize({
+        client_id: clientId,
+        ux_mode: 'popup',
+        callback: (response: GoogleCredentialResponse) => {
+          if (!response?.credential) return;
+          for (const handler of linkCredentialSubscribers) {
+            handler(response.credential);
+          }
+        },
+        auto_select: false,
+        cancel_on_tap_outside: true,
+        context: 'use',
         itp_support: true,
       });
     } else {
@@ -140,6 +156,29 @@ function ensureGoogleInitialized(
     initializedKey = key;
   }
   return true;
+}
+
+function GoogleLogoIcon() {
+  return (
+    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#EA4335"
+        d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.8 14.8 1 12 1 7.5 1 3.7 3.6 1.9 7.3l3.7 2.9C6.5 7.4 9 5 12 5z"
+      />
+      <path
+        fill="#4285F4"
+        d="M23.5 12.3c0-.8-.1-1.7-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5 3.7-8.8z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.6 14.8c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3L1.9 7.3C.7 9.7 0 12.3 0 15s.7 5.3 1.9 7.7l3.7-2.9c-.2-.7-.4-1.5-.4-2.3z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3 0-5.5-2-6.4-4.8L1.9 16.4C3.7 20.1 7.5 23 12 23z"
+      />
+    </svg>
+  );
 }
 
 /**
@@ -342,24 +381,7 @@ export function GoogleSignInButton({
           href={toApiUrl('/api/auth/google')}
           className="w-full py-3.5 px-6 rounded-full text-xs font-bold tracking-wider uppercase bg-white/95 hover:bg-white dark:bg-[#21150E]/85 dark:hover:bg-[#281A12]/95 backdrop-blur-xs text-[#281A12] dark:text-[#faf6f0] border-2 border-[#543d2c]/45 dark:border-[#543d2c] hover:border-[#dfc471] transition-all flex items-center justify-center gap-3 shadow-sm hover:shadow-[0_0_20px_rgba(223,196,113,0.18)]"
         >
-          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              fill="#EA4335"
-              d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.8 14.8 1 12 1 7.5 1 3.7 3.6 1.9 7.3l3.7 2.9C6.5 7.4 9 5 12 5z"
-            />
-            <path
-              fill="#4285F4"
-              d="M23.5 12.3c0-.8-.1-1.7-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5 3.7-8.8z"
-            />
-            <path
-              fill="#FBBC05"
-              d="M5.6 14.8c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3L1.9 7.3C.7 9.7 0 12.3 0 15s.7 5.3 1.9 7.7l3.7-2.9c-.2-.7-.4-1.5-.4-2.3z"
-            />
-            <path
-              fill="#34A853"
-              d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3 0-5.5-2-6.4-4.8L1.9 16.4C3.7 20.1 7.5 23 12 23z"
-            />
-          </svg>
+          <GoogleLogoIcon />
           <span>{mode === 'signup' ? 'Sign up with Google' : 'Continue with Google'}</span>
         </a>
       ) : (
@@ -372,6 +394,113 @@ export function GoogleSignInButton({
             <p className="text-[11px] text-[#5C4634] dark:text-[#d5c4b4]/85 font-medium tracking-wide mt-1.5">
               Instant One-Tap authentication powered by Google
             </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Connect Google button for signed-in patrons inside My Profile:
+ * Uses OAuth 2.0 redirect (`intent=link`) when configured, or GIS credential verification fallback.
+ */
+export function GoogleProfileConnectButton({
+  onSuccess,
+  onError,
+}: {
+  onSuccess?: (message: string) => void;
+  onError?: (message: string) => void;
+}) {
+  const { googleOneTapEnabled, googleOAuthEnabled, googleClientId, linkGoogleCredential } = useAuth();
+  const btnContainerRef = useRef<HTMLDivElement | null>(null);
+  const linkingRef = useRef(false);
+  const onSuccessRef = useRef(onSuccess);
+  const onErrorRef = useRef(onError);
+  onSuccessRef.current = onSuccess;
+  onErrorRef.current = onError;
+  const [gsiReady, setGsiReady] = useState(false);
+
+  const shouldUseGisButton = !googleOAuthEnabled && googleOneTapEnabled && Boolean(googleClientId);
+
+  useEffect(() => {
+    if (!shouldUseGisButton || !googleClientId) {
+      setGsiReady(false);
+      return;
+    }
+
+    let cancelled = false;
+    const handleCredential = async (credential: string) => {
+      if (linkingRef.current) return;
+      linkingRef.current = true;
+      try {
+        const res = await linkGoogleCredential(credential);
+        if (!cancelled) {
+          onSuccessRef.current?.(res.message);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          onErrorRef.current?.(
+            err instanceof ApiError
+              ? err.message
+              : 'Could not connect Google account. Please try again.'
+          );
+        }
+      } finally {
+        linkingRef.current = false;
+      }
+    };
+
+    linkCredentialSubscribers.add(handleCredential);
+
+    void loadGoogleIdentityScript().then(loaded => {
+      if (cancelled || !loaded || !btnContainerRef.current) return;
+      if (!ensureGoogleInitialized(googleClientId, 'link_popup')) return;
+
+      try {
+        btnContainerRef.current.innerHTML = '';
+        window.google?.accounts?.id?.renderButton(btnContainerRef.current, {
+          type: 'standard',
+          theme: 'outline',
+          size: 'large',
+          text: 'continue_with',
+          shape: 'pill',
+          logo_alignment: 'left',
+          width: 280,
+        });
+        setGsiReady(true);
+      } catch {
+        setGsiReady(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      linkCredentialSubscribers.delete(handleCredential);
+    };
+  }, [shouldUseGisButton, googleClientId, linkGoogleCredential]);
+
+  if (!googleOneTapEnabled && !googleOAuthEnabled) {
+    return null;
+  }
+
+  return (
+    <div className="inline-flex flex-col items-start gap-2">
+      {googleOAuthEnabled ? (
+        <a
+          href={toApiUrl('/api/auth/google?intent=link')}
+          className="inline-flex items-center justify-center gap-2.5 px-5 py-2.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-white hover:bg-[#faf6f0] dark:bg-[#21150E] dark:hover:bg-[#281A12] text-[#281A12] dark:text-[#faf6f0] border border-[#C6A15B]/60 dark:border-[#543d2c] hover:border-[#dfc471] transition-all shadow-xs"
+        >
+          <GoogleLogoIcon />
+          <span>Connect with Google</span>
+        </a>
+      ) : (
+        <div className="flex flex-col items-start gap-1">
+          <div ref={btnContainerRef} className="min-h-[42px] flex items-center" />
+          {gsiReady && (
+            <span className="text-[11px] text-[#d5c4b4]/75">
+              Choose the Google account to connect with your profile.
+            </span>
           )}
         </div>
       )}

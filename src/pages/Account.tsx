@@ -42,6 +42,7 @@ import {
 import { formatINR } from '../utils/priceCalculator';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
 import PageHeaderMountainBackdrop from '../components/PageHeaderMountainBackdrop';
+import { GoogleProfileConnectButton } from '../components/GoogleOneTap';
 import { evaluatePasswordStrength } from '../utils/passwordStrength';
 
 type AccountTab =
@@ -63,7 +64,7 @@ interface AccountProps {
 export default function Account({ onReorder }: AccountProps) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user, setUser, logout } = useAuth();
+  const { user, setUser, logout, googleOAuthEnabled, googleOneTapEnabled } = useAuth();
 
   const initialTab = (searchParams.get('tab') as AccountTab) || 'overview';
   const [activeTab, setActiveTab] = useState<AccountTab>(initialTab);
@@ -154,6 +155,42 @@ export default function Account({ onReorder }: AccountProps) {
     const tabParam = searchParams.get('tab') as AccountTab | null;
     if (tabParam && tabParam !== activeTab) {
       setActiveTab(tabParam);
+    }
+    const googleLinked = searchParams.get('google_linked');
+    const googleError = searchParams.get('google_error');
+    if (googleLinked === '1' || googleError) {
+      if (googleLinked === '1') {
+        setActiveTab('profile');
+        setFeedback({
+          type: 'ok',
+          text: 'Your Google account is now connected to your Seth And Sons DryFruits profile.',
+        });
+        if (user) {
+          void loadAccountData();
+        }
+      } else if (googleError) {
+        const errorMessages: Record<string, string> = {
+          google_account_conflict:
+            'This Google account is already connected to another Seth And Sons DryFruits account.',
+          google_already_connected: 'Your profile is already connected to a Google account.',
+          google_email_conflict:
+            'That Google email belongs to a separate Seth And Sons DryFruits account.',
+          google_email_unverified:
+            'A verified Google email address is required to connect your Google account.',
+          link_session_mismatch:
+            'Your session changed during Google verification. Please try connecting again.',
+          admin_otp_required: 'Administrator accounts use Email OTP sign-in only.',
+          oauth_not_configured: 'Google OAuth is not configured on this server.',
+        };
+        setActiveTab('profile');
+        setFeedback({
+          type: 'err',
+          text:
+            errorMessages[googleError] ||
+            'Could not connect your Google account. Please try again.',
+        });
+      }
+      setSearchParams({ tab: 'profile' }, { replace: true });
     }
   }, [searchParams]);
 
@@ -792,6 +829,58 @@ export default function Account({ onReorder }: AccountProps) {
                     </button>
                   </div>
                 </form>
+              </div>
+
+              <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <h3 className="font-serif text-xl text-[#f9f6f2]">Google Account Connection</h3>
+                    <p className="text-xs text-[#d5c4b4]/75 max-w-xl">
+                      {user.googleConnected
+                        ? 'Your Google account is linked to this profile. You can sign in anytime using either Google or your email & password while keeping all orders and saved addresses together.'
+                        : 'Connect your Google account for fast one-click sign-in without losing your existing email, order history, loyalty points, or saved addresses.'}
+                    </p>
+                  </div>
+                  {user.googleConnected ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-emerald-950/70 border border-emerald-500/40 text-emerald-300">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Connected with Google</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full bg-[#251a13] border border-[#38281d] text-[#d5c4b4]/80">
+                      <span>Not Connected</span>
+                    </span>
+                  )}
+                </div>
+
+                {user.googleConnected ? (
+                  <div className="rounded-2xl bg-[#1c120c] border border-[#38281d] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#d5c4b4]">
+                    <span>
+                      Linked Email Profile: <strong className="text-[#f9f6f2]">{user.email}</strong>
+                    </span>
+                    {user.googleLinkedAt && (
+                      <span className="text-[#dfc471]">
+                        Connected on {new Date(user.googleLinkedAt).toLocaleDateString('en-IN')}
+                      </span>
+                    )}
+                  </div>
+                ) : (googleOAuthEnabled || googleOneTapEnabled) ? (
+                  <div className="pt-1">
+                    <GoogleProfileConnectButton
+                      onSuccess={message => {
+                        setFeedback({ type: 'ok', text: message });
+                        void loadAccountData();
+                      }}
+                      onError={message => {
+                        setFeedback({ type: 'err', text: message });
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#d5c4b4]/60">
+                    Google Sign-In is currently unavailable in this environment.
+                  </p>
+                )}
               </div>
 
               <div className="bg-[#FFFDF8]/84 dark:bg-[#150E0A]/86 backdrop-blur-sm border border-[#C6A15B]/30 dark:border-[#38281d] shadow-[0_8px_26px_rgba(32,20,10,0.04)] rounded-3xl p-6 sm:p-8 space-y-4">

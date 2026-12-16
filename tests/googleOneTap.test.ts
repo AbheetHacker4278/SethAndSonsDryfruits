@@ -500,5 +500,198 @@ describe('One-Tap Google Sign-In (RS256 JWT Verifier + Auth API + Security Bound
       m => m.to === 'priya.google.welcome@gmail.com' && /welcome/i.test(m.subject)
     );
     expect(welcomeMails).toHaveLength(1);
+
+    // Existing Email/Password user (rohan.nongoggle@example.com) later relogs/signs up with Google -> links accounts!
+    const linkCred = signRs256Jwt(
+      {
+        iss: 'https://accounts.google.com',
+        aud: CLIENT_ID,
+        sub: 'g_rohan_linked_99',
+        email: 'rohan.nongoggle@example.com',
+        email_verified: true,
+        name: 'Rohan Mehta',
+        exp: now + 600,
+      },
+      privateKey,
+      KEY_ID
+    );
+    const linkAgent = request.agent(instance.app);
+    const linkInit = await linkAgent.get('/api/auth/me');
+    const linkCsrf = extractCookieValue(linkInit.headers['set-cookie'], 'as_csrf');
+    const linkRes = await linkAgent
+      .post('/api/auth/google/one-tap')
+      .set('X-CSRF-Token', linkCsrf)
+      .send({ credential: linkCred });
+    expect(linkRes.status).toBe(200);
+    expect(linkRes.body.user.id).toBe(regRes.body.user.id);
+    expect(linkRes.body.user.emailVerified).toBe(true);
+    expect(linkRes.body.user.shippingAddress?.city).toBe('Surat');
+
+    // Original password sign-in STILL works after Google linking
+    const pwAgent = request.agent(instance.app);
+    const pwInit = await pwAgent.get('/api/auth/me');
+    const pwCsrf = extractCookieValue(pwInit.headers['set-cookie'], 'as_csrf');
+    const pwLogin = await pwAgent
+      .post('/api/auth/login')
+      .set('X-CSRF-Token', pwCsrf)
+      .send({ email: 'rohan.nongoggle@example.com', password: 'RoyalPassword@99', rememberMe: false });
+    expect(pwLogin.status).toBe(200);
+    expect(pwLogin.body.user.id).toBe(regRes.body.user.id);
+
+    // Admin sees googleLinkedCount and segment=google_linked with zero passwordHash leak
+    const updatedStats = await adminAgent.get('/api/admin/customers/stats');
+    expect(updatedStats.status).toBe(200);
+    expect(updatedStats.body.googleLinkedCount).toBe(1);
+    expect(updatedStats.body.googleDirectCount).toBeGreaterThanOrEqual(4);
+
+    const linkedListRes = await adminAgent.get('/api/admin/customers?segment=google_linked');
+    expect(linkedListRes.status).toBe(200);
+    expect(linkedListRes.body.customers).toHaveLength(1);
+    expect(linkedListRes.body.customers[0].id).toBe(regRes.body.user.id);
+    expect(linkedListRes.body.customers[0].googleAuthCategory).toBe('google_linked');
+    expect(linkedListRes.body.customers[0].passwordHash).toBeUndefined();
+
+    const detailRes = await adminAgent.get(`/api/admin/customers/${regRes.body.user.id}`);
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.customer.googleAuthCategory).toBe('google_linked');
+    expect(detailRes.body.customer.passwordHash).toBeUndefined();
+  });
+
+  it('allows an already signed-in customer to connect Google from Profile (POST /api/auth/google/link & intent=link) and rejects conflicts', async () => {
+    const now = Math.floor(Date.now() / 1000);
+
+    // 1. Register and sign in via Email/Password (yahoo email, initially not connected to Google)
+    const userAgent = request.agent(instance.app);
+    const initRes = await userAgent.get('/api/auth/me');
+    const csrf = extractCookieValue(initRes.headers['set-cookie'], 'as_csrf');
+
+    const regRes = await userAgent
+      .post('/api/auth/register')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        fullName: 'Ananya Verma',
+        email: 'ananya.profile@yahoo.com',
+        mobileNumber: '9876544556',
+        password: 'RoyalPassword@99',
+        confirmPassword: 'RoyalPassword@99',
+        houseFlat: 'A-101',
+        streetArea: 'Althan',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '395017',
+        country: 'India',
+        acceptTerms: true,
+      });
+    expect(regRes.status).toBe(201);
+    expect(regRes.body.user.googleConnected).toBe(false);
+    expect(regRes.body.user.googleLinkedAt).toBeNull();
+
+    // Unauthenticated link attempt fails cleanly
+    const anonAgent = request.agent(instance.app);
+    const anonInit = await anonAgent.get('/api/auth/me');
+    const anonCsrf = extractCookieValue(anonInit.headers['set-cookie'], 'as_csrf');
+    const unauthLink = await anonAgent
+      .post('/api/auth/google/link')
+      .set('X-CSRF-Token', anonCsrf)
+      .send({ credential: 'dummy.jwt.token' });
+    expect(unauthLink.status).toBe(401);
+
+    // 2. Link a verified Google account while already logged in
+    const profileLinkCred = signRs256Jwt(
+      {
+        iss: 'https://accounts.google.com',
+        aud: CLIENT_ID,
+        sub: 'g_ananya_profile_link',
+        email: 'ananya.personal@gmail.com',
+        email_verified: true,
+        name: 'Ananya Verma',
+        exp: now + 600,
+      },
+      privateKey,
+      KEY_ID
+    );
+
+    const linkRes = await userAgent
+      .post('/api/auth/google/link')
+      .set('X-CSRF-Token', csrf)
+      .send({ credential: profileLinkCred });
+    expect(linkRes.status).toBe(200);
+    expect(linkRes.body.alreadyConnected).toBe(false);
+    expect(linkRes.body.user.id).toBe(regRes.body.user.id);
+    expect(linkRes.body.user.email).toBe('ananya.profile@yahoo.com');
+    expect(linkRes.body.user.googleConnected).toBe(true);
+    expect(linkRes.body.user.googleLinkedAt).toBeTruthy();
+
+    // Re-submitting same Google credential is idempotent
+    const repeatRes = await userAgent
+      .post('/api/auth/google/link')
+      .set('X-CSRF-Token', csrf)
+      .send({ credential: profileLinkCred });
+    expect(repeatRes.status).toBe(200);
+    expect(repeatRes.body.alreadyConnected).toBe(true);
+
+    // Connecting a different Google account to an already-connected profile fails with 409
+    const otherGoogleCred = signRs256Jwt(
+      {
+        iss: 'https://accounts.google.com',
+        aud: CLIENT_ID,
+        sub: 'g_some_other_sub',
+        email: 'other.personal@gmail.com',
+        email_verified: true,
+        name: 'Other Person',
+        exp: now + 600,
+      },
+      privateKey,
+      KEY_ID
+    );
+    const alreadyConnectedErr = await userAgent
+      .post('/api/auth/google/link')
+      .set('X-CSRF-Token', csrf)
+      .send({ credential: otherGoogleCred });
+    expect(alreadyConnectedErr.status).toBe(409);
+    expect(alreadyConnectedErr.body.code).toBe('google_already_connected');
+
+    // Register a second customer and verify they cannot hijack g_ananya_profile_link
+    const otherUserAgent = request.agent(instance.app);
+    const otherInit = await otherUserAgent.get('/api/auth/me');
+    const otherCsrf = extractCookieValue(otherInit.headers['set-cookie'], 'as_csrf');
+    const otherReg = await otherUserAgent
+      .post('/api/auth/register')
+      .set('X-CSRF-Token', otherCsrf)
+      .send({
+        fullName: 'Vikram Gill',
+        email: 'vikram.gill@example.com',
+        mobileNumber: '9876599887',
+        password: 'RoyalPassword@99',
+        confirmPassword: 'RoyalPassword@99',
+        houseFlat: '14C',
+        streetArea: 'Piplod',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '395007',
+        country: 'India',
+        acceptTerms: true,
+      });
+    expect(otherReg.status).toBe(201);
+
+    const conflictLink = await otherUserAgent
+      .post('/api/auth/google/link')
+      .set('X-CSRF-Token', otherCsrf)
+      .send({ credential: profileLinkCred });
+    expect(conflictLink.status).toBe(409);
+    expect(conflictLink.body.code).toBe('google_account_conflict');
+
+    // Subsequent Google login using ananya.personal@gmail.com logs directly into Ananya's existing profile
+    const nextLoginAgent = request.agent(instance.app);
+    const nextInit = await nextLoginAgent.get('/api/auth/me');
+    const nextCsrf = extractCookieValue(nextInit.headers['set-cookie'], 'as_csrf');
+    const googleRelogin = await nextLoginAgent
+      .post('/api/auth/google/one-tap')
+      .set('X-CSRF-Token', nextCsrf)
+      .send({ credential: profileLinkCred });
+    expect(googleRelogin.status).toBe(200);
+    expect(googleRelogin.body.user.id).toBe(regRes.body.user.id);
+    expect(googleRelogin.body.user.email).toBe('ananya.profile@yahoo.com');
+    expect(googleRelogin.body.user.googleConnected).toBe(true);
   });
 });

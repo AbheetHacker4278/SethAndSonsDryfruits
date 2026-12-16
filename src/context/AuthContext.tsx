@@ -31,6 +31,9 @@ interface AuthContextValue {
   refreshPublicSettings: () => Promise<void>;
   refreshUser: () => Promise<AuthUser | null>;
   signInWithGoogleCredential: (credential: string) => Promise<{ user: AuthUser; isNewUser: boolean }>;
+  linkGoogleCredential: (
+    credential: string
+  ) => Promise<{ message: string; user: AuthUser; alreadyConnected: boolean }>;
   setUser: (user: AuthUser | null) => void;
   logout: () => Promise<void>;
 }
@@ -257,6 +260,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { user: res.user, isNewUser: Boolean(res.isNewUser) };
   }, []);
 
+  const linkGoogleCredential = useCallback(async (credential: string) => {
+    const res = await apiRequest<{
+      message: string;
+      user: AuthUser;
+      alreadyConnected?: boolean;
+    }>('/api/auth/google/link', {
+      method: 'POST',
+      body: { credential },
+    });
+    setUser(res.user);
+    return {
+      message: res.message,
+      user: res.user,
+      alreadyConnected: Boolean(res.alreadyConnected),
+    };
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' });
@@ -285,9 +305,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refreshPublicSettings,
     refreshUser,
     signInWithGoogleCredential,
+    linkGoogleCredential,
     setUser,
     logout,
-  }), [user, loading, googleOAuthEnabled, googleOneTapEnabled, googleClientId, products, categories, publicSettings, profitMargin, shippingFee, shippingCity, isSurat, hasCompleteShippingAddress, refreshProducts, refreshPublicSettings, refreshUser, signInWithGoogleCredential, setUser, logout]);
+  }), [user, loading, googleOAuthEnabled, googleOneTapEnabled, googleClientId, products, categories, publicSettings, profitMargin, shippingFee, shippingCity, isSurat, hasCompleteShippingAddress, refreshProducts, refreshPublicSettings, refreshUser, signInWithGoogleCredential, linkGoogleCredential, setUser, logout]);
 
   return (
     <AuthContext.Provider

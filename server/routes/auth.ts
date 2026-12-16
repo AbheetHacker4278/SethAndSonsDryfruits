@@ -41,6 +41,41 @@ function getRequestOrigin(req: any, fallback: string): string {
   return fallback;
 }
 
+function signOAuthLinkCookie(state: string, customerId: string, secret: string): string {
+  const payload = `${state}:${customerId}`;
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+  return `${payload}:${sig}`;
+}
+
+function verifyOAuthLinkCookie(
+  raw: string | undefined,
+  expectedState: string,
+  secret: string
+): string | null {
+  if (!raw || !expectedState) return null;
+  const firstColon = raw.indexOf(':');
+  const lastColon = raw.lastIndexOf(':');
+  if (firstColon <= 0 || lastColon <= firstColon + 1) return null;
+  const cookieState = raw.slice(0, firstColon);
+  const customerId = raw.slice(firstColon + 1, lastColon);
+  const sig = raw.slice(lastColon + 1);
+  if (!cookieState || !customerId || !sig || cookieState !== expectedState) return null;
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(`${cookieState}:${customerId}`)
+    .digest('hex');
+  try {
+    const a = Buffer.from(sig, 'hex');
+    const b = Buffer.from(expectedSig, 'hex');
+    if (a.length === 0 || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return null;
+    }
+    return customerId;
+  } catch {
+    return null;
+  }
+}
+
 const registerSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(100),
   email: z.string().trim().email('Please enter a valid email address'),
@@ -980,9 +1015,29 @@ export function createAuthRouter(
     const cleanEmail = normalizeEmail(profile.email);
     const now = new Date().toISOString();
 
-    let existing =
-      (await db.models.Customer.findOne({ googleId: profile.sub }).lean()) ||
-      (await db.models.Customer.findOne({ email: cleanEmail }).lean());
+    let existing = await db.models.Customer.findOne({ googleId: profile.sub }).lean();
+    if (!existing) {
+      const byEmail = await db.models.Customer.findOne({ email: cleanEmail }).lean();
+      if (byEmail) {
+        if (!profile.emailVerified) {
+          return {
+            ok: false,
+            status: 401,
+            code: 'google_email_unverified',
+            error: 'A verified Google email address is required to link with an existing account.',
+          };
+        }
+        if (byEmail.googleId && byEmail.googleId !== profile.sub) {
+          return {
+            ok: false,
+            status: 409,
+            code: 'google_account_conflict',
+            error: 'This email is already connected to a different Google account.',
+          };
+        }
+        existing = byEmail;
+      }
+    }
 
     if (existing) {
       if (existing.role === 'admin') {
@@ -1002,9 +1057,17 @@ export function createAuthRouter(
         };
       }
 
-      const wasOneTimeWithoutGoogle = Boolean(existing.isOneTime && !existing.googleId);
+      const isFirstGoogleLink = !existing.googleId;
+      const wasOneTimeWithoutGoogle = Boolean(existing.isOneTime && isFirstGoogleLink);
+      const wasEmailAccountConnectingGoogle = Boolean(
+        isFirstGoogleLink && !existing.isOneTime && existing.passwordHash
+      );
+      const shouldSendWelcome =
+        wasOneTimeWithoutGoogle || (wasEmailAccountConnectingGoogle && !existing.emailVerified);
+
       const nextUpdates: Record<string, unknown> = {
         googleId: existing.googleId || profile.sub,
+        googleLinkedAt: existing.googleLinkedAt || (isFirstGoogleLink ? now : null),
         emailVerified: profile.emailVerified ? true : existing.emailVerified,
         emailVerifiedAt: existing.emailVerifiedAt || (profile.emailVerified ? now : null),
         ...(wasOneTimeWithoutGoogle ? { isOneTime: false, source: 'google' } : {}),
@@ -1018,6 +1081,24 @@ export function createAuthRouter(
       await db.models.Customer.updateOne({ id: existing.id }, { $set: nextUpdates });
       existing = await db.models.Customer.findOne({ id: existing.id }).lean();
 
+      if (wasEmailAccountConnectingGoogle) {
+        await createCustomerNotification(db, {
+          customerId: existing!.id,
+          type: 'account_security',
+          title: 'Google Account Connected',
+          message:
+            'Your Google account is now connected to your existing Seth And Sons DryFruits profile. You can sign in anytime using either Google or your email & password.',
+        });
+        await createAdminNotification(db, {
+          type: 'customer_google_linked',
+          title: `Google Connected to Existing User: ${existing!.name}`,
+          message: `${existing!.name} (${existing!.email}) previously registered via email and just connected their Google account.`,
+          severity: 'info',
+          entityType: 'customer',
+          entityId: existing!.id,
+        });
+      }
+
       if (wasOneTimeWithoutGoogle) {
         await createCustomerNotification(db, {
           customerId: existing!.id,
@@ -1025,6 +1106,9 @@ export function createAuthRouter(
           title: 'Welcome to Seth And Sons DryFruits',
           message: 'Your Google account is now linked and verified. Explore direct Jammu & Kashmir harvests anytime.',
         });
+      }
+
+      if (shouldSendWelcome) {
         try {
           await emailService.sendWelcomeEmail(
             { id: existing!.id, name: existing!.name, email: existing!.email },
@@ -1045,11 +1129,20 @@ export function createAuthRouter(
         action: method,
         entityType: 'customer',
         entityId: existing!.id,
-        details: { isNewUser: wasOneTimeWithoutGoogle },
+        details: {
+          isNewUser: wasOneTimeWithoutGoogle,
+          googleAccountLinked: isFirstGoogleLink,
+          linkedToExistingEmailAccount: wasEmailAccountConnectingGoogle,
+        },
         ipAddress: req.ip || '',
       });
 
-      return { ok: true, customer: existing, defaultAddr, isNewUser: wasOneTimeWithoutGoogle };
+      return {
+        ok: true,
+        customer: existing,
+        defaultAddr,
+        isNewUser: wasOneTimeWithoutGoogle,
+      };
     }
 
     const custId = `cust_${crypto.randomUUID()}`;
@@ -1071,6 +1164,7 @@ export function createAuthRouter(
       marketingConsent: false,
       emailPreferences: DEFAULT_EMAIL_PREFERENCES,
       googleId: profile.sub,
+      googleLinkedAt: now,
       createdAt: now,
       updatedAt: now,
     });
@@ -1113,6 +1207,204 @@ export function createAuthRouter(
 
     return { ok: true, customer: createdObj, defaultAddr: null, isNewUser: true };
   }
+
+  async function linkGoogleAccountToCustomer(
+    customerId: string,
+    profile: VerifiedGoogleIdentity,
+    req: any,
+    method: 'google_profile_link' | 'google_oauth_link'
+  ): Promise<
+    | { ok: true; customer: any; defaultAddr: any; alreadyConnected: boolean }
+    | { ok: false; status: number; code: string; error: string }
+  > {
+    const current = await db.models.Customer.findOne({ id: customerId }).lean();
+    if (!current) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'account_not_found',
+        error: 'Account not found.',
+      };
+    }
+    if (current.role === 'admin') {
+      return {
+        ok: false,
+        status: 403,
+        code: 'admin_otp_required',
+        error: 'Administrator accounts use Email OTP only.',
+      };
+    }
+    if (current.isActive === false) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'account_deactivated',
+        error: 'This account has been deactivated.',
+      };
+    }
+    if (!profile.emailVerified) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'google_email_unverified',
+        error: 'A verified Google email address is required to connect your Google account.',
+      };
+    }
+
+    if (current.googleId) {
+      if (current.googleId === profile.sub) {
+        const defaultAddr =
+          (await db.models.CustomerAddress.findOne({ customerId, isDefault: true }).lean()) ||
+          (await db.models.CustomerAddress.findOne({ customerId }).sort({ createdAt: -1 }).lean());
+        return { ok: true, customer: current, defaultAddr, alreadyConnected: true };
+      }
+      return {
+        ok: false,
+        status: 409,
+        code: 'google_already_connected',
+        error: 'Your profile is already connected to a Google account.',
+      };
+    }
+
+    const otherBySub = await db.models.Customer.findOne({
+      googleId: profile.sub,
+      id: { $ne: customerId },
+    }).lean();
+    if (otherBySub) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'google_account_conflict',
+        error: 'This Google account is already connected to another Seth And Sons DryFruits account.',
+      };
+    }
+
+    const cleanGoogleEmail = normalizeEmail(profile.email);
+    const otherByEmail = await db.models.Customer.findOne({
+      email: cleanGoogleEmail,
+      id: { $ne: customerId },
+    }).lean();
+    if (otherByEmail) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'google_email_conflict',
+        error: 'That Google email belongs to a separate Seth And Sons DryFruits account.',
+      };
+    }
+
+    const now = new Date().toISOString();
+    const sameEmail = cleanGoogleEmail === normalizeEmail(current.email);
+    const shouldVerifyAndWelcome = sameEmail && !current.emailVerified;
+
+    const nextUpdates: Record<string, unknown> = {
+      googleId: profile.sub,
+      googleLinkedAt: current.googleLinkedAt || now,
+      updatedAt: now,
+    };
+    if (sameEmail && profile.emailVerified && !current.emailVerified) {
+      nextUpdates.emailVerified = true;
+      nextUpdates.emailVerifiedAt = current.emailVerifiedAt || now;
+    }
+    if (!current.profilePicture && profile.picture) {
+      nextUpdates.profilePicture = profile.picture;
+    }
+
+    await db.models.Customer.updateOne({ id: customerId }, { $set: nextUpdates });
+    const updated = await db.models.Customer.findOne({ id: customerId }).lean();
+    const targetCustomer = updated || { ...current, ...nextUpdates };
+
+    await createCustomerNotification(db, {
+      customerId,
+      type: 'account_security',
+      title: 'Google Account Connected',
+      message:
+        'Your Google account is now connected to your Seth And Sons DryFruits profile. You can sign in anytime using either Google or your email & password.',
+    });
+    await createAdminNotification(db, {
+      type: 'customer_google_linked',
+      title: `Google Connected to Existing User: ${targetCustomer.name}`,
+      message: `${targetCustomer.name} (${targetCustomer.email}) connected their Google account from their Profile settings.`,
+      severity: 'info',
+      entityType: 'customer',
+      entityId: customerId,
+    });
+
+    if (shouldVerifyAndWelcome) {
+      try {
+        await emailService.sendWelcomeEmail(
+          { id: targetCustomer.id, name: targetCustomer.name, email: targetCustomer.email },
+          getRequestOrigin(req, config.appUrl)
+        );
+      } catch {
+        // non-fatal welcome email failure
+      }
+    }
+
+    await logAudit(db, {
+      actorId: customerId,
+      actorEmail: targetCustomer.email,
+      action: method,
+      entityType: 'customer',
+      entityId: customerId,
+      details: {
+        googleAccountLinked: true,
+        linkedFromProfile: true,
+        sameEmail,
+      },
+      ipAddress: req.ip || '',
+    });
+
+    const defaultAddr =
+      (await db.models.CustomerAddress.findOne({ customerId, isDefault: true }).lean()) ||
+      (await db.models.CustomerAddress.findOne({ customerId }).sort({ createdAt: -1 }).lean());
+
+    return { ok: true, customer: targetCustomer, defaultAddr, alreadyConnected: false };
+  }
+
+  // Link Google account to the currently signed-in customer profile (ID token flow)
+  router.post('/google/link', authRateLimit, async (req, res) => {
+    if (!req.user) {
+      res.status(401).json({ error: 'Please sign in to connect your Google account.' });
+      return;
+    }
+
+    const g = resolveGoogleRuntimeConfig();
+    if (!g.clientId) {
+      res.status(501).json({ error: 'Google Sign-In is not configured on this server.' });
+      return;
+    }
+
+    const parsed = googleOneTapSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Google credential is required.' });
+      return;
+    }
+
+    try {
+      const identity = await resolveGoogleIdToken(parsed.data.credential, g.clientId);
+      const outcome = await linkGoogleAccountToCustomer(req.user.id, identity, req, 'google_profile_link');
+      if (!outcome.ok) {
+        const errOutcome = outcome as { ok: false; status: number; code: string; error: string };
+        res.status(errOutcome.status).json({ error: errOutcome.error, code: errOutcome.code });
+        return;
+      }
+
+      res.json({
+        message: outcome.alreadyConnected
+          ? 'This Google account is already connected to your profile.'
+          : 'Google account connected to your profile successfully.',
+        alreadyConnected: outcome.alreadyConnected,
+        user: mapCustomerRow(outcome.customer, outcome.defaultAddr),
+      });
+    } catch (err) {
+      if (err instanceof GoogleTokenVerificationError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(401).json({ error: 'Google verification failed. Please try again.' });
+    }
+  });
 
   // Google One-Tap Sign-In (verifies signed Google Identity Services JWT credential)
   router.post('/google/one-tap', authRateLimit, async (req, res) => {
@@ -1209,9 +1501,27 @@ export function createAuthRouter(
   // Google OAuth 2.0
   router.get('/google', (req, res) => {
     const g = resolveGoogleRuntimeConfig();
+    const appOrigin = getRequestOrigin(req, config.appUrl);
+    const isLinkIntent = req.query.intent === 'link';
+
     if (!g.clientId || !g.clientSecret) {
+      if (isLinkIntent) {
+        res.redirect(`${appOrigin}/account?tab=profile&google_error=oauth_not_configured`);
+        return;
+      }
       res.status(501).json({ error: 'Google OAuth is not configured on this server.' });
       return;
+    }
+
+    if (isLinkIntent) {
+      if (!req.user) {
+        res.redirect(`${appOrigin}/login?error=login_required_to_link`);
+        return;
+      }
+      if (req.user.role === 'admin') {
+        res.redirect(`${appOrigin}/account?tab=profile&google_error=admin_otp_required`);
+        return;
+      }
     }
 
     const isHttps = Boolean(req.secure || req.get('x-forwarded-proto') === 'https');
@@ -1222,6 +1532,21 @@ export function createAuthRouter(
       secure: config.isProduction && isHttps,
       maxAge: 10 * 60 * 1000,
     });
+
+    if (isLinkIntent && req.user) {
+      res.cookie(
+        'as_oauth_intent',
+        signOAuthLinkCookie(state, req.user.id, config.cookieSecret),
+        {
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: config.isProduction && isHttps,
+          maxAge: 10 * 60 * 1000,
+        }
+      );
+    } else {
+      res.clearCookie('as_oauth_intent');
+    }
 
     const params = new URLSearchParams({
       client_id: g.clientId,
@@ -1238,8 +1563,12 @@ export function createAuthRouter(
 
   router.get('/google/callback', async (req, res) => {
     const g = resolveGoogleRuntimeConfig();
+    const appOrigin = getRequestOrigin(req, config.appUrl);
+    const rawIntentCookie = req.cookies?.as_oauth_intent as string | undefined;
+    res.clearCookie('as_oauth_intent');
+
     if (!g.clientId || !g.clientSecret) {
-      res.redirect(`${config.appUrl}/login?error=oauth_not_configured`);
+      res.redirect(`${appOrigin}/login?error=oauth_not_configured`);
       return;
     }
 
@@ -1248,8 +1577,22 @@ export function createAuthRouter(
     const expectedState = req.cookies?.as_oauth_state as string | undefined;
     res.clearCookie('as_oauth_state');
 
+    const linkCustomerId =
+      rawIntentCookie && state && expectedState && state === expectedState
+        ? verifyOAuthLinkCookie(rawIntentCookie, expectedState, config.cookieSecret)
+        : null;
+    const isLinkFlow = Boolean(linkCustomerId);
+    const errorRedirectBase = isLinkFlow
+      ? `${appOrigin}/account?tab=profile&google_error=`
+      : `${appOrigin}/login?error=`;
+
     if (!code || !state || !expectedState || state !== expectedState) {
-      res.redirect(`${config.appUrl}/login?error=oauth_state_mismatch`);
+      res.redirect(`${appOrigin}/login?error=oauth_state_mismatch`);
+      return;
+    }
+
+    if (isLinkFlow && (!req.user || req.user.id !== linkCustomerId)) {
+      res.redirect(`${appOrigin}/account?tab=profile&google_error=link_session_mismatch`);
       return;
     }
 
@@ -1267,7 +1610,7 @@ export function createAuthRouter(
       });
       const tokenJson = (await tokenRes.json()) as { access_token?: string };
       if (!tokenJson.access_token) {
-        res.redirect(`${config.appUrl}/login?error=oauth_token_failed`);
+        res.redirect(`${errorRedirectBase}oauth_token_failed`);
         return;
       }
 
@@ -1283,7 +1626,29 @@ export function createAuthRouter(
       };
 
       if (!profile.email || !profile.sub) {
-        res.redirect(`${config.appUrl}/login?error=oauth_profile_incomplete`);
+        res.redirect(`${errorRedirectBase}oauth_profile_incomplete`);
+        return;
+      }
+
+      if (linkCustomerId) {
+        const linkOutcome = await linkGoogleAccountToCustomer(
+          linkCustomerId,
+          {
+            sub: profile.sub,
+            email: profile.email,
+            emailVerified: Boolean(profile.email_verified),
+            name: profile.name || '',
+            picture: profile.picture || null,
+          },
+          req,
+          'google_oauth_link'
+        );
+        if (!linkOutcome.ok) {
+          const errOutcome = linkOutcome as { ok: false; status: number; code: string; error: string };
+          res.redirect(`${appOrigin}/account?tab=profile&google_error=${encodeURIComponent(errOutcome.code)}`);
+          return;
+        }
+        res.redirect(`${appOrigin}/account?tab=profile&google_linked=1`);
         return;
       }
 
@@ -1300,15 +1665,15 @@ export function createAuthRouter(
       );
       if (!outcome.ok) {
         const errOutcome = outcome as { ok: false; status: number; code: string; error: string };
-        res.redirect(`${config.appUrl}/login?error=${encodeURIComponent(errOutcome.code)}`);
+        res.redirect(`${appOrigin}/login?error=${encodeURIComponent(errOutcome.code)}`);
         return;
       }
 
       const rawSession = await createSessionRecord(db, outcome.customer.id, true, req);
       setSessionCookie(res, config, rawSession, true);
-      res.redirect(`${config.appUrl}/account`);
+      res.redirect(`${appOrigin}/account`);
     } catch {
-      res.redirect(`${config.appUrl}/login?error=oauth_failed`);
+      res.redirect(`${errorRedirectBase}oauth_failed`);
     }
   });
 

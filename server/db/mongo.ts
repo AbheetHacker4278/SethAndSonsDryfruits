@@ -306,6 +306,7 @@ function createModels(conn: Connection) {
       unsubscribedAt: { type: String, default: null },
       emailPreferences: { type: Schema.Types.Mixed, default: () => ({ ...DEFAULT_EMAIL_PREFERENCES }) },
       googleId: { type: String, sparse: true, unique: true },
+      googleLinkedAt: { type: String, default: null },
       failedLoginAttempts: { type: Number, default: 0 },
       lockedUntil: { type: String, default: null },
       lastVerificationSentAt: { type: String, default: null },

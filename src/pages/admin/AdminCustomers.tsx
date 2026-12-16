@@ -48,6 +48,8 @@ interface CustomerStats {
   totalCustomers: number;
   oneTimeCustomersCount?: number;
   googleSignupCount?: number;
+  googleDirectCount?: number;
+  googleLinkedCount?: number;
   nonGoogleSignupCount?: number;
   verifiedCount: number;
   unverifiedCount: number;
@@ -80,7 +82,7 @@ export default function AdminCustomers() {
   const [statsLoading, setStatsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [customerType, setCustomerType] = useState<'registered' | 'one_time'>('registered');
-  const [segment, setSegment] = useState<'all' | 'google' | 'non_google' | 'frequent' | 'vip' | 'new' | 'returning' | 'unverified' | 'inactive' | 'no_orders'>('all');
+  const [segment, setSegment] = useState<'all' | 'google' | 'google_direct' | 'google_linked' | 'non_google' | 'frequent' | 'vip' | 'new' | 'returning' | 'unverified' | 'inactive' | 'no_orders'>('all');
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -694,7 +696,7 @@ export default function AdminCustomers() {
 
           <div className="p-4 rounded-2xl bg-white border border-[#E9E4D9] shadow-sm">
             <div className="flex items-center justify-between text-[#888B83] text-xs mb-1">
-              <span className="font-semibold text-[#183D32]">Sign-Up Breakdown</span>
+              <span className="font-semibold text-[#183D32]">Sign-Up &amp; Google Link</span>
               <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                 <path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.8 14.8 1 12 1 7.5 1 3.7 3.6 1.9 7.3l3.7 2.9C6.5 7.4 9 5 12 5z" />
                 <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.7-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5 3.7-8.8z" />
@@ -702,7 +704,7 @@ export default function AdminCustomers() {
                 <path fill="#34A853" d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3 0-5.5-2-6.4-4.8L1.9 16.4C3.7 20.1 7.5 23 12 23z" />
               </svg>
             </div>
-            <div className="flex items-baseline gap-2">
+            <div className="flex items-baseline gap-2 flex-wrap">
               <button
                 type="button"
                 onClick={() => {
@@ -710,7 +712,7 @@ export default function AdminCustomers() {
                   setSegment('google');
                 }}
                 className="text-left hover:underline cursor-pointer"
-                title="Filter customers who signed up using Google"
+                title="All customers using Google (Direct + Linked)"
               >
                 <span className="text-2xl font-bold text-[#183D32]">
                   {statsLoading ? '—' : stats?.googleSignupCount ?? 0}
@@ -725,7 +727,7 @@ export default function AdminCustomers() {
                   setSegment('non_google');
                 }}
                 className="text-left hover:underline cursor-pointer"
-                title="Filter customers who signed up without Google (Email)"
+                title="Email-only customers (without Google)"
               >
                 <span className="text-lg font-bold text-[#5C6058]">
                   {statsLoading ? '—' : stats?.nonGoogleSignupCount ?? 0}
@@ -733,10 +735,30 @@ export default function AdminCustomers() {
                 <span className="ml-1 text-[11px] font-medium text-[#70746B]">Email</span>
               </button>
             </div>
-            <div className="text-[11px] text-[#5C6058] mt-1">
-              {stats && stats.totalCustomers > 0
-                ? `${Math.round(((stats.googleSignupCount ?? 0) / stats.totalCustomers) * 100)}% via Google • ${Math.round(((stats.nonGoogleSignupCount ?? 0) / stats.totalCustomers) * 100)}% non-Google`
-                : 'Google vs Email registrations'}
+            <div className="text-[10px] text-[#5C6058] mt-1 flex items-center justify-between gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomerType('registered');
+                  setSegment('google_direct');
+                }}
+                className="hover:underline cursor-pointer text-[#1D4ED8] font-medium"
+                title="Signed up directly with Google"
+              >
+                {stats?.googleDirectCount ?? 0} Direct
+              </button>
+              <span>•</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomerType('registered');
+                  setSegment('google_linked');
+                }}
+                className="hover:underline cursor-pointer text-[#6D28D9] font-semibold"
+                title="Registered via Email earlier, then connected Google on relogin"
+              >
+                {stats?.googleLinkedCount ?? 0} Email→Google Linked
+              </button>
             </div>
           </div>
 
@@ -1012,7 +1034,11 @@ export default function AdminCustomers() {
                   ? [
                       {
                         id: 'google',
-                        label: `Google Sign-Up (${stats?.googleSignupCount ?? 0})`,
+                        label: `All Google (${stats?.googleSignupCount ?? 0})`,
+                      },
+                      {
+                        id: 'google_linked',
+                        label: `Email + Google Linked (${stats?.googleLinkedCount ?? 0})`,
                       },
                       {
                         id: 'non_google',
@@ -1113,7 +1139,14 @@ export default function AdminCustomers() {
                                   {c.tier && (
                                     <span className="text-[10px] text-[#8F6C2B] font-normal">{c.tier}</span>
                                   )}
-                                  {c.signedUpWithGoogle ? (
+                                  {c.googleAuthCategory === 'google_linked' ? (
+                                    <span
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-[#F3E8FF] text-[#6D28D9] border border-[#DDD6FE]"
+                                      title={`Originally registered via Email and later connected Google${c.googleLinkedAt ? ` on ${new Date(c.googleLinkedAt).toLocaleDateString('en-IN')}` : ''}`}
+                                    >
+                                      Email + Google Linked
+                                    </span>
+                                  ) : c.signedUpWithGoogle ? (
                                     <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-[#EBF5FF] text-[#1D4ED8] border border-[#BFDBFE]">
                                       Google
                                     </span>
@@ -1287,7 +1320,11 @@ export default function AdminCustomers() {
               <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-semibold text-[#183D32]">Tier: {detail.customer.tier}</span>
-                  {detail.customer.signedUpWithGoogle ? (
+                  {detail.customer.googleAuthCategory === 'google_linked' ? (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F3E8FF] text-[#6D28D9] border border-[#DDD6FE]">
+                      Email + Google Linked
+                    </span>
+                  ) : detail.customer.signedUpWithGoogle ? (
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EBF5FF] text-[#1D4ED8] border border-[#BFDBFE]">
                       Google Sign-Up
                     </span>
