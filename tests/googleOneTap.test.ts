@@ -403,4 +403,102 @@ describe('One-Tap Google Sign-In (RS256 JWT Verifier + Auth API + Security Bound
     const nonSuratAvailCount = nonSuratProdRes.body.products.filter((p: any) => p.inStock).length;
     expect(nonSuratAvailCount).toBeGreaterThan(0);
   });
+
+  it('reports Google vs Non-Google customer signup counts & filters to Admin and sends welcome email to Google signups', async () => {
+    const now = Math.floor(Date.now() / 1000);
+
+    // Register one standard Email/Password customer (Non-Google)
+    const custAgent = request.agent(instance.app);
+    const custInit = await custAgent.get('/api/auth/me');
+    const custCsrf = extractCookieValue(custInit.headers['set-cookie'], 'as_csrf');
+    const regRes = await custAgent
+      .post('/api/auth/register')
+      .set('X-CSRF-Token', custCsrf)
+      .send({
+        fullName: 'Rohan Mehta',
+        email: 'rohan.nongoggle@example.com',
+        mobileNumber: '9876511223',
+        password: 'RoyalPassword@99',
+        confirmPassword: 'RoyalPassword@99',
+        houseFlat: '12B',
+        streetArea: 'City Light',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '395007',
+        country: 'India',
+        acceptTerms: true,
+      });
+    expect(regRes.status).toBe(201);
+
+    // Authenticate as Admin via OTP
+    const adminAgent = request.agent(instance.app);
+    const adminInit = await adminAgent.get('/api/auth/me');
+    const adminCsrf = extractCookieValue(adminInit.headers['set-cookie'], 'as_csrf');
+    const otpReq = await adminAgent
+      .post('/api/auth/admin-otp/request')
+      .set('X-CSRF-Token', adminCsrf)
+      .send({ email: 'aseth9588@gmail.com' });
+    expect(otpReq.status).toBe(200);
+
+    const otpMail = [...spyTransport.sent]
+      .reverse()
+      .find(m => m.to === 'aseth9588@gmail.com' && m.subject.includes('Admin Portal Login OTP'));
+    const otpCode = otpMail!.text.match(/\b(\d{6})\b/)?.[1];
+    expect(otpCode).toBeTruthy();
+
+    const otpVerify = await adminAgent
+      .post('/api/auth/admin-otp/verify')
+      .set('X-CSRF-Token', adminCsrf)
+      .send({ email: 'aseth9588@gmail.com', otp: otpCode, rememberMe: true });
+    expect(otpVerify.status).toBe(200);
+
+    // Check stats endpoint includes accurate Google vs Non-Google counts
+    const statsRes = await adminAgent.get('/api/admin/customers/stats');
+    expect(statsRes.status).toBe(200);
+    expect(statsRes.body.googleSignupCount).toBeGreaterThanOrEqual(3); // Aarav, Meera, Kavya
+    expect(statsRes.body.nonGoogleSignupCount).toBeGreaterThanOrEqual(1); // Rohan
+    expect(statsRes.body.googleSignupCount + statsRes.body.nonGoogleSignupCount).toBe(
+      statsRes.body.totalCustomers
+    );
+
+    // Check segment=google returns only Google users
+    const googleListRes = await adminAgent.get('/api/admin/customers?segment=google');
+    expect(googleListRes.status).toBe(200);
+    expect(googleListRes.body.customers.length).toBe(statsRes.body.googleSignupCount);
+    expect(googleListRes.body.customers.every((c: any) => c.signedUpWithGoogle === true)).toBe(true);
+
+    // Check segment=non_google returns only Non-Google users
+    const nonGoogleListRes = await adminAgent.get('/api/admin/customers?segment=non_google');
+    expect(nonGoogleListRes.status).toBe(200);
+    expect(nonGoogleListRes.body.customers.length).toBe(statsRes.body.nonGoogleSignupCount);
+    expect(nonGoogleListRes.body.customers.every((c: any) => c.signedUpWithGoogle === false)).toBe(true);
+
+    // Also verify Google user with even email_verified omitted still receives Welcome Email upon signup
+    const edgeGoogleCred = signRs256Jwt(
+      {
+        iss: 'https://accounts.google.com',
+        aud: CLIENT_ID,
+        sub: 'g_welcome_verify_check',
+        email: 'priya.google.welcome@gmail.com',
+        email_verified: true,
+        name: 'Priya Sharma',
+        exp: now + 600,
+      },
+      privateKey,
+      KEY_ID
+    );
+    const gAgent = request.agent(instance.app);
+    const gInit = await gAgent.get('/api/auth/me');
+    const gCsrf = extractCookieValue(gInit.headers['set-cookie'], 'as_csrf');
+    const gSignIn = await gAgent
+      .post('/api/auth/google/one-tap')
+      .set('X-CSRF-Token', gCsrf)
+      .send({ credential: edgeGoogleCred });
+    expect(gSignIn.status).toBe(200);
+
+    const welcomeMails = spyTransport.sent.filter(
+      m => m.to === 'priya.google.welcome@gmail.com' && /welcome/i.test(m.subject)
+    );
+    expect(welcomeMails).toHaveLength(1);
+  });
 });

@@ -47,6 +47,8 @@ import { formatINR } from '../../utils/priceCalculator';
 interface CustomerStats {
   totalCustomers: number;
   oneTimeCustomersCount?: number;
+  googleSignupCount?: number;
+  nonGoogleSignupCount?: number;
   verifiedCount: number;
   unverifiedCount: number;
   unverifiedEligibleForPurge: number;
@@ -78,7 +80,7 @@ export default function AdminCustomers() {
   const [statsLoading, setStatsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [customerType, setCustomerType] = useState<'registered' | 'one_time'>('registered');
-  const [segment, setSegment] = useState<'all' | 'frequent' | 'vip' | 'new' | 'returning' | 'unverified' | 'inactive' | 'no_orders'>('all');
+  const [segment, setSegment] = useState<'all' | 'google' | 'non_google' | 'frequent' | 'vip' | 'new' | 'returning' | 'unverified' | 'inactive' | 'no_orders'>('all');
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -670,7 +672,7 @@ export default function AdminCustomers() {
         <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
 
         {/* 1. FREQUENT BUYERS & PATRON ANALYTICS CARDS */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
           <div className="p-4 rounded-2xl bg-white border border-[#E9E4D9] shadow-sm">
             <div className="flex items-center justify-between text-[#888B83] text-xs mb-1">
               <span>Registered Patrons</span>
@@ -687,6 +689,54 @@ export default function AdminCustomers() {
               <span className="text-[#8F6C2B] font-medium">
                 {stats?.oneTimeCustomersCount ?? 0} one-time
               </span>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-white border border-[#E9E4D9] shadow-sm">
+            <div className="flex items-center justify-between text-[#888B83] text-xs mb-1">
+              <span className="font-semibold text-[#183D32]">Sign-Up Breakdown</span>
+              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.8 14.8 1 12 1 7.5 1 3.7 3.6 1.9 7.3l3.7 2.9C6.5 7.4 9 5 12 5z" />
+                <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.7-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5 3.7-8.8z" />
+                <path fill="#FBBC05" d="M5.6 14.8c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3L1.9 7.3C.7 9.7 0 12.3 0 15s.7 5.3 1.9 7.7l3.7-2.9c-.2-.7-.4-1.5-.4-2.3z" />
+                <path fill="#34A853" d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3 0-5.5-2-6.4-4.8L1.9 16.4C3.7 20.1 7.5 23 12 23z" />
+              </svg>
+            </div>
+            <div className="flex items-baseline gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomerType('registered');
+                  setSegment('google');
+                }}
+                className="text-left hover:underline cursor-pointer"
+                title="Filter customers who signed up using Google"
+              >
+                <span className="text-2xl font-bold text-[#183D32]">
+                  {statsLoading ? '—' : stats?.googleSignupCount ?? 0}
+                </span>
+                <span className="ml-1 text-[11px] font-semibold text-emerald-700">Google</span>
+              </button>
+              <span className="text-[#C8C3B8]">/</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomerType('registered');
+                  setSegment('non_google');
+                }}
+                className="text-left hover:underline cursor-pointer"
+                title="Filter customers who signed up without Google (Email)"
+              >
+                <span className="text-lg font-bold text-[#5C6058]">
+                  {statsLoading ? '—' : stats?.nonGoogleSignupCount ?? 0}
+                </span>
+                <span className="ml-1 text-[11px] font-medium text-[#70746B]">Email</span>
+              </button>
+            </div>
+            <div className="text-[11px] text-[#5C6058] mt-1">
+              {stats && stats.totalCustomers > 0
+                ? `${Math.round(((stats.googleSignupCount ?? 0) / stats.totalCustomers) * 100)}% via Google • ${Math.round(((stats.nonGoogleSignupCount ?? 0) / stats.totalCustomers) * 100)}% non-Google`
+                : 'Google vs Email registrations'}
             </div>
           </div>
 
@@ -958,6 +1008,18 @@ export default function AdminCustomers() {
             <div className="flex flex-wrap gap-1.5">
               {[
                 { id: 'all', label: customerType === 'one_time' ? 'All One-Time Customers' : 'All Patrons' },
+                ...(customerType === 'registered'
+                  ? [
+                      {
+                        id: 'google',
+                        label: `Google Sign-Up (${stats?.googleSignupCount ?? 0})`,
+                      },
+                      {
+                        id: 'non_google',
+                        label: `Non-Google (${stats?.nonGoogleSignupCount ?? 0})`,
+                      },
+                    ]
+                  : []),
                 { id: 'frequent', label: 'Frequent Buyers (2+)' },
                 { id: 'vip', label: 'VIP Patrons' },
                 { id: 'new', label: 'New (30d)' },
@@ -1047,9 +1109,20 @@ export default function AdminCustomers() {
                                   <span>One-Time Patron</span>
                                 </span>
                               ) : (
-                                c.tier && (
-                                  <span className="text-[10px] text-[#8F6C2B] font-normal">{c.tier}</span>
-                                )
+                                <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                                  {c.tier && (
+                                    <span className="text-[10px] text-[#8F6C2B] font-normal">{c.tier}</span>
+                                  )}
+                                  {c.signedUpWithGoogle ? (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-[#EBF5FF] text-[#1D4ED8] border border-[#BFDBFE]">
+                                      Google
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center px-1.5 py-0.2 rounded-full text-[9px] font-semibold bg-[#F4F1EA] text-[#5C6058] border border-[#E4DFD5]">
+                                      Email
+                                    </span>
+                                  )}
+                                </div>
                               )}
                             </div>
                           </div>
@@ -1212,8 +1285,17 @@ export default function AdminCustomers() {
             <div className="space-y-4 text-xs">
               {/* Quick Actions in Detail Modal */}
               <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-semibold text-[#183D32]">Tier: {detail.customer.tier}</span>
+                  {detail.customer.signedUpWithGoogle ? (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EBF5FF] text-[#1D4ED8] border border-[#BFDBFE]">
+                      Google Sign-Up
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white text-[#5C6058] border border-[#E4DFD5]">
+                      Email Sign-Up
+                    </span>
+                  )}
                   {detail.customer.emailVerified ? (
                     <span className="text-emerald-700 font-semibold text-[11px] flex items-center gap-1">
                       <CheckCircle2 className="w-3 h-3" /> Verified

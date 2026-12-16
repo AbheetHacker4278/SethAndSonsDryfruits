@@ -1002,10 +1002,12 @@ export function createAuthRouter(
         };
       }
 
+      const wasOneTimeWithoutGoogle = Boolean(existing.isOneTime && !existing.googleId);
       const nextUpdates: Record<string, unknown> = {
         googleId: existing.googleId || profile.sub,
         emailVerified: profile.emailVerified ? true : existing.emailVerified,
         emailVerifiedAt: existing.emailVerifiedAt || (profile.emailVerified ? now : null),
+        ...(wasOneTimeWithoutGoogle ? { isOneTime: false, source: 'google' } : {}),
         failedLoginAttempts: 0,
         lockedUntil: null,
         updatedAt: now,
@@ -1015,6 +1017,23 @@ export function createAuthRouter(
       }
       await db.models.Customer.updateOne({ id: existing.id }, { $set: nextUpdates });
       existing = await db.models.Customer.findOne({ id: existing.id }).lean();
+
+      if (wasOneTimeWithoutGoogle) {
+        await createCustomerNotification(db, {
+          customerId: existing!.id,
+          type: 'account_security',
+          title: 'Welcome to Seth And Sons DryFruits',
+          message: 'Your Google account is now linked and verified. Explore direct Jammu & Kashmir harvests anytime.',
+        });
+        try {
+          await emailService.sendWelcomeEmail(
+            { id: existing!.id, name: existing!.name, email: existing!.email },
+            getRequestOrigin(req, config.appUrl)
+          );
+        } catch {
+          // non-fatal welcome email failure
+        }
+      }
 
       const defaultAddr =
         (await db.models.CustomerAddress.findOne({ customerId: existing!.id, isDefault: true }).lean()) ||
@@ -1026,11 +1045,11 @@ export function createAuthRouter(
         action: method,
         entityType: 'customer',
         entityId: existing!.id,
-        details: { isNewUser: false },
+        details: { isNewUser: wasOneTimeWithoutGoogle },
         ipAddress: req.ip || '',
       });
 
-      return { ok: true, customer: existing, defaultAddr, isNewUser: false };
+      return { ok: true, customer: existing, defaultAddr, isNewUser: wasOneTimeWithoutGoogle };
     }
 
     const custId = `cust_${crypto.randomUUID()}`;
@@ -1044,6 +1063,7 @@ export function createAuthRouter(
       phone: '',
       passwordHash: '',
       role: 'customer',
+      source: 'google',
       isActive: true,
       profilePicture: profile.picture || null,
       tier: 'Privileged Patron',
@@ -1065,15 +1085,20 @@ export function createAuthRouter(
       entityId: custId,
     });
 
-    if (profile.emailVerified) {
-      try {
-        await emailService.sendWelcomeEmail(
-          { id: custId, name: displayName, email: cleanEmail },
-          getRequestOrigin(req, config.appUrl)
-        );
-      } catch {
-        // non-fatal welcome email failure
-      }
+    await createCustomerNotification(db, {
+      customerId: custId,
+      type: 'account_security',
+      title: 'Welcome to Seth And Sons DryFruits',
+      message: `Welcome ${displayName}! Your Google account is ready. Add a delivery address in Account to unlock city-specific dispatch options.`,
+    });
+
+    try {
+      await emailService.sendWelcomeEmail(
+        { id: custId, name: displayName, email: cleanEmail },
+        getRequestOrigin(req, config.appUrl)
+      );
+    } catch {
+      // non-fatal welcome email failure
     }
 
     await logAudit(db, {

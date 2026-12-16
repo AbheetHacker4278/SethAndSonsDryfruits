@@ -4614,6 +4614,9 @@ export function createAdminErpRouter(
       .map(r => {
         const st = statsMap.get(r.id) || { totalOrders: 0, totalSpent: 0, lastOrderAt: null };
         const addr = addressMap.get(r.id) || null;
+        const signedUpWithGoogle = Boolean(
+          (r.googleId && String(r.googleId).trim()) || String(r.source || '').toLowerCase() === 'google'
+        );
         return {
           id: String(r.id),
           name: String(r.name),
@@ -4630,12 +4633,16 @@ export function createAdminErpRouter(
           marketingConsent: Boolean(r.marketingConsent),
           isOneTime: Boolean(r.isOneTime),
           source: String(r.source || 'web'),
+          signedUpWithGoogle,
+          authProvider: signedUpWithGoogle ? 'google' : r.isOneTime ? String(r.source || 'manual') : 'email',
           totalOrders: st.totalOrders,
           totalSpent: st.totalSpent,
           address: addr,
         };
       })
       .filter(c => {
+        if (segment === 'google' && !c.signedUpWithGoogle) return false;
+        if (segment === 'non_google' && c.signedUpWithGoogle) return false;
         if (segment === 'new' && String(c.createdAt) < thirtyDaysAgo) return false;
         if (segment === 'no_orders' && c.totalOrders > 0) return false;
         if (segment === 'returning' && c.totalOrders < 2) return false;
@@ -4686,6 +4693,10 @@ export function createAdminErpRouter(
     const registeredCustomers = customers.filter(c => !c.isOneTime);
     const oneTimeCustomersCount = customers.filter(c => Boolean(c.isOneTime)).length;
     const totalCustomers = registeredCustomers.length;
+    const googleSignupCount = registeredCustomers.filter(
+      c => Boolean((c.googleId && String(c.googleId).trim()) || String(c.source || '').toLowerCase() === 'google')
+    ).length;
+    const nonGoogleSignupCount = Math.max(0, totalCustomers - googleSignupCount);
     let verifiedCount = 0;
     let unverifiedCount = 0;
     let unverifiedEligibleForPurge = 0;
@@ -4747,6 +4758,8 @@ export function createAdminErpRouter(
     res.json({
       totalCustomers,
       oneTimeCustomersCount,
+      googleSignupCount,
+      nonGoogleSignupCount,
       verifiedCount,
       unverifiedCount,
       unverifiedEligibleForPurge,
@@ -5362,6 +5375,11 @@ export function createAdminErpRouter(
         email: c.email,
         phone: c.phone || '',
         emailVerified: c.emailVerified ? 'Yes' : 'No',
+        signUpMethod: Boolean((c.googleId && String(c.googleId).trim()) || String(c.source || '').toLowerCase() === 'google')
+          ? 'Google'
+          : c.isOneTime
+          ? `Manual (${String(c.source || 'Direct')})`
+          : 'Email',
         isActive: c.isActive !== false ? 'Active' : 'Inactive',
         totalOrders: s.orders,
         totalSpent: s.spent,
@@ -5378,6 +5396,7 @@ export function createAdminErpRouter(
         { header: 'Email', key: 'email' },
         { header: 'Phone', key: 'phone' },
         { header: 'Verified', key: 'emailVerified' },
+        { header: 'Sign-Up Method', key: 'signUpMethod' },
         { header: 'Active', key: 'isActive' },
         { header: 'Total Orders', key: 'totalOrders' },
         { header: 'Total Spent (INR)', key: 'totalSpent' },
@@ -5419,6 +5438,10 @@ export function createAdminErpRouter(
         tier: cust.tier,
         loyaltyPoints: cust.loyaltyPoints,
         marketingConsent: Boolean(cust.marketingConsent),
+        signedUpWithGoogle: Boolean(
+          (cust.googleId && String(cust.googleId).trim()) || String(cust.source || '').toLowerCase() === 'google'
+        ),
+        source: String(cust.source || 'web'),
         internalNotes: cust.internalNotes || '',
         createdAt: cust.createdAt,
         daysSinceCreated: computeDaysSinceCreated(cust.createdAt),
