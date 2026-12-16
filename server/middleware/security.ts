@@ -282,7 +282,8 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction) 
   if (
     fullPath === '/api/webhooks/email' ||
     fullPath === '/api/unsubscribe' ||
-    fullPath === '/api/payments/webhook'
+    fullPath === '/api/payments/webhook' ||
+    fullPath === '/api/auth/google/gsi-redirect'
   ) {
     next();
     return;

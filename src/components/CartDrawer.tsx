@@ -101,7 +101,7 @@ export default function CartDrawer({
   onUpdateQuantity,
   onClearCart,
 }: CartDrawerProps) {
-  const { user, isSurat: authIsSurat } = useAuth();
+  const { user } = useAuth();
 
   const [submittedOrder, setSubmittedOrder] = useState<PersistedOrder | null>(null);
   const [submittedRequest, setSubmittedRequest] = useState<{
@@ -234,8 +234,9 @@ export default function CartDrawer({
   }, [products]);
 
   const effectiveShippingCity = (customer.city || user?.shippingAddress?.city || '').trim();
+  const hasEffectiveCity = Boolean(effectiveShippingCity);
   const isSurat = isSuratCity(effectiveShippingCity);
-  const isSuratCustomer = Boolean(user && (authIsSurat || isSurat || isSuratCity(user?.shippingAddress?.city)));
+  const isSuratCustomer = Boolean(user && hasEffectiveCity && isSurat);
 
   // Active items in the cart
   const activeOrderItems = useMemo(() => {
@@ -252,7 +253,9 @@ export default function CartDrawer({
         const unitPrice = pack ? getEffectivePackPrice(pack) : product.price;
         const weightLabel = pack ? pack.weightLabel : null;
         const subtotal = Math.round(unitPrice * quantity);
-        const maxStock = isSuratCustomer
+        const maxStock = !hasEffectiveCity
+          ? 999
+          : isSuratCustomer
           ? (pack
             ? (getAvailablePackCount(product, pack) ?? 999)
             : (typeof product.stock === 'number' ? product.stock : 999))
@@ -261,11 +264,11 @@ export default function CartDrawer({
               ? (getAvailablePackCount(product, pack) ?? 999)
               : (typeof product.nonSuratAvailability.availableQuantity === 'number' ? product.nonSuratAvailability.availableQuantity : 999))
             : (product.nonSuratAvailability?.maximumOrderQuantity ?? 999));
-        const isMaxReached = (isSuratCustomer || product.nonSuratAvailability?.availabilityMode === 'READY_STOCK') && quantity >= maxStock;
-        const nsMode = !isSuratCustomer ? (product.nonSuratAvailability?.availabilityMode || 'ON_DEMAND') : null;
-        const nsEnabled = !isSuratCustomer ? (product.nonSuratAvailability?.isEnabled !== false) : true;
-        const isNonSuratUnavailable = Boolean(!isSuratCustomer && (!nsEnabled || nsMode === 'UNAVAILABLE'));
-        const isNonSuratOnDemand = Boolean(!isSuratCustomer && nsEnabled && nsMode === 'ON_DEMAND');
+        const isMaxReached = hasEffectiveCity && (isSuratCustomer || product.nonSuratAvailability?.availabilityMode === 'READY_STOCK') && quantity >= maxStock;
+        const nsMode = hasEffectiveCity && !isSuratCustomer ? (product.nonSuratAvailability?.availabilityMode || 'ON_DEMAND') : null;
+        const nsEnabled = hasEffectiveCity && !isSuratCustomer ? (product.nonSuratAvailability?.isEnabled !== false) : true;
+        const isNonSuratUnavailable = Boolean(hasEffectiveCity && !isSuratCustomer && (!nsEnabled || nsMode === 'UNAVAILABLE'));
+        const isNonSuratOnDemand = Boolean(hasEffectiveCity && !isSuratCustomer && nsEnabled && nsMode === 'ON_DEMAND');
 
         return {
           cartKey,
@@ -283,7 +286,7 @@ export default function CartDrawer({
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [cartItems, products, packOptionsByProduct, isSuratCustomer]);
+  }, [cartItems, products, packOptionsByProduct, hasEffectiveCity, isSuratCustomer]);
 
   const isNonSuratRequestCart = !isSuratCustomer && activeOrderItems.some(it => it.isNonSuratOnDemand);
   const hasUnavailableNonSuratItem = !isSuratCustomer && activeOrderItems.some(it => it.isNonSuratUnavailable);

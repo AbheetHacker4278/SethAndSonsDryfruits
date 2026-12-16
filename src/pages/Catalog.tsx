@@ -167,7 +167,9 @@ export default function Catalog({
   const navigate = useNavigate();
   const location = useLocation();
   const { user, products, categories: adminCategories, publicSettings, isSurat } = useAuth();
-  const isSuratUser = Boolean(user && (isSurat || isSuratCity(user?.shippingAddress?.city)));
+  const hasShippingCity = Boolean(user?.shippingAddress?.city?.trim());
+  const isSuratUser = Boolean(user && hasShippingCity && (isSurat || isSuratCity(user?.shippingAddress?.city)));
+  const isNonSuratAuthUser = Boolean(user && hasShippingCity && !isSuratUser);
   const [stockLimitAlert, setStockLimitAlert] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1047,12 +1049,20 @@ export default function Catalog({
     ? getSelectedPackForProduct(detailProduct)
     : null;
 
+  const nsDetailAvail = detailProduct?.nonSuratAvailability;
+  const isDetailNonSuratUnavailable = Boolean(
+    isNonSuratAuthUser && nsDetailAvail && (!nsDetailAvail.isEnabled || nsDetailAvail.availabilityMode === 'UNAVAILABLE')
+  );
   const isDetailOutOfStock = Boolean(
-    isSuratUser &&
     detailProduct && detailSelectedPack && (
-      !detailProduct.inStock ||
-      (typeof detailProduct.stock === 'number' && detailProduct.stock <= 0) ||
-      !isPackVariantAvailable(detailProduct, detailSelectedPack)
+      (!hasShippingCity && user && detailProduct.inStock === false) ||
+      isDetailNonSuratUnavailable ||
+      (isNonSuratAuthUser && nsDetailAvail?.availabilityMode === 'READY_STOCK' && (nsDetailAvail.availableQuantity <= 0 || !isPackVariantAvailable(detailProduct, detailSelectedPack))) ||
+      (isSuratUser && (
+        !detailProduct.inStock ||
+        (typeof detailProduct.stock === 'number' && detailProduct.stock <= 0) ||
+        !isPackVariantAvailable(detailProduct, detailSelectedPack)
+      ))
     )
   );
 
@@ -1356,7 +1366,7 @@ export default function Catalog({
                   const packs = packOptionsByProduct[product.id] || getProductPackOptions(product);
                   const selectedPack = getSelectedPackForProduct(product);
                   const packPrice = getEffectivePackPrice(selectedPack);
-                  const isSuratCustomer = Boolean(!user || isSurat || isSuratCity(user?.shippingAddress?.city));
+                  const isSuratCustomer = Boolean(!user || !hasShippingCity || isSuratUser);
                   const defaultDiscountPercent = isSuratCustomer ? 25 : 40;
 
                   let cardUnitMrp: number;
@@ -1385,7 +1395,6 @@ export default function Catalog({
                   const inCartQty = cartItems[draftKey] || 0;
                   const isJustAdded = addedAnimationKey === draftKey;
                   const isWishlisted = wishlistIds.has(product.id);
-                  const isNonSuratAuthUser = Boolean(user && !isSuratUser);
                   const nsAvail = product.nonSuratAvailability;
                   const isNonSuratUnavailable = Boolean(
                     isNonSuratAuthUser && nsAvail && (!nsAvail.isEnabled || nsAvail.availabilityMode === 'UNAVAILABLE')
@@ -1404,8 +1413,9 @@ export default function Catalog({
                   const hasInventoryAvailable = isNonSuratAuthUser
                     ? Boolean(nsAvail && nsAvail.availableQuantity > 0)
                     : isProductAvailableInInventory(product);
-                  const isPackAtMax = Boolean((isSuratUser || nsAvail?.availabilityMode === 'READY_STOCK') && draftQty >= maxAvailablePacks);
+                  const isPackAtMax = Boolean((isSuratUser || (isNonSuratAuthUser && nsAvail?.availabilityMode === 'READY_STOCK')) && draftQty >= maxAvailablePacks);
                   const isCardOutOfStock = Boolean(
+                    (!hasShippingCity && user && product.inStock === false) ||
                     isNonSuratUnavailable ||
                       (isNonSuratAuthUser && nsAvail?.availabilityMode === 'READY_STOCK' && (nsAvail.availableQuantity <= 0 || !isPackVariantAvailable(product, selectedPack))) ||
                       (isSuratUser && (
@@ -2009,7 +2019,7 @@ export default function Catalog({
                   {(() => {
                     const draftQty = getDraftQty(detailProduct.id, detailSelectedPack.id);
                     const effectiveUnitSellingPrice = getEffectivePackPrice(detailSelectedPack);
-                    const isSuratCustomer = Boolean(!user || isSurat || isSuratCity(user?.shippingAddress?.city));
+                    const isSuratCustomer = Boolean(!user || !hasShippingCity || isSuratUser);
                     const defaultDiscountPercent = isSuratCustomer ? 25 : 40;
                     const maxDetailStock = isSuratUser
                       ? (getAvailablePackCount(detailProduct, detailSelectedPack) ?? 999)

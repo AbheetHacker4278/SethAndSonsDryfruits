@@ -233,7 +233,7 @@ function AppRoutes() {
   const navigate = useNavigate();
   const location = useLocation();
   const { products, user, isSurat } = useAuth();
-  const isSuratUser = Boolean(user && (isSurat || isSuratCity(user?.shippingAddress?.city)));
+  const isSuratUser = Boolean(user && user.shippingAddress?.city?.trim() && (isSurat || isSuratCity(user?.shippingAddress?.city)));
 
   const autoExpiredClearRef = useRef(false);
 

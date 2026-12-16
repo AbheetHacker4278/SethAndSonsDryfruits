@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { CheckCircle2, Sparkles, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, toApiUrl } from '../services/api';
@@ -18,11 +18,14 @@ interface GooglePromptMomentNotification {
 interface GoogleAccountsIdApi {
   initialize: (config: {
     client_id: string;
-    callback: (response: GoogleCredentialResponse) => void;
+    callback?: (response: GoogleCredentialResponse) => void;
+    ux_mode?: 'popup' | 'redirect';
+    login_uri?: string;
     auto_select?: boolean;
     cancel_on_tap_outside?: boolean;
     context?: 'signin' | 'signup' | 'use';
     use_fedcm_for_prompt?: boolean;
+    itp_support?: boolean;
   }) => void;
   prompt: (momentListener?: (notification: GooglePromptMomentNotification) => void) => void;
   renderButton: (
@@ -53,10 +56,10 @@ declare global {
 const GSI_SCRIPT_ID = 'google-identity-services-script';
 const GSI_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
 const DISMISS_COOLDOWN_KEY = 'as_google_onetap_dismissed_at';
-const DISMISS_COOLDOWN_MS = 10 * 60 * 1000;
+const DISMISS_COOLDOWN_MS = 30 * 60 * 1000;
 
 let gsiLoadPromise: Promise<boolean> | null = null;
-let initializedClientId: string | null = null;
+let initializedKey: string | null = null;
 let credentialSubscribers = new Set<(credential: string) => void>();
 
 export function loadGoogleIdentityScript(): Promise<boolean> {
@@ -101,38 +104,54 @@ export function loadGoogleIdentityScript(): Promise<boolean> {
   return gsiLoadPromise;
 }
 
-function ensureGoogleInitialized(clientId: string) {
+function ensureGoogleInitialized(
+  clientId: string,
+  mode: 'prompt_fedcm' | 'redirect_button'
+) {
   const gsi = window.google?.accounts?.id;
   if (!gsi || !clientId) return false;
-  if (initializedClientId !== clientId) {
-    gsi.initialize({
-      client_id: clientId,
-      callback: (response: GoogleCredentialResponse) => {
-        if (!response?.credential) return;
-        for (const handler of credentialSubscribers) {
-          handler(response.credential);
-        }
-      },
-      auto_select: false,
-      cancel_on_tap_outside: true,
-      context: 'signin',
-      use_fedcm_for_prompt: true,
-    });
-    initializedClientId = clientId;
+  const key = `${clientId}:${mode}`;
+  if (initializedKey !== key) {
+    if (mode === 'redirect_button') {
+      gsi.initialize({
+        client_id: clientId,
+        ux_mode: 'redirect',
+        login_uri: toApiUrl('/api/auth/google/gsi-redirect'),
+        cancel_on_tap_outside: true,
+        context: 'signin',
+        itp_support: true,
+      });
+    } else {
+      gsi.initialize({
+        client_id: clientId,
+        callback: (response: GoogleCredentialResponse) => {
+          if (!response?.credential) return;
+          for (const handler of credentialSubscribers) {
+            handler(response.credential);
+          }
+        },
+        auto_select: false,
+        cancel_on_tap_outside: true,
+        context: 'signin',
+        use_fedcm_for_prompt: true,
+        itp_support: true,
+      });
+    }
+    initializedKey = key;
   }
   return true;
 }
 
 /**
- * Floating Google One-Tap Sign-In prompt shown automatically for unsigned-in Storefront visitors.
+ * Floating Google One-Tap Sign-In prompt shown automatically on Storefront pages for signed-out visitors.
  */
 export function GoogleOneTapPrompt() {
   const { user, loading, googleOneTapEnabled, googleClientId, signInWithGoogleCredential } = useAuth();
   const location = useLocation();
-  const navigate = useNavigate();
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const signingInRef = useRef(false);
 
+  // Skip floating prompt on Login/Register pages where explicit Google buttons already handle auth cleanly
   const isAuthPage =
     location.pathname.startsWith('/login') || location.pathname.startsWith('/register');
 
@@ -143,8 +162,12 @@ export function GoogleOneTapPrompt() {
   }, [notice]);
 
   useEffect(() => {
-    if (loading || user || !googleOneTapEnabled || !googleClientId) {
-      window.google?.accounts?.id?.cancel?.();
+    if (loading || user || !googleOneTapEnabled || !googleClientId || isAuthPage) {
+      try {
+        window.google?.accounts?.id?.cancel?.();
+      } catch {
+        // ignore cleanup
+      }
       return;
     }
 
@@ -161,19 +184,12 @@ export function GoogleOneTapPrompt() {
         } catch {
           // ignore storage unavailability
         }
-
-        if (isAuthPage) {
-          const searchParams = new URLSearchParams(location.search);
-          const targetRedirect = searchParams.get('redirect') || '/account';
-          navigate(targetRedirect, { replace: true });
-        } else {
-          setNotice({
-            type: 'ok',
-            text: res.isNewUser
-              ? `Welcome to Seth & Sons, ${res.user.name}!`
-              : `Signed in via Google as ${res.user.name}.`,
-          });
-        }
+        setNotice({
+          type: 'ok',
+          text: res.isNewUser
+            ? `Welcome to Seth & Sons, ${res.user.name}!`
+            : `Signed in via Google as ${res.user.name}.`,
+        });
       } catch (err) {
         if (!cancelled) {
           setNotice({
@@ -181,7 +197,7 @@ export function GoogleOneTapPrompt() {
             text:
               err instanceof ApiError
                 ? err.message
-                : 'Google One-Tap sign-in could not be verified. Please try again.',
+                : 'Google One-Tap sign-in could not be verified. Please try the Sign In page.',
           });
         }
       } finally {
@@ -191,25 +207,29 @@ export function GoogleOneTapPrompt() {
 
     credentialSubscribers.add(handleCredential);
 
+    try {
+      const dismissedAt = Number(sessionStorage.getItem(DISMISS_COOLDOWN_KEY) || 0);
+      if (dismissedAt > 0 && Date.now() - dismissedAt < DISMISS_COOLDOWN_MS) {
+        return () => {
+          cancelled = true;
+          credentialSubscribers.delete(handleCredential);
+        };
+      }
+    } catch {
+      // ignore storage unavailability
+    }
+
     void loadGoogleIdentityScript().then(loaded => {
       if (cancelled || !loaded) return;
-      if (!ensureGoogleInitialized(googleClientId)) return;
-
-      // Respect prompt cooldown if the patron dismissed One-Tap recently on non-auth routes
-      if (!isAuthPage) {
-        try {
-          const dismissedAt = Number(sessionStorage.getItem(DISMISS_COOLDOWN_KEY) || 0);
-          if (dismissedAt > 0 && Date.now() - dismissedAt < DISMISS_COOLDOWN_MS) {
-            return;
-          }
-        } catch {
-          // ignore storage unavailability
-        }
-      }
+      if (!ensureGoogleInitialized(googleClientId, 'prompt_fedcm')) return;
 
       try {
         window.google?.accounts?.id?.prompt(notification => {
-          if (notification?.isDismissedMoment?.()) {
+          if (
+            notification?.isDismissedMoment?.() ||
+            notification?.isNotDisplayed?.() ||
+            notification?.isSkippedMoment?.()
+          ) {
             try {
               sessionStorage.setItem(DISMISS_COOLDOWN_KEY, String(Date.now()));
             } catch {
@@ -218,7 +238,7 @@ export function GoogleOneTapPrompt() {
           }
         });
       } catch {
-        // GIS prompt is progressive enhancement
+        // GIS prompt is progressive enhancement; fallback button remains on /login & /register
       }
     });
 
@@ -237,8 +257,6 @@ export function GoogleOneTapPrompt() {
     googleOneTapEnabled,
     googleClientId,
     isAuthPage,
-    location.search,
-    navigate,
     signInWithGoogleCredential,
   ]);
 
@@ -265,7 +283,9 @@ export function GoogleOneTapPrompt() {
 }
 
 /**
- * Official Google Identity Services button + OAuth redirect fallback for Login & Register pages.
+ * Reliable Google Sign-In / Sign-Up button for Login & Register pages:
+ * Uses full-page OAuth 2.0 redirect when configured (immune to Chrome FedCM cooldowns & COOP popup postMessage blocks),
+ * or GIS ux_mode="redirect" button when only GOOGLE_CLIENT_ID is present.
  */
 export function GoogleSignInButton({
   mode = 'signin',
@@ -276,8 +296,10 @@ export function GoogleSignInButton({
   const btnContainerRef = useRef<HTMLDivElement | null>(null);
   const [gsiReady, setGsiReady] = useState(false);
 
+  const shouldUseGisRedirectButton = !googleOAuthEnabled && googleOneTapEnabled && Boolean(googleClientId);
+
   useEffect(() => {
-    if (!googleOneTapEnabled || !googleClientId) {
+    if (!shouldUseGisRedirectButton || !googleClientId) {
       setGsiReady(false);
       return;
     }
@@ -285,7 +307,7 @@ export function GoogleSignInButton({
     let cancelled = false;
     void loadGoogleIdentityScript().then(loaded => {
       if (cancelled || !loaded || !btnContainerRef.current) return;
-      if (!ensureGoogleInitialized(googleClientId)) return;
+      if (!ensureGoogleInitialized(googleClientId, 'redirect_button')) return;
 
       try {
         btnContainerRef.current.innerHTML = '';
@@ -307,34 +329,20 @@ export function GoogleSignInButton({
     return () => {
       cancelled = true;
     };
-  }, [googleOneTapEnabled, googleClientId, mode]);
+  }, [shouldUseGisRedirectButton, googleClientId, mode]);
 
   if (!googleOneTapEnabled && !googleOAuthEnabled) {
     return null;
   }
 
   return (
-    <div className="space-y-3">
-      {googleOneTapEnabled && (
-        <div className="flex flex-col items-center justify-center">
-          <div
-            ref={btnContainerRef}
-            className="min-h-[42px] flex items-center justify-center"
-          />
-          {gsiReady && (
-            <p className="text-[11px] text-[#5C4634] dark:text-[#d5c4b4]/85 font-medium tracking-wide mt-1.5">
-              Instant One-Tap authentication powered by Google
-            </p>
-          )}
-        </div>
-      )}
-
-      {!gsiReady && googleOAuthEnabled && (
+    <div className="space-y-2.5">
+      {googleOAuthEnabled ? (
         <a
           href={toApiUrl('/api/auth/google')}
-          className="w-full py-3.5 px-6 rounded-full text-xs font-bold tracking-wider uppercase bg-white/90 hover:bg-white dark:bg-[#21150E]/80 dark:hover:bg-[#281A12]/90 backdrop-blur-xs text-[#281A12] dark:text-[#faf6f0] border-2 border-[#543d2c]/45 dark:border-[#543d2c] hover:border-[#dfc471] transition-all flex items-center justify-center gap-3 shadow-sm hover:shadow-[0_0_20px_rgba(223,196,113,0.18)]"
+          className="w-full py-3.5 px-6 rounded-full text-xs font-bold tracking-wider uppercase bg-white/95 hover:bg-white dark:bg-[#21150E]/85 dark:hover:bg-[#281A12]/95 backdrop-blur-xs text-[#281A12] dark:text-[#faf6f0] border-2 border-[#543d2c]/45 dark:border-[#543d2c] hover:border-[#dfc471] transition-all flex items-center justify-center gap-3 shadow-sm hover:shadow-[0_0_20px_rgba(223,196,113,0.18)]"
         >
-          <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
             <path
               fill="#EA4335"
               d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.8 14.8 1 12 1 7.5 1 3.7 3.6 1.9 7.3l3.7 2.9C6.5 7.4 9 5 12 5z"
@@ -354,6 +362,18 @@ export function GoogleSignInButton({
           </svg>
           <span>{mode === 'signup' ? 'Sign up with Google' : 'Continue with Google'}</span>
         </a>
+      ) : (
+        <div className="flex flex-col items-center justify-center">
+          <div
+            ref={btnContainerRef}
+            className="min-h-[42px] flex items-center justify-center"
+          />
+          {gsiReady && (
+            <p className="text-[11px] text-[#5C4634] dark:text-[#d5c4b4]/85 font-medium tracking-wide mt-1.5">
+              Instant One-Tap authentication powered by Google
+            </p>
+          )}
+        </div>
       )}
     </div>
   );

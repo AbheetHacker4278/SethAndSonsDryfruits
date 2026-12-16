@@ -284,8 +284,9 @@ export function createPublicRouter(
     const suratInvMap = new Map(suratInvRows.map(inv => [String(inv.productId), inv]));
 
     const isAuthenticated = Boolean(req.user);
-    const isSuratUser = Boolean(req.user && isSuratCity(req.user.shippingAddress?.city));
-    const isNonSuratAuthUser = Boolean(req.user && !isSuratUser);
+    const hasShippingCity = Boolean(shippingCity);
+    const isSuratUser = Boolean(req.user && hasShippingCity && isSuratCity(shippingCity));
+    const isNonSuratAuthUser = Boolean(req.user && hasShippingCity && !isSuratUser);
     const visibleRows = rows;
 
     const products = visibleRows.map(r => {
@@ -298,10 +299,15 @@ export function createPublicRouter(
       const nsAvailableQty = Math.max(0, Number(nsInv?.availableQuantity ?? 0));
       const nsMaxQty = nsInv?.maximumOrderQuantity != null ? Number(nsInv.maximumOrderQuantity) : null;
 
+      const availableInSurat = Boolean((r.inStock && Number(r.stock ?? 0) > 0) || suratOnDemand);
+      const availableInNonSurat = Boolean(
+        nsIsEnabled && nsMode !== 'UNAVAILABLE' && (nsMode === 'ON_DEMAND' || nsAvailableQty > 0)
+      );
+
       let effectiveInStock = true;
       let effectiveStock = Number(base.stock ?? 0);
       if (isSuratUser) {
-        effectiveInStock = Boolean((r.inStock && Number(r.stock ?? 0) > 0) || suratOnDemand);
+        effectiveInStock = availableInSurat;
         effectiveStock = suratOnDemand && Number(r.stock ?? 0) <= 0 ? 999 : Number(r.stock ?? 0);
       } else if (isNonSuratAuthUser) {
         if (!nsIsEnabled || nsMode === 'UNAVAILABLE') {
@@ -314,6 +320,17 @@ export function createPublicRouter(
           // ON_DEMAND: eligible for order request even when Non-Surat stock is 0
           effectiveStock = nsAvailableQty;
           effectiveInStock = true;
+        }
+      } else if (isAuthenticated) {
+        // Logged-in user without a saved shipping city yet (e.g., new Google Sign-In):
+        // Show available if sellable in either Surat or Non-Surat pool until delivery city is chosen.
+        effectiveInStock = availableInSurat || availableInNonSurat;
+        if (availableInSurat) {
+          effectiveStock = suratOnDemand && Number(base.stock ?? 0) <= 0 ? 999 : Number(base.stock ?? 0);
+        } else if (availableInNonSurat) {
+          effectiveStock = nsMode === 'READY_STOCK' ? nsAvailableQty : 999;
+        } else {
+          effectiveStock = 0;
         }
       } else {
         // Guest visitor

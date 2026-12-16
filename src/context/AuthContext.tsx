@@ -76,11 +76,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const shippingAddress = user?.shippingAddress;
   const shippingCity = shippingAddress?.city?.trim() || '';
-  const isSurat = user
-    ? (shippingCity ? isSuratCity(shippingCity) : user.profitMargin === 25)
-    : false;
+  const hasShippingCity = Boolean(shippingCity);
+  const isSurat = Boolean(user && hasShippingCity && isSuratCity(shippingCity));
   const profitMargin = user
-    ? (shippingCity ? (isSurat ? 25 : 40) : (user.profitMargin ?? 25))
+    ? (hasShippingCity ? (isSurat ? 25 : 40) : (user.profitMargin ?? 25))
     : 25;
   const shippingFee = user ? (isSurat ? 0 : 158) : 158;
   const hasCompleteShippingAddress = Boolean(

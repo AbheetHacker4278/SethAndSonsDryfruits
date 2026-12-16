@@ -107,10 +107,15 @@ export function createAuthRouter(
       };
     }
     const fresh = loadConfig();
+    const rawRedirect = fresh.googleRedirectUri || config.googleRedirectUri;
+    const redirectUri =
+      config.isProduction && (rawRedirect.includes('localhost') || rawRedirect.includes('127.0.0.1'))
+        ? `${config.appUrl}/api/auth/google/callback`
+        : rawRedirect;
     return {
       clientId: config.googleClientId || fresh.googleClientId,
       clientSecret: config.googleClientSecret || fresh.googleClientSecret,
-      redirectUri: fresh.googleRedirectUri || config.googleRedirectUri,
+      redirectUri,
     };
   };
 
@@ -1126,19 +1131,70 @@ export function createAuthRouter(
     }
   });
 
+  // Google Identity Services ux_mode="redirect" callback (double-submit g_csrf_token + RS256 ID token)
+  router.post('/google/gsi-redirect', authRateLimit, async (req, res) => {
+    const g = resolveGoogleRuntimeConfig();
+    const appOrigin = getRequestOrigin(req, config.appUrl);
+    if (!g.clientId) {
+      res.redirect(303, `${appOrigin}/login?error=oauth_not_configured`);
+      return;
+    }
+
+    const csrfCookie = typeof req.cookies?.g_csrf_token === 'string' ? req.cookies.g_csrf_token : '';
+    const csrfBody = typeof req.body?.g_csrf_token === 'string' ? req.body.g_csrf_token : '';
+    if (!csrfCookie || !csrfBody || csrfCookie.length < 8) {
+      res.redirect(303, `${appOrigin}/login?error=oauth_state_mismatch`);
+      return;
+    }
+    try {
+      const a = Buffer.from(csrfCookie, 'utf8');
+      const b = Buffer.from(csrfBody, 'utf8');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        res.redirect(303, `${appOrigin}/login?error=oauth_state_mismatch`);
+        return;
+      }
+    } catch {
+      res.redirect(303, `${appOrigin}/login?error=oauth_state_mismatch`);
+      return;
+    }
+
+    const credential = typeof req.body?.credential === 'string' ? req.body.credential.trim() : '';
+    if (!credential) {
+      res.redirect(303, `${appOrigin}/login?error=oauth_token_failed`);
+      return;
+    }
+
+    try {
+      const identity = await resolveGoogleIdToken(credential, g.clientId);
+      const outcome = await upsertGoogleCustomerAccount(identity, req, 'google_one_tap_login');
+      if (!outcome.ok) {
+        const errOutcome = outcome as { ok: false; status: number; code: string; error: string };
+        res.redirect(303, `${appOrigin}/login?error=${encodeURIComponent(errOutcome.code)}`);
+        return;
+      }
+
+      const rawSession = await createSessionRecord(db, outcome.customer.id, true, req);
+      setSessionCookie(res, config, rawSession, true);
+      res.redirect(303, `${appOrigin}/account`);
+    } catch {
+      res.redirect(303, `${appOrigin}/login?error=oauth_failed`);
+    }
+  });
+
   // Google OAuth 2.0
-  router.get('/google', (_req, res) => {
+  router.get('/google', (req, res) => {
     const g = resolveGoogleRuntimeConfig();
     if (!g.clientId || !g.clientSecret) {
       res.status(501).json({ error: 'Google OAuth is not configured on this server.' });
       return;
     }
 
+    const isHttps = Boolean(req.secure || req.get('x-forwarded-proto') === 'https');
     const state = crypto.randomBytes(20).toString('hex');
     res.cookie('as_oauth_state', state, {
       httpOnly: true,
       sameSite: 'lax',
-      secure: config.isProduction,
+      secure: config.isProduction && isHttps,
       maxAge: 10 * 60 * 1000,
     });
 

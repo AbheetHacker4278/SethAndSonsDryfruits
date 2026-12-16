@@ -274,4 +274,133 @@ describe('One-Tap Google Sign-In (RS256 JWT Verifier + Auth API + Security Bound
     expect(adminAttempt.status).toBe(403);
     expect(adminAttempt.body.code).toBe('admin_otp_required');
   });
+
+  it('validates g_csrf_token double-submit + RS256 credential on POST /api/auth/google/gsi-redirect without popup COOP issues', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const credential = signRs256Jwt(
+      {
+        iss: 'https://accounts.google.com',
+        aud: CLIENT_ID,
+        sub: 'g_redirect_user_9001',
+        email: 'meera.shah@gmail.com',
+        email_verified: true,
+        name: 'Meera Shah',
+        exp: now + 600,
+      },
+      privateKey,
+      KEY_ID
+    );
+
+    const badCsrfRes = await request(instance.app)
+      .post('/api/auth/google/gsi-redirect')
+      .type('form')
+      .send({ credential, g_csrf_token: 'only-body-no-cookie' });
+    expect(badCsrfRes.status).toBe(303);
+    expect(badCsrfRes.headers.location).toContain('/login?error=oauth_state_mismatch');
+
+    const agent = request.agent(instance.app);
+    const csrfVal = 'google_g_csrf_12345678';
+    const okRes = await agent
+      .post('/api/auth/google/gsi-redirect')
+      .set('Cookie', [`g_csrf_token=${csrfVal}`])
+      .type('form')
+      .send({ credential, g_csrf_token: csrfVal });
+
+    expect(okRes.status).toBe(303);
+    expect(okRes.headers.location).toContain('/account');
+
+    const meRes = await agent.get('/api/auth/me');
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.user?.email).toBe('meera.shah@gmail.com');
+  });
+
+  it('serves in-stock catalog products for Google-signed-in users before address setup, and after setting Surat or Non-Surat address', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const agent = request.agent(instance.app);
+    const initRes = await agent.get('/api/auth/me');
+    const csrf = extractCookieValue(initRes.headers['set-cookie'], 'as_csrf');
+
+    const credential = signRs256Jwt(
+      {
+        iss: 'https://accounts.google.com',
+        aud: CLIENT_ID,
+        sub: 'g_catalog_stock_user',
+        email: 'kavya.desai@gmail.com',
+        email_verified: true,
+        name: 'Kavya Desai',
+        exp: now + 600,
+      },
+      privateKey,
+      KEY_ID
+    );
+
+    const signInRes = await agent
+      .post('/api/auth/google/one-tap')
+      .set('X-CSRF-Token', csrf)
+      .send({ credential });
+    expect(signInRes.status).toBe(200);
+    expect(signInRes.body.user.shippingAddress).toBeNull();
+
+    // 1. Before any shipping address is saved -> products must NOT show Out of Stock
+    const noAddrProdRes = await agent.get('/api/products');
+    expect(noAddrProdRes.status).toBe(200);
+    const noAddrInStockCount = noAddrProdRes.body.products.filter(
+      (p: any) => p.inStock && Number(p.stock) > 0
+    ).length;
+    expect(noAddrInStockCount).toBeGreaterThan(0);
+
+    // 2. After adding a Surat address -> catalog reflects Surat stock cleanly
+    const addSuratRes = await agent
+      .post('/api/account/addresses')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        label: 'Home',
+        fullName: 'Kavya Desai',
+        phone: '9876500111',
+        houseFlat: 'B-12',
+        streetArea: 'Vesu',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '395007',
+        country: 'India',
+        isDefault: true,
+      });
+    expect(addSuratRes.status).toBe(201);
+
+    const suratProdRes = await agent.get('/api/products');
+    expect(suratProdRes.status).toBe(200);
+    const suratInStockCount = suratProdRes.body.products.filter(
+      (p: any) => p.inStock && Number(p.stock) > 0
+    ).length;
+    expect(suratInStockCount).toBeGreaterThan(0);
+
+    // 3. Delete Surat address and register Non-Surat address -> ON_DEMAND / ready products remain available
+    const suratAddrId = addSuratRes.body.address.id;
+    const delRes = await agent
+      .delete(`/api/account/addresses/${suratAddrId}`)
+      .set('X-CSRF-Token', csrf);
+    expect(delRes.status).toBe(200);
+
+    const addMumbaiRes = await agent
+      .post('/api/account/addresses')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        label: 'Home',
+        fullName: 'Kavya Desai',
+        phone: '9876500111',
+        houseFlat: '401 Sea Breeze',
+        streetArea: 'Bandra',
+        city: 'Mumbai',
+        state: 'Maharashtra',
+        pincode: '400050',
+        country: 'India',
+        isDefault: true,
+      });
+    expect(addMumbaiRes.status).toBe(201);
+
+    const nonSuratProdRes = await agent.get('/api/products');
+    expect(nonSuratProdRes.status).toBe(200);
+    const nonSuratAvailCount = nonSuratProdRes.body.products.filter((p: any) => p.inStock).length;
+    expect(nonSuratAvailCount).toBeGreaterThan(0);
+  });
 });

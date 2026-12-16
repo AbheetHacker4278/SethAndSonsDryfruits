@@ -34,8 +34,9 @@ export default function ProductCard({ product, onRequestPurchase, index }: Produ
   };
 
   const { user, isSurat } = useAuth();
-  const isSuratUser = Boolean(user && isSurat);
-  const isNonSuratAuthUser = Boolean(user && !isSurat);
+  const hasShippingCity = Boolean(user?.shippingAddress?.city?.trim());
+  const isSuratUser = Boolean(user && hasShippingCity && isSurat);
+  const isNonSuratAuthUser = Boolean(user && hasShippingCity && !isSurat);
   const nsAvail = product.nonSuratAvailability;
   const isNonSuratUnavailable = Boolean(
     isNonSuratAuthUser && nsAvail && (!nsAvail.isEnabled || nsAvail.availabilityMode === 'UNAVAILABLE')
@@ -47,7 +48,8 @@ export default function ProductCard({ product, onRequestPurchase, index }: Produ
     isNonSuratAuthUser && (!nsAvail || (nsAvail.isEnabled && nsAvail.availabilityMode === 'ON_DEMAND' && nsAvail.availableQuantity <= 0))
   );
   const isOutOfStock = Boolean(
-    (isSuratUser && (product.inStock === false || (typeof product.stock === 'number' && product.stock <= 0))) ||
+    (!hasShippingCity && user && product.inStock === false) ||
+      (isSuratUser && (product.inStock === false || (typeof product.stock === 'number' && product.stock <= 0))) ||
       isNonSuratUnavailable ||
       isNonSuratReadyOutOfStock
   );
