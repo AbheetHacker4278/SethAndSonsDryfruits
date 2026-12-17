@@ -768,12 +768,48 @@ export function createAdminErpRouter(
     };
   }
 
+function formatIstYmd(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+function shiftCalendarYmd(ymd: string, deltaDays: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
+  return {
+    startMs: Date.parse(`${ymd}T00:00:00.000+05:30`),
+    endMs: Date.parse(`${ymd}T23:59:59.999+05:30`),
+  };
+}
+
   // =============================================
   // 1. DASHBOARD ANALYTICS, SEARCH & NOTIFICATIONS
   // =============================================
   router.get('/dashboard/analytics', requirePermission('dashboard'), async (req, res) => {
     const period = String(req.query.period || 'monthly');
     const nowMs = Date.now();
+    const todayYmd = formatIstYmd(new Date(nowMs));
+    const rawAsOf = typeof req.query.asOfDate === 'string' ? req.query.asOfDate.trim() : '';
+    let selectedDate = /^\d{4}-\d{2}-\d{2}$/.test(rawAsOf) && !Number.isNaN(Date.parse(`${rawAsOf}T00:00:00.000+05:30`))
+      ? rawAsOf
+      : todayYmd;
+    if (selectedDate > todayYmd) {
+      selectedDate = todayYmd;
+    }
+
+    const prevDate = shiftCalendarYmd(selectedDate, -1);
+    const selectedBounds = getIstDayBoundsMs(selectedDate);
+    const prevBounds = getIstDayBoundsMs(prevDate);
+    const todayBounds = getIstDayBoundsMs(todayYmd);
+
     const thirtyDaysAgo = new Date(nowMs - 30 * 86400_000).toISOString();
     const sixtyDaysAgo = new Date(nowMs - 60 * 86400_000).toISOString();
     const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
@@ -805,6 +841,12 @@ export function createAdminErpRouter(
       ]);
 
     const activeOrders = ordersList.filter(o => !['cancelled', 'returned'].includes(o.status));
+    const parsedActiveOrders = activeOrders.map(o => ({
+      order: o,
+      ts: Date.parse(String(o.createdAt || '')),
+      amount: Number(o.totalAmount || 0),
+    }));
+
     const revCurr = activeOrders
       .filter(o => o.createdAt >= thirtyDaysAgo)
       .reduce((s, o) => s + Number(o.totalAmount || 0), 0);
@@ -815,7 +857,54 @@ export function createAdminErpRouter(
     const growthPercent =
       revPrev > 0 ? Math.round(((revCurr - revPrev) / revPrev) * 1000) / 10 : revCurr > 0 ? 100 : 0;
 
-    const totalRevenue = activeOrders.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
+    const totalRevenue = parsedActiveOrders.reduce((s, x) => s + x.amount, 0);
+
+    const summarizeCutoff = (cutoffEndMs: number, dayStartMs: number) => {
+      let cumulativeRevenue = 0;
+      let cumulativeOrders = 0;
+      let dayRevenue = 0;
+      let dayOrders = 0;
+      for (const item of parsedActiveOrders) {
+        if (Number.isFinite(item.ts) && item.ts <= cutoffEndMs) {
+          cumulativeRevenue += item.amount;
+          cumulativeOrders += 1;
+          if (item.ts >= dayStartMs) {
+            dayRevenue += item.amount;
+            dayOrders += 1;
+          }
+        }
+      }
+      return {
+        cumulativeRevenue: Math.round(cumulativeRevenue),
+        cumulativeOrders,
+        dayRevenue: Math.round(dayRevenue),
+        dayOrders,
+      };
+    };
+
+    const todaySummary = summarizeCutoff(todayBounds.endMs, todayBounds.startMs);
+    const selectedSummary = summarizeCutoff(selectedBounds.endMs, selectedBounds.startMs);
+    const prevSummary = summarizeCutoff(prevBounds.endMs, prevBounds.startMs);
+
+    const validTsList = parsedActiveOrders.map(x => x.ts).filter(ts => Number.isFinite(ts));
+    const earliestOrderDate =
+      validTsList.length > 0 ? formatIstYmd(new Date(Math.min(...validTsList))) : todayYmd;
+
+    const cumulativeHistory = Array.from({ length: 7 }, (_, offset) => {
+      const dateYmd = shiftCalendarYmd(selectedDate, -offset);
+      const bounds = getIstDayBoundsMs(dateYmd);
+      const summary = summarizeCutoff(bounds.endMs, bounds.startMs);
+      return {
+        date: dateYmd,
+        totalRevenue: summary.cumulativeRevenue,
+        dayRevenue: summary.dayRevenue,
+        totalOrders: summary.cumulativeOrders,
+        dayOrders: summary.dayOrders,
+        isCurrentDate: dateYmd === todayYmd,
+        isSelectedDate: dateYmd === selectedDate,
+        isPreviousToSelected: dateYmd === prevDate,
+      };
+    });
     const completedOrders = ordersList.filter(o => o.status === 'delivered').length;
     const pendingOrders = ordersList.filter(o =>
       ['placed', 'pending', 'confirmed', 'processing', 'packed'].includes(o.status)
@@ -977,7 +1066,21 @@ export function createAdminErpRouter(
     res.json({
       kpis: {
         revenue: {
-          total: Math.round(totalRevenue),
+          total: selectedSummary.cumulativeRevenue,
+          allTimeTotal: Math.round(totalRevenue),
+          tillCurrentDate: todaySummary.cumulativeRevenue,
+          tillSelectedDate: selectedSummary.cumulativeRevenue,
+          tillPreviousDate: prevSummary.cumulativeRevenue,
+          dayRevenue: selectedSummary.dayRevenue,
+          previousDayRevenue: prevSummary.dayRevenue,
+          selectedDate,
+          previousDate: prevDate,
+          currentDate: todayYmd,
+          isCurrentDate: selectedDate === todayYmd,
+          earliestOrderDate,
+          selectedOrdersCount: selectedSummary.cumulativeOrders,
+          previousOrdersCount: prevSummary.cumulativeOrders,
+          dayOrdersCount: selectedSummary.dayOrders,
           current30d: Math.round(revCurr),
           previous30d: Math.round(revPrev),
           growthPercent,
@@ -1012,6 +1115,7 @@ export function createAdminErpRouter(
       },
       charts: {
         revenueSeries,
+        cumulativeRevenueHistory: cumulativeHistory,
         profitVsExpense,
         bestSellingProducts,
         categoryRevenue,

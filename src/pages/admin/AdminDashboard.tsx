@@ -10,7 +10,10 @@ import {
   TrendingUp,
   ArrowRight,
   Calendar,
+  ChevronLeft,
+  ChevronRight,
   Megaphone,
+  RefreshCw,
 } from 'lucide-react';
 import {
   Area,
@@ -33,17 +36,52 @@ import { formatINR } from '../../utils/priceCalculator';
 
 const PIE_COLORS = ['#183D32', '#245746', '#C8A96B', '#6B8F71', '#888B83', '#C65B50'];
 
+function getTodayIstYmd(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function shiftCalendarYmd(ymd: string, deltaDays: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function formatYmdLabel(ymd?: string | null, compact = false): string {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '—';
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toLocaleDateString('en-IN', {
+    timeZone: 'UTC',
+    day: 'numeric',
+    month: 'short',
+    ...(compact ? {} : { year: 'numeric' }),
+  });
+}
+
 export default function AdminDashboard() {
   const [period, setPeriod] = useState<'daily' | 'weekly' | 'monthly' | 'yearly'>('monthly');
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIstYmd());
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
 
-  const loadAnalytics = async (targetPeriod: typeof period) => {
-    setLoading(true);
+  const todayYmd = data?.kpis?.revenue?.currentDate || getTodayIstYmd();
+
+  const loadAnalytics = async (targetPeriod: typeof period, targetDate: string) => {
+    setRefreshing(true);
     setLoadError('');
     try {
-      const res = await apiRequest(`/api/admin/dashboard/analytics?period=${targetPeriod}`);
+      const params = new URLSearchParams({
+        period: targetPeriod,
+        asOfDate: targetDate,
+      });
+      const res = await apiRequest(`/api/admin/dashboard/analytics?${params.toString()}`);
       setData(res);
     } catch (err) {
       setLoadError(
@@ -51,32 +89,92 @@ export default function AdminDashboard() {
       );
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
   useEffect(() => {
-    void loadAnalytics(period);
-  }, [period]);
+    void loadAnalytics(period, selectedDate);
+  }, [period, selectedDate]);
+
+  const handlePrevDate = () => {
+    setSelectedDate(curr => shiftCalendarYmd(curr, -1));
+  };
+
+  const handleNextDate = () => {
+    setSelectedDate(curr => {
+      const next = shiftCalendarYmd(curr, 1);
+      return next > todayYmd ? todayYmd : next;
+    });
+  };
+
+  const handleDateInputChange = (val: string) => {
+    if (!val || !/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
+    setSelectedDate(val > todayYmd ? todayYmd : val);
+  };
+
+  const rev = data?.kpis?.revenue;
+  const isAtCurrentDate = (rev?.selectedDate || selectedDate) >= todayYmd;
 
   return (
     <AdminLayout
       title="Admin Dashboard"
       subtitle="Welcome back! Real-time store performance, inventory valuation, and order telemetry."
       actions={
-        <div className="inline-flex items-center gap-1 bg-white border border-[#E9E4D9] rounded-xl p-1 text-xs">
-          {(['daily', 'weekly', 'monthly', 'yearly'] as const).map(p => (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 bg-white border border-[#E9E4D9] rounded-xl p-1 text-xs">
             <button
-              key={p}
-              onClick={() => setPeriod(p)}
-              className={`px-3 py-1.5 rounded-lg capitalize font-medium cursor-pointer transition-colors ${
-                period === p
-                  ? 'bg-[#183D32] text-white'
-                  : 'text-[#5C6058] hover:text-[#183D32]'
-              }`}
+              type="button"
+              onClick={handlePrevDate}
+              title="View total revenue till previous date"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-medium text-[#183D32] hover:bg-[#F5F1E8] cursor-pointer transition-colors"
             >
-              {p}
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>Prev Date</span>
             </button>
-          ))}
+            <input
+              type="date"
+              aria-label="Revenue as of date"
+              value={selectedDate}
+              max={todayYmd}
+              onChange={e => handleDateInputChange(e.target.value)}
+              className="px-2 py-1 rounded-lg bg-[#FAF8F3] border border-[#E9E4D9] text-xs font-medium text-[#252923] cursor-pointer focus:outline-none focus:border-[#183D32]"
+            />
+            <button
+              type="button"
+              onClick={handleNextDate}
+              disabled={selectedDate >= todayYmd}
+              title="View total revenue till next date"
+              className="inline-flex items-center px-2 py-1.5 rounded-lg font-medium text-[#183D32] hover:bg-[#F5F1E8] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+            {selectedDate < todayYmd && (
+              <button
+                type="button"
+                onClick={() => setSelectedDate(todayYmd)}
+                className="px-2.5 py-1.5 rounded-lg font-semibold bg-[#183D32]/10 text-[#183D32] hover:bg-[#183D32] hover:text-white cursor-pointer transition-colors"
+              >
+                Today
+              </button>
+            )}
+          </div>
+
+          <div className="inline-flex items-center gap-1 bg-white border border-[#E9E4D9] rounded-xl p-1 text-xs">
+            {(['daily', 'weekly', 'monthly', 'yearly'] as const).map(p => (
+              <button
+                key={p}
+                onClick={() => setPeriod(p)}
+                className={`px-3 py-1.5 rounded-lg capitalize font-medium cursor-pointer transition-colors ${
+                  period === p
+                    ? 'bg-[#183D32] text-white'
+                    : 'text-[#5C6058] hover:text-[#183D32]'
+                }`}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
         </div>
       }
     >
@@ -94,7 +192,7 @@ export default function AdminDashboard() {
             </p>
             <button
               type="button"
-              onClick={() => void loadAnalytics(period)}
+              onClick={() => void loadAnalytics(period, selectedDate)}
               className="px-4 py-2 rounded-xl bg-[#183D32] text-white text-xs font-semibold cursor-pointer hover:bg-[#245746]"
             >
               Retry Loading Dashboard
@@ -110,14 +208,21 @@ export default function AdminDashboard() {
                 <div className="w-11 h-11 rounded-full bg-[#183D32] text-[#C8A96B] flex items-center justify-center shrink-0">
                   <IndianRupee className="w-5 h-5" />
                 </div>
-                <div>
-                  <div className="text-xs text-[#888B83]">Total Revenue</div>
+                <div className="min-w-0">
+                  <div className="text-xs text-[#888B83] truncate">
+                    Total Revenue ({rev?.isCurrentDate ? 'Till Today' : `Till ${formatYmdLabel(rev?.selectedDate, true)}`})
+                  </div>
                   <div className="text-xl font-bold text-[#252923] tabular-nums">
-                    {formatINR(data.kpis.revenue.total)}
+                    {formatINR(rev?.tillSelectedDate ?? rev?.total ?? 0)}
+                  </div>
+                  <div className="text-[11px] font-medium text-[#5C6058] tabular-nums truncate">
+                    Till {formatYmdLabel(rev?.previousDate, true)}: {formatINR(rev?.tillPreviousDate ?? 0)}
                   </div>
                   <div className="text-[11px] font-semibold text-[#245746] flex items-center gap-1">
-                    <TrendingUp className="w-3 h-3" />
-                    <span>{data.kpis.revenue.growthPercent >= 0 ? '+' : ''}{data.kpis.revenue.growthPercent}% vs prev 30d</span>
+                    <TrendingUp className="w-3 h-3 shrink-0" />
+                    <span className="truncate">
+                      +{formatINR(rev?.dayRevenue ?? 0)} day • {(rev?.growthPercent ?? 0) >= 0 ? '+' : ''}{rev?.growthPercent ?? 0}% 30d
+                    </span>
                   </div>
                 </div>
               </div>
@@ -194,6 +299,136 @@ export default function AdminDashboard() {
               </div>
             </AdminCard>
           </div>
+
+          {/* Cumulative Total Revenue by Date (Current Date, Previous Date & Earlier) */}
+          <AdminCard>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="font-admin-serif text-lg font-semibold text-[#183D32]">
+                    Total Revenue Till Date &amp; Previous Dates
+                  </h2>
+                  {refreshing && (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#245746]" />
+                  )}
+                </div>
+                <p className="text-xs text-[#888B83]">
+                  Cumulative revenue across all active orders up to{' '}
+                  <strong className="text-[#252923]">
+                    {formatYmdLabel(rev?.selectedDate || selectedDate)}
+                  </strong>{' '}
+                  ({isAtCurrentDate ? 'Current Date' : 'Historical Cutoff'}) — step back to previous dates anytime.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handlePrevDate}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FAF8F3] hover:bg-[#183D32] text-[#183D32] hover:text-white border border-[#E9E4D9] text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Previous Date</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNextDate}
+                  disabled={selectedDate >= todayYmd}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FAF8F3] hover:bg-[#183D32] text-[#183D32] hover:text-white border border-[#E9E4D9] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  <span>Next Date</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                {!isAtCurrentDate && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate(todayYmd)}
+                    className="px-3 py-1.5 rounded-xl bg-[#183D32] text-white text-xs font-semibold cursor-pointer hover:bg-[#245746] transition-colors"
+                  >
+                    Current Date ({formatYmdLabel(todayYmd, true)})
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+              <div className="p-4 rounded-2xl bg-[#183D32] text-white">
+                <div className="text-[11px] uppercase tracking-wider text-[#C8A96B] font-semibold">
+                  {isAtCurrentDate
+                    ? `Till Current Date (${formatYmdLabel(rev?.selectedDate)})`
+                    : `Till Selected Date (${formatYmdLabel(rev?.selectedDate)})`}
+                </div>
+                <div className="text-2xl font-bold mt-1 tabular-nums">
+                  {formatINR(rev?.tillSelectedDate ?? 0)}
+                </div>
+                <div className="text-xs text-white/80 mt-0.5 tabular-nums">
+                  {rev?.selectedOrdersCount ?? 0} cumulative active orders
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#FAF8F3] border border-[#E9E4D9]">
+                <div className="text-[11px] uppercase tracking-wider text-[#888B83] font-semibold">
+                  Till Previous Date ({formatYmdLabel(rev?.previousDate)})
+                </div>
+                <div className="text-2xl font-bold text-[#252923] mt-1 tabular-nums">
+                  {formatINR(rev?.tillPreviousDate ?? 0)}
+                </div>
+                <div className="text-xs text-[#5C6058] mt-0.5 tabular-nums">
+                  {rev?.previousOrdersCount ?? 0} cumulative active orders
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#FAF8F3] border border-[#E9E4D9]">
+                <div className="text-[11px] uppercase tracking-wider text-[#888B83] font-semibold">
+                  Added on {formatYmdLabel(rev?.selectedDate)}
+                </div>
+                <div className="text-2xl font-bold text-[#245746] mt-1 tabular-nums">
+                  +{formatINR(rev?.dayRevenue ?? 0)}
+                </div>
+                <div className="text-xs text-[#5C6058] mt-0.5 tabular-nums">
+                  {rev?.dayOrdersCount ?? 0} order(s) placed on this day
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+              {(data.charts.cumulativeRevenueHistory || []).map((entry: any, idx: number) => {
+                const tag =
+                  idx === 0
+                    ? entry.isCurrentDate
+                      ? 'Current Date'
+                      : 'Selected Date'
+                    : idx === 1
+                    ? 'Previous Date'
+                    : `-${idx} Days`;
+                return (
+                  <button
+                    key={entry.date}
+                    type="button"
+                    onClick={() => setSelectedDate(entry.date)}
+                    className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                      entry.isSelectedDate
+                        ? 'bg-[#183D32]/8 border-[#183D32] ring-1 ring-[#183D32]/25'
+                        : 'bg-white border-[#E9E4D9] hover:border-[#C8A96B] hover:bg-[#FAF8F3]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-semibold uppercase tracking-wide text-[#888B83]">
+                      <span className={entry.isSelectedDate ? 'text-[#183D32]' : ''}>{tag}</span>
+                    </div>
+                    <div className="text-xs font-medium text-[#5C6058] mt-0.5">
+                      {formatYmdLabel(entry.date)}
+                    </div>
+                    <div className="text-sm font-bold text-[#252923] mt-1 tabular-nums">
+                      {formatINR(entry.totalRevenue)}
+                    </div>
+                    <div className="text-[11px] font-medium text-[#245746] mt-0.5 tabular-nums">
+                      +{formatINR(entry.dayRevenue)} ({entry.dayOrders})
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </AdminCard>
 
           {/* Primary Row: Revenue Overview Chart + Recent Orders */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

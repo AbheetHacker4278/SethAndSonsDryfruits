@@ -1298,5 +1298,29 @@ describe('Seth And Sons DryFruits ERP — RBAC, Catalog, Inventory, Purchases, R
     const nsItemSale = nsAfterSale.body.items.find((i: any) => i.productId === prodId);
     expect(nsItemSale.availableQuantity).toBe(3);
     expect(nsItemSale.valuation).toBe(2700);
+
+    // Verify cumulative Total Revenue till current date and till previous date on Dashboard Analytics
+    const dashCurr = await agent.get('/api/admin/dashboard/analytics?period=monthly');
+    expect(dashCurr.status).toBe(200);
+    expect(dashCurr.body.kpis.revenue.isCurrentDate).toBe(true);
+    expect(dashCurr.body.kpis.revenue.tillSelectedDate).toBe(
+      dashCurr.body.kpis.revenue.tillCurrentDate
+    );
+    expect(dashCurr.body.kpis.revenue.dayRevenue).toBeGreaterThan(0);
+    expect(dashCurr.body.charts.cumulativeRevenueHistory).toHaveLength(7);
+
+    const prevDate = dashCurr.body.kpis.revenue.previousDate;
+    const dashPrev = await agent.get(
+      `/api/admin/dashboard/analytics?period=monthly&asOfDate=${prevDate}`
+    );
+    expect(dashPrev.status).toBe(200);
+    expect(dashPrev.body.kpis.revenue.isCurrentDate).toBe(false);
+    expect(dashPrev.body.kpis.revenue.selectedDate).toBe(prevDate);
+    expect(dashPrev.body.kpis.revenue.tillSelectedDate).toBe(
+      dashCurr.body.kpis.revenue.tillPreviousDate
+    );
+    expect(dashPrev.body.kpis.revenue.tillSelectedDate).toBeLessThan(
+      dashCurr.body.kpis.revenue.tillCurrentDate
+    );
   });
 });
