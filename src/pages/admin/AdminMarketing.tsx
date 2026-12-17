@@ -13,6 +13,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
+import AdminEmailAiAssistant from '../../components/admin/AdminEmailAiAssistant';
 import { AdminCard, ConfirmDialog, StatusBadge } from '../../components/admin/AdminUI';
 import { useAuth } from '../../context/AuthContext';
 import { apiRequest, ApiError, apiUpload, MarketingCampaignItem } from '../../services/api';
@@ -350,6 +351,25 @@ export default function AdminMarketing() {
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] text-xs text-[#252923]"
                   />
                 </div>
+
+                <AdminEmailAiAssistant
+                  mode="marketing"
+                  segment={targetSegment}
+                  onDraftReady={draft => {
+                    setSubject(draft.subject);
+                    setContent(
+                      draft.message
+                        .split(/\n{2,}/)
+                        .map(p => `<p>${p.replace(/\n/g, '<br/>')}</p>`)
+                        .join('\n')
+                    );
+                    if (draft.ctaText) setCtaText(draft.ctaText);
+                    setFeedback({
+                      type: 'ok',
+                      text: 'AI drafted your marketing campaign subject and email content.',
+                    });
+                  }}
+                />
 
                 <div>
                   <label className="block text-[11px] font-medium uppercase text-[#888B83] mb-1">Email Subject *</label>

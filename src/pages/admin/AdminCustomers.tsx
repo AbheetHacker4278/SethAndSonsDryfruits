@@ -36,6 +36,7 @@ import {
   StatusBadge,
   ToastBanner,
 } from '../../components/admin/AdminUI';
+import AdminEmailAiAssistant from '../../components/admin/AdminEmailAiAssistant';
 import { apiRequest, ApiError, apiUpload } from '../../services/api';
 import {
   buildNoOrderFollowUpCopy,
@@ -1934,6 +1935,24 @@ export default function AdminCustomers() {
                 </span>
               </div>
 
+              <AdminEmailAiAssistant
+                mode="direct"
+                recipientName={emailTarget.name}
+                onDraftReady={draft => {
+                  setEmailForm(prev => ({
+                    ...prev,
+                    subject: draft.subject,
+                    message: draft.message,
+                    ctaText: draft.ctaText || prev.ctaText,
+                    ctaUrl: draft.ctaUrl || prev.ctaUrl,
+                  }));
+                  setToast({
+                    type: 'ok',
+                    text: `AI drafted direct email for ${emailTarget.name}. Review and preview before dispatching.`,
+                  });
+                }}
+              />
+
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <label className="text-[#5C6058] font-semibold">Subject</label>
@@ -2212,6 +2231,29 @@ export default function AdminCustomers() {
                 </select>
               </div>
             )}
+
+            <AdminEmailAiAssistant
+              mode={massEmailForm.segment === 'selected' ? 'direct' : 'broadcast'}
+              segment={massEmailForm.segment}
+              recipientName={
+                massEmailForm.segment === 'selected'
+                  ? customers.find(c => c.id === massEmailSelectedCustomerId)?.name
+                  : undefined
+              }
+              onDraftReady={draft => {
+                setMassEmailForm(prev => ({
+                  ...prev,
+                  subject: draft.subject,
+                  message: draft.message,
+                  ctaText: draft.ctaText || prev.ctaText,
+                  ctaUrl: draft.ctaUrl || prev.ctaUrl,
+                }));
+                setToast({
+                  type: 'ok',
+                  text: 'AI broadcast email draft generated. Review, preview, or adjust any wording before sending.',
+                });
+              }}
+            />
 
             <div>
               <label className="block text-[#5C6058] font-semibold mb-1">Subject</label>

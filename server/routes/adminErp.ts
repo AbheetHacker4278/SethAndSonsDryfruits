@@ -71,6 +71,7 @@ import {
   generatePdfBuffer,
   type ReportTableData,
 } from '../services/exportService.ts';
+import { generateAdminEmailDraft, LlmDraftError } from '../services/llmEmailService.ts';
 import {
   escapeHtml,
   generateSecureToken,
@@ -5220,6 +5221,65 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       message: `Mass broadcast successfully delivered to ${dispatched} patrons${allAttachments.length > 0 ? ` with ${allAttachments.length} attachment(s)` : ''}.`,
     });
   });
+
+  // =============================================
+  // 5B. ADMIN AI EMAIL DRAFTING (NVIDIA NIM LLM)
+  // =============================================
+  router.post(
+    '/emails/ai-draft',
+    (req, res, next) => {
+      if (
+        req.user?.adminRole === 'super_admin' ||
+        req.user?.permissions?.includes('customers') ||
+        req.user?.permissions?.includes('marketing') ||
+        req.user?.permissions?.includes('orders')
+      ) {
+        next();
+      } else {
+        res.status(403).json({ error: 'Access denied. Missing email communication permission.' });
+      }
+    },
+    async (req, res) => {
+      const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+      const modeRaw = typeof req.body?.mode === 'string' ? req.body.mode : 'broadcast';
+      const mode: 'broadcast' | 'direct' | 'marketing' =
+        modeRaw === 'direct' || modeRaw === 'marketing' ? modeRaw : 'broadcast';
+      const toneRaw = typeof req.body?.tone === 'string' ? req.body.tone : 'royal';
+      const tone: 'royal' | 'warm' | 'urgent' | 'concise' =
+        toneRaw === 'warm' || toneRaw === 'urgent' || toneRaw === 'concise' ? toneRaw : 'royal';
+      const segment = typeof req.body?.segment === 'string' ? req.body.segment.trim() : undefined;
+      const recipientName =
+        typeof req.body?.recipientName === 'string' ? req.body.recipientName.trim() : undefined;
+
+      try {
+        const draft = await generateAdminEmailDraft(
+          { prompt, mode, segment, recipientName, tone },
+          {
+            nvidiaApiKey: config?.nvidiaApiKey || '',
+            nvidiaNimModel: config?.nvidiaNimModel || 'thinkingmachines/inkling-2-mini',
+          }
+        );
+
+        await logAudit(db, {
+          actorId: req.user?.id || 'admin',
+          actorEmail: req.user?.email || 'admin@sethandsons.com',
+          action: 'admin_ai_email_drafted',
+          entityType: 'customer',
+          entityId: segment || mode,
+          details: { mode, tone, model: draft.model },
+          ipAddress: req.ip || '',
+        });
+
+        res.json(draft);
+      } catch (err) {
+        if (err instanceof LlmDraftError) {
+          res.status(err.statusCode).json({ error: err.message });
+          return;
+        }
+        res.status(502).json({ error: 'Failed to draft email using AI assistant.' });
+      }
+    }
+  );
 
   router.post('/customers/unverified/remind', requirePermission('customers'), async (req, res) => {
     const unverifiedList = await db.models.Customer.find({

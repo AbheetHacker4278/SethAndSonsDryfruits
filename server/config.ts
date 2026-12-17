@@ -48,6 +48,8 @@ export interface AppConfig {
   canvaClientId: string;
   canvaClientSecret: string;
   canvaRedirectUri: string;
+  nvidiaApiKey: string;
+  nvidiaNimModel: string;
   adminSeedEmail: string;
   adminSeedPassword: string;
 }
@@ -156,6 +158,8 @@ export function loadConfig(): AppConfig {
         ? `${adminUrl}/api/admin/canva/callback`
         : `http://127.0.0.1:${Number(get('ADMIN_PORT', '8000') || 8000)}/api/admin/canva/callback`
     ),
+    nvidiaApiKey: get('NVIDIA_API_KEY', ''),
+    nvidiaNimModel: get('NVIDIA_NIM_MODEL', 'thinkingmachines/inkling-2-mini'),
     adminSeedEmail: get('ADMIN_SEED_EMAIL', 'aseth9588@gmail.com'),
     adminSeedPassword: get('ADMIN_SEED_PASSWORD', 'RoyalAdmin@2026!'),
   };
