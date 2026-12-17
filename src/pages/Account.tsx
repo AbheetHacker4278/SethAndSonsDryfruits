@@ -26,6 +26,7 @@ import {
   Check,
   Sparkles,
   RefreshCw,
+  FileDown,
 } from 'lucide-react';
 import { isSuratCity } from '../data/products';
 import { useAuth } from '../context/AuthContext';
@@ -36,6 +37,7 @@ import {
   apiUpload,
   AuthUser,
   CouponItem,
+  downloadOrderInvoicePdf,
   NotificationItem,
   PersistedOrder,
 } from '../services/api';
@@ -120,6 +122,23 @@ export default function Account({ onReorder }: AccountProps) {
   });
 
   const [copiedCode, setCopiedCode] = useState('');
+  const [downloadingInvoiceOrder, setDownloadingInvoiceOrder] = useState<string | null>(null);
+
+  const handleDownloadInvoice = async (orderNumber: string) => {
+    setFeedback(null);
+    setDownloadingInvoiceOrder(orderNumber);
+    try {
+      await downloadOrderInvoicePdf(orderNumber);
+      void loadAccountData();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Unable to download invoice PDF right now.',
+      });
+    } finally {
+      setDownloadingInvoiceOrder(null);
+    }
+  };
 
   const loadAccountData = async () => {
     try {
@@ -198,6 +217,18 @@ export default function Account({ onReorder }: AccountProps) {
     if (user) {
       void loadAccountData();
     }
+  }, [user?.id, activeTab]);
+
+  // Refresh latest orders/invoices when the customer returns to this tab after Admin edits an invoice
+  useEffect(() => {
+    if (!user || (activeTab !== 'orders' && activeTab !== 'track' && activeTab !== 'overview')) {
+      return;
+    }
+    const onFocus = () => {
+      void loadAccountData();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [user?.id, activeTab]);
 
   // Smoothly scroll to top whenever entering the Profile / Account section
@@ -1019,6 +1050,19 @@ export default function Account({ onReorder }: AccountProps) {
                           <span>Track My Order</span>
                         </Link>
                         <button
+                          type="button"
+                          disabled={downloadingInvoiceOrder === ord.orderNumber}
+                          onClick={() => void handleDownloadInvoice(ord.orderNumber)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[#251a13] hover:bg-[#38281d] border border-[#dfc471]/40 text-[#dfc471] cursor-pointer disabled:opacity-50"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                          <span>
+                            {downloadingInvoiceOrder === ord.orderNumber
+                              ? 'Preparing PDF...'
+                              : 'Download Receipt / PDF'}
+                          </span>
+                        </button>
+                        <button
                           onClick={() => {
                             onReorder(ord.items.map(it => ({ productId: it.productId, quantity: it.quantity })));
                             navigate('/catalog');
@@ -1066,20 +1110,38 @@ export default function Account({ onReorder }: AccountProps) {
 
               <div className="space-y-2 pt-2">
                 {orders.map(ord => (
-                  <Link
+                  <div
                     key={ord.id}
-                    to={`/account/orders/${ord.orderNumber}`}
-                    className="flex items-center justify-between p-4 rounded-xl bg-[#1c120c] border border-[#38281d] hover:border-[#dfc471]/50"
+                    className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[#1c120c] border border-[#38281d] hover:border-[#dfc471]/50"
                   >
-                    <div>
+                    <Link to={`/account/orders/${ord.orderNumber}`} className="min-w-0 flex-1">
                       <div className="font-semibold text-sm text-[#f9f6f2]">#{ord.orderNumber}</div>
                       <div className="text-xs text-[#d5c4b4]/70 capitalize">
                         Current Stage: {ord.status.replace(/_/g, ' ')}
                         {ord.shipment ? ` • ${ord.shipment.courierPartner} (${ord.shipment.trackingNumber})` : ''}
                       </div>
+                    </Link>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={downloadingInvoiceOrder === ord.orderNumber}
+                        onClick={() => void handleDownloadInvoice(ord.orderNumber)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-[#251a13] hover:bg-[#38281d] border border-[#dfc471]/40 text-[#dfc471] cursor-pointer disabled:opacity-50"
+                      >
+                        <FileDown className="w-3.5 h-3.5" />
+                        <span>
+                          {downloadingInvoiceOrder === ord.orderNumber ? 'Preparing...' : 'Invoice PDF'}
+                        </span>
+                      </button>
+                      <Link
+                        to={`/account/orders/${ord.orderNumber}`}
+                        aria-label={`Track Order ${ord.orderNumber}`}
+                        className="p-1.5 rounded-full text-[#dfc471] hover:bg-[#251a13]"
+                      >
+                        <ArrowRight className="w-4 h-4" />
+                      </Link>
                     </div>
-                    <ArrowRight className="w-4 h-4 text-[#dfc471]" />
-                  </Link>
+                  </div>
                 ))}
               </div>
             </div>

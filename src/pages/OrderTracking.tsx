@@ -11,8 +11,10 @@ import {
   Truck,
   AlertCircle,
   XCircle,
+  FileDown,
+  RefreshCw,
 } from 'lucide-react';
-import { apiRequest, ApiError, PersistedOrder } from '../services/api';
+import { apiRequest, ApiError, downloadOrderInvoicePdf, PersistedOrder } from '../services/api';
 import { formatINR } from '../utils/priceCalculator';
 
 const TRACKING_STAGES = [
@@ -33,6 +35,24 @@ export default function OrderTracking() {
   const [cancelling, setCancelling] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [showCancelForm, setShowCancelForm] = useState(false);
+  const [downloadingInvoice, setDownloadingInvoice] = useState(false);
+  const [invoiceError, setInvoiceError] = useState('');
+
+  const handleDownloadInvoice = async () => {
+    if (!order) return;
+    setInvoiceError('');
+    setDownloadingInvoice(true);
+    try {
+      await downloadOrderInvoicePdf(order.orderNumber);
+      void loadOrder();
+    } catch (err) {
+      setInvoiceError(
+        err instanceof ApiError ? err.message : 'Unable to download invoice PDF right now.'
+      );
+    } finally {
+      setDownloadingInvoice(false);
+    }
+  };
 
   const loadOrder = async () => {
     if (!orderId) return;
@@ -50,6 +70,15 @@ export default function OrderTracking() {
 
   useEffect(() => {
     void loadOrder();
+  }, [orderId]);
+
+  useEffect(() => {
+    if (!orderId) return;
+    const onFocus = () => {
+      void loadOrder();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [orderId]);
 
   const handleCancelOrder = async (e: React.FormEvent) => {
@@ -116,10 +145,27 @@ export default function OrderTracking() {
             <span>Back to My Orders</span>
           </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs px-3 py-1 rounded-full bg-emerald-950/70 border border-emerald-500/30 text-emerald-300 font-medium capitalize">
               Status: {order.status.replace(/_/g, ' ')}
             </span>
+            <button
+              type="button"
+              onClick={() => void loadOrder()}
+              className="inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full bg-[#150d09] hover:bg-[#251a13] border border-[#38281d] text-[#d5c4b4] hover:text-[#dfc471] cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              disabled={downloadingInvoice}
+              onClick={() => void handleDownloadInvoice()}
+              className="inline-flex items-center gap-1.5 text-xs px-3.5 py-1 rounded-full bg-[#251a13] hover:bg-[#38281d] border border-[#dfc471]/40 text-[#dfc471] font-semibold cursor-pointer disabled:opacity-50"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>{downloadingInvoice ? 'Preparing PDF...' : 'Download Receipt / PDF'}</span>
+            </button>
             {['placed', 'confirmed'].includes(order.status) && (
               <button
                 onClick={() => setShowCancelForm(s => !s)}
@@ -130,6 +176,13 @@ export default function OrderTracking() {
             )}
           </div>
         </div>
+
+        {invoiceError && (
+          <div className="p-3.5 rounded-2xl bg-red-950/50 border border-red-500/40 text-xs text-red-200 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{invoiceError}</span>
+          </div>
+        )}
 
         {/* Header Card */}
         <div className="bg-[#150d09] border border-[#38281d] rounded-3xl p-6 sm:p-8 shadow-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -162,6 +215,7 @@ export default function OrderTracking() {
                     hour: '2-digit',
                     minute: '2-digit',
                   })}
+                  {order.billUpdateNote ? ` • ${order.billUpdateNote}` : ''}
                 </span>
               </div>
             )}

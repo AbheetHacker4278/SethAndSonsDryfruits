@@ -32,6 +32,7 @@ import {
   restoreNonSuratStockAtomic,
 } from '../services/dualInventoryService.ts';
 import { EmailService, OrderEmailRecord } from '../services/emailService.ts';
+import { generateHydratedOrderInvoicePdf } from '../services/exportService.ts';
 import { generateOrderNumber } from '../utils/crypto.ts';
 import {
   calculateLoyaltyPoints,
@@ -1506,6 +1507,8 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
       .sort({ createdAt: -1 })
       .lean();
     const hydrated = await Promise.all(rows.map(row => hydrateOrder(db, row)));
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
     res.json({ orders: hydrated });
   });
 
@@ -1526,7 +1529,37 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
       return;
     }
 
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
     res.json({ order: await hydrateOrder(db, row) });
+  });
+
+  // Download official PDF Invoice / Receipt for customer's own order
+  router.get('/:orderNumber/invoice.pdf', async (req, res) => {
+    const row = await db.models.Order.findOne(
+      { $or: [{ orderNumber: req.params.orderNumber }, { id: req.params.orderNumber }] },
+      { _id: 0 }
+    ).lean();
+
+    if (!row) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+
+    if (String(row.customerId) !== req.user!.id && req.user!.role !== 'admin') {
+      res.status(403).json({ error: 'You do not have permission to download this invoice.' });
+      return;
+    }
+
+    const hydrated = (await hydrateOrder(db, row)) as Record<string, any>;
+    const biz = await getBusinessSettingsDoc(db);
+    const pdfBuf = await generateHydratedOrderInvoicePdf(hydrated, biz);
+
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Invoice-${hydrated.orderNumber}.pdf"`);
+    res.send(pdfBuf);
   });
 
   // Authorized customer cancellation

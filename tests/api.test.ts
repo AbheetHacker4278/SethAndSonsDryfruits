@@ -1677,6 +1677,41 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
     expect(orderRes.status).toBe(201);
     const orderNumber = orderRes.body.order.orderNumber;
 
+    // Customer can download their own official PDF invoice directly from My Orders / Tracking
+    const custOwnPdfRes = await custAgent
+      .get(`/api/orders/${orderNumber}/invoice.pdf`)
+      .buffer(true);
+    expect(custOwnPdfRes.status).toBe(200);
+    expect(custOwnPdfRes.headers['content-type']).toContain('application/pdf');
+    expect(custOwnPdfRes.headers['content-disposition']).toContain(`Invoice-${orderNumber}.pdf`);
+    expect(custOwnPdfRes.body.subarray(0, 5).toString('utf8')).toBe('%PDF-');
+
+    // Unauthenticated visitors and other customers are strictly blocked
+    const anonPdfRes = await request(instance.app).get(`/api/orders/${orderNumber}/invoice.pdf`);
+    expect(anonPdfRes.status).toBe(401);
+
+    const { agent: otherCustAgent, csrf: otherCustCsrf } = await getCsrfAgent(instance.app);
+    const otherRegRes = await otherCustAgent
+      .post('/api/auth/register')
+      .set('X-CSRF-Token', otherCustCsrf)
+      .send({
+        fullName: 'Other Customer',
+        email: 'other.invoice.guard@example.com',
+        mobileNumber: '9876543299',
+        password: 'RoyalPassword@99',
+        confirmPassword: 'RoyalPassword@99',
+        houseFlat: '4B',
+        streetArea: 'Vesu',
+        city: 'Surat',
+        state: 'Gujarat',
+        pincode: '395007',
+        country: 'India',
+        acceptTerms: true,
+      });
+    expect(otherRegRes.status).toBe(201);
+    const otherCustPdfRes = await otherCustAgent.get(`/api/orders/${orderNumber}/invoice.pdf`);
+    expect(otherCustPdfRes.status).toBe(403);
+
     // Customer still receives 403 on admin PDF endpoint (with or without scope header)
     const custPdfBlocked = await custAgent.get(`/api/admin/orders/${orderNumber}/invoice.pdf`);
     expect(custPdfBlocked.status).toBe(403);
@@ -1805,6 +1840,11 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
     expect(placeRes.status).toBe(201);
     const onlineOrderNumber = placeRes.body.order.orderNumber;
     const origPaymentMethod = placeRes.body.order.paymentMethod;
+    const pdfBeforeEdit = await custAgent
+      .get(`/api/orders/${encodeURIComponent(onlineOrderNumber)}/invoice.pdf`)
+      .buffer(true);
+    expect(pdfBeforeEdit.status).toBe(200);
+    expect(pdfBeforeEdit.headers['cache-control']).toContain('no-store');
 
     // Confirm checkout deducted 0.5 kg kaju and 0.25 kg kishmish-afghani from SURAT pool
     const kajuAfterOrder = await instance.db.models.Product.findOne({ id: 'kaju' }).lean();
@@ -1864,13 +1904,20 @@ describe('Seth And Sons DryFruits — Auth, Orders, Dispatch & Automated Email S
     expect(billEditMail!.html).toContain('781');
     expect(billEditMail!.text).toContain('/account?tab=orders');
 
-    // Verify customer's /account?tab=orders API & order tracking API both return the updated bill immediately
-    const [custOrdersRes, custSingleOrderRes, custNotifRes] = await Promise.all([
+    // Verify customer's /account?tab=orders API, tracking API, and customer PDF invoice all reflect the Admin edit immediately
+    const [custOrdersRes, custSingleOrderRes, custNotifRes, pdfAfterEdit] = await Promise.all([
       custAgent.get('/api/orders'),
       custAgent.get(`/api/orders/${encodeURIComponent(onlineOrderNumber)}`),
       custAgent.get('/api/account/notifications'),
+      custAgent.get(`/api/orders/${encodeURIComponent(onlineOrderNumber)}/invoice.pdf`).buffer(true),
     ]);
     expect(custOrdersRes.status).toBe(200);
+    expect(custOrdersRes.headers['cache-control']).toContain('no-store');
+    expect(pdfAfterEdit.status).toBe(200);
+    expect(pdfAfterEdit.headers['content-type']).toContain('application/pdf');
+    expect(pdfAfterEdit.headers['cache-control']).toContain('no-store');
+    expect(pdfAfterEdit.body.subarray(0, 5).toString('utf8')).toBe('%PDF-');
+    expect(Buffer.compare(pdfBeforeEdit.body, pdfAfterEdit.body)).not.toBe(0);
     const listedOrd = (custOrdersRes.body.orders || []).find((o: any) => o.orderNumber === onlineOrderNumber);
     expect(listedOrd).toBeDefined();
     expect(listedOrd.totalAmount).toBe(781);

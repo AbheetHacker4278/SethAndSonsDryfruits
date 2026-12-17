@@ -66,6 +66,7 @@ import { EmailService } from '../services/emailService.ts';
 import {
   generateCsvString,
   generateExcelBuffer,
+  generateHydratedOrderInvoicePdf,
   generateOrderInvoicePdf,
   generatePdfBuffer,
   type ReportTableData,
@@ -2534,9 +2535,29 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     const now = new Date().toISOString();
     const updated = await db.models.Order.findOneAndUpdate(
       { id: row.id },
-      { $set: { paymentStatus, updatedAt: now } },
-      { new: true }
+      {
+        $set: {
+          paymentStatus,
+          billUpdatedAt: now,
+          billUpdateNote: `Payment status updated to ${paymentStatus.toUpperCase()}`,
+          updatedAt: now,
+        },
+      },
+      { returnDocument: 'after' }
     ).lean();
+
+    if (row.customerId) {
+      await db.models.CustomerNotification.create({
+        id: `cn_${crypto.randomUUID()}`,
+        customerId: row.customerId,
+        type: 'order_bill_updated',
+        title: `Order #${row.orderNumber} Invoice Updated`,
+        message: `Your invoice payment status for Order #${row.orderNumber} was updated to ${paymentStatus.toUpperCase()}.`,
+        relatedOrderId: row.orderNumber,
+        isRead: false,
+        createdAt: now,
+      }).catch(() => {});
+    }
 
     if (paymentStatus === 'paid') {
       await db.models.Payment.create({
@@ -2718,41 +2739,10 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     }
     const hydrated = (await hydrateOrder(db, row)) as any;
     const biz = await getBusinessSettingsDoc(db);
-    const addr = hydrated.deliveryAddressObj || {};
-    const customerAddrStr = [addr.deliveryAddress, addr.city, addr.state, addr.pincode].filter(Boolean).join(', ');
-    const isSuratOrder =
-      isSuratCity(addr.city) ||
-      isSuratCity(hydrated.shippingCity) ||
-      (!addr.city && (
-        /\bsurat\b/i.test(String(addr.deliveryAddress || '')) ||
-        /^395\d{3}$/.test(String(addr.pincode || '').trim())
-      ));
+    const pdfBuf = await generateHydratedOrderInvoicePdf(hydrated, biz);
 
-    const pdfBuf = await generateOrderInvoicePdf({
-      businessName: biz.businessName,
-      businessAddress: biz.businessAddress,
-      gstin: biz.gstin,
-      contactNumber: biz.contactNumber,
-      businessEmail: biz.businessEmail,
-      invoiceNumber: `${biz.invoicePrefix}-${hydrated.orderNumber}`,
-      orderNumber: hydrated.orderNumber,
-      orderDate: hydrated.createdAt,
-      paymentMethod: hydrated.paymentMethod,
-      paymentStatus: hydrated.paymentStatus,
-      customerName: addr.fullName || hydrated.customerObj?.name || 'Patron',
-      customerPhone: addr.mobileNumber || hydrated.customerObj?.phone || '',
-      customerAddress: customerAddrStr,
-      customerCity: String(addr.city || hydrated.shippingCity || ''),
-      isSuratCustomer: isSuratOrder,
-      items: hydrated.items || [],
-      subtotal: Number(hydrated.subtotal || 0),
-      discountAmount: Number(hydrated.discountAmount || 0),
-      couponCode: hydrated.couponCode || null,
-      shippingCharge: Number(hydrated.shippingCharge || 0),
-      taxAmount: Number(hydrated.taxAmount || 0),
-      totalAmount: Number(hydrated.totalAmount || 0),
-    });
-
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="Invoice-${hydrated.orderNumber}.pdf"`);
     res.send(pdfBuf);

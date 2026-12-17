@@ -860,3 +860,36 @@ export async function fetchAdminPreflight(fresh = false): Promise<SystemPrefligh
   return report;
 }
 
+export async function downloadOrderInvoicePdf(orderNumber: string): Promise<void> {
+  const url = toApiUrl(`/api/orders/${encodeURIComponent(orderNumber)}/invoice.pdf?_t=${Date.now()}`);
+  const res = await fetch(url, {
+    method: 'GET',
+    credentials: 'include',
+    cache: 'no-store',
+    headers: {
+      'X-Portal-Scope': getPortalScope(),
+      Accept: 'application/pdf',
+    },
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => null)) as { error?: string; code?: string } | null;
+    throw new ApiError(
+      errBody?.error || 'Could not download invoice PDF.',
+      res.status,
+      errBody?.code
+    );
+  }
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = `Invoice-${orderNumber}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  }
+}
+

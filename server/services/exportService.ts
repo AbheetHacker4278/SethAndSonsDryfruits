@@ -247,6 +247,8 @@ export function generateOrderInvoicePdf(params: {
   shippingCharge: number;
   taxAmount: number;
   totalAmount: number;
+  billUpdatedAt?: string | null;
+  billUpdateNote?: string | null;
 }): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ margin: 45, size: 'A4' });
@@ -267,6 +269,24 @@ export function generateOrderInvoicePdf(params: {
     doc.text(`Order ID: ${params.orderNumber}`, 45, 154);
     doc.text(`Order Date: ${new Date(params.orderDate).toLocaleDateString('en-IN')}`, 45, 170);
     doc.text(`Payment: ${params.paymentMethod} (${params.paymentStatus.toUpperCase()})`, 45, 186);
+    if (params.billUpdatedAt) {
+      const revDateStr = new Date(params.billUpdatedAt).toLocaleString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      doc
+        .fillColor('#245746')
+        .fontSize(8.5)
+        .text(
+          `Revised Invoice: ${revDateStr}${params.billUpdateNote ? ` • ${params.billUpdateNote}` : ''}`,
+          45,
+          202,
+          { width: 270 }
+        );
+    }
 
     doc.fillColor('#183D32').fontSize(11).text('Bill & Ship To:', 330, 138);
     doc.fillColor('#252923').fontSize(10);
@@ -275,7 +295,7 @@ export function generateOrderInvoicePdf(params: {
     doc.text(params.customerAddress, 330, 186, { width: 220 });
 
     // Table header
-    let y = 238;
+    let y = params.billUpdatedAt ? 248 : 238;
     doc.rect(45, y, 505, 22).fill('#183D32');
     doc.fillColor('#FFFFFF').fontSize(9);
     doc.text('Product', 52, y + 7);
@@ -351,6 +371,56 @@ export function generateOrderInvoicePdf(params: {
     );
 
     doc.end();
+  });
+}
+
+export async function generateHydratedOrderInvoicePdf(
+  hydrated: Record<string, any>,
+  biz: {
+    businessName: string;
+    businessAddress: string;
+    gstin?: string;
+    contactNumber: string;
+    businessEmail: string;
+    invoicePrefix: string;
+  }
+): Promise<Buffer> {
+  const addr = hydrated.deliveryAddressObj || {};
+  const customerAddrStr = [addr.deliveryAddress, addr.city, addr.state, addr.pincode]
+    .filter(Boolean)
+    .join(', ');
+  const isSuratOrder =
+    isSuratCity(addr.city) ||
+    isSuratCity(hydrated.shippingCity) ||
+    (!addr.city &&
+      (/\bsurat\b/i.test(String(addr.deliveryAddress || '')) ||
+        /^395\d{3}$/.test(String(addr.pincode || '').trim())));
+
+  return generateOrderInvoicePdf({
+    businessName: biz.businessName,
+    businessAddress: biz.businessAddress,
+    gstin: biz.gstin,
+    contactNumber: biz.contactNumber,
+    businessEmail: biz.businessEmail,
+    invoiceNumber: `${biz.invoicePrefix}-${hydrated.orderNumber}`,
+    orderNumber: hydrated.orderNumber,
+    orderDate: hydrated.createdAt,
+    paymentMethod: hydrated.paymentMethod,
+    paymentStatus: hydrated.paymentStatus,
+    customerName: addr.fullName || hydrated.customerObj?.name || 'Patron',
+    customerPhone: addr.mobileNumber || hydrated.customerObj?.phone || '',
+    customerAddress: customerAddrStr,
+    customerCity: String(addr.city || hydrated.shippingCity || ''),
+    isSuratCustomer: isSuratOrder,
+    items: hydrated.items || [],
+    subtotal: Number(hydrated.subtotal || 0),
+    discountAmount: Number(hydrated.discountAmount || 0),
+    couponCode: hydrated.couponCode || null,
+    shippingCharge: Number(hydrated.shippingCharge || 0),
+    taxAmount: Number(hydrated.taxAmount || 0),
+    totalAmount: Number(hydrated.totalAmount || 0),
+    billUpdatedAt: hydrated.billUpdatedAt ? String(hydrated.billUpdatedAt) : null,
+    billUpdateNote: hydrated.billUpdateNote ? String(hydrated.billUpdateNote) : null,
   });
 }
 

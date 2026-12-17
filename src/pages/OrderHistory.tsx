@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Clock, MessageCircle, ArrowRight, ShoppingBag, Package, Printer, Truck, Lock, CheckCircle2, XCircle } from 'lucide-react';
+import { Clock, MessageCircle, ArrowRight, ShoppingBag, Package, Printer, Truck, Lock, CheckCircle2, XCircle, FileDown, RefreshCw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { apiRequest, ApiError, type NonSuratOrderRequest, PersistedOrder } from '../services/api';
+import { apiRequest, ApiError, downloadOrderInvoicePdf, type NonSuratOrderRequest, PersistedOrder } from '../services/api';
 import { formatINR } from '../utils/priceCalculator';
 import { generateWhatsAppUrl } from '../utils/whatsapp';
 import ScrollReveal from '../components/ScrollReveal';
@@ -21,6 +21,23 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
   const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<PersistedOrder | null>(null);
   const [requestFeedback, setRequestFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [actingRequestId, setActingRequestId] = useState<string | null>(null);
+  const [downloadingInvoiceOrder, setDownloadingInvoiceOrder] = useState<string | null>(null);
+
+  const handleDownloadInvoice = async (orderNumber: string) => {
+    setRequestFeedback(null);
+    setDownloadingInvoiceOrder(orderNumber);
+    try {
+      await downloadOrderInvoicePdf(orderNumber);
+      loadAll();
+    } catch (err) {
+      setRequestFeedback({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Unable to download invoice PDF.',
+      });
+    } finally {
+      setDownloadingInvoiceOrder(null);
+    }
+  };
 
   const loadAll = () => {
     if (!user) return;
@@ -39,6 +56,29 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
   useEffect(() => {
     loadAll();
   }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    const onFocus = () => loadAll();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [user]);
+
+  const openOrderReceipt = (order: PersistedOrder) => {
+    setSelectedOrderForReceipt(order);
+    void apiRequest<{ order: PersistedOrder }>(
+      `/api/orders/${encodeURIComponent(order.orderNumber)}`
+    )
+      .then(res => {
+        if (res.order) {
+          setSelectedOrderForReceipt(res.order);
+          setOrders(prev => prev.map(o => (o.orderNumber === res.order.orderNumber ? res.order : o)));
+        }
+      })
+      .catch(() => {
+        // keep visible cached snapshot if offline
+      });
+  };
 
   const handleConfirmNonSuratRequest = async (requestNumber: string) => {
     setRequestFeedback(null);
@@ -140,13 +180,25 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
                 </p>
               </div>
 
-              <Link
-                to="/catalog"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#FFFDF8]/80 hover:bg-[#dfc471] dark:bg-[#251a13]/90 text-[#18100A] dark:text-[#ede4dc] hover:text-[#0d0805] backdrop-blur-xs border border-[#dfc471]/45 shadow-sm transition-colors self-start md:self-auto"
-              >
-                <span>Explore Catalog</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+              <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
+                {user && (
+                  <button
+                    type="button"
+                    onClick={loadAll}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-semibold bg-[#FFFDF8]/80 hover:bg-[#dfc471] dark:bg-[#251a13]/90 text-[#18100A] dark:text-[#ede4dc] hover:text-[#0d0805] backdrop-blur-xs border border-[#dfc471]/45 shadow-sm transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Refresh</span>
+                  </button>
+                )}
+                <Link
+                  to="/catalog"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#FFFDF8]/80 hover:bg-[#dfc471] dark:bg-[#251a13]/90 text-[#18100A] dark:text-[#ede4dc] hover:text-[#0d0805] backdrop-blur-xs border border-[#dfc471]/45 shadow-sm transition-colors"
+                >
+                  <span>Explore Catalog</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
             </div>
           </ScrollReveal>
         </div>
@@ -316,7 +368,7 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
                 <div className="bg-[#150d09] border border-[#38281d] hover:border-[#dfc471]/40 rounded-2xl p-6 sm:p-8 shadow-xl">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#251a13]">
                     <div>
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 flex-wrap">
                         <span className="font-sans font-bold text-base text-[#f9f6f2]">
                           #{order.orderNumber}
                         </span>
@@ -324,6 +376,21 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                           <span>{order.status.replace(/_/g, ' ')}</span>
                         </span>
+                        {order.billUpdatedAt && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#2c2110] border border-[#dfc471]/50 text-[#dfc471]"
+                            title={
+                              order.billUpdateNote ||
+                              `Updated on ${new Date(order.billUpdatedAt).toLocaleString('en-IN')}`
+                            }
+                          >
+                            Bill Updated •{' '}
+                            {new Date(order.billUpdatedAt).toLocaleDateString('en-IN', {
+                              day: 'numeric',
+                              month: 'short',
+                            })}
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 text-xs text-[#d5c4b4]/60 mt-1">
                         <Clock className="w-3.5 h-3.5" />
@@ -393,7 +460,21 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
                       </a>
 
                       <button
-                        onClick={() => setSelectedOrderForReceipt(order)}
+                        type="button"
+                        disabled={downloadingInvoiceOrder === order.orderNumber}
+                        onClick={() => void handleDownloadInvoice(order.orderNumber)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-semibold bg-[#1c120c] hover:bg-[#251a13] text-[#dfc471] border border-[#dfc471]/40 cursor-pointer disabled:opacity-50"
+                      >
+                        <FileDown className="w-3.5 h-3.5" />
+                        <span>
+                          {downloadingInvoiceOrder === order.orderNumber
+                            ? 'Preparing PDF...'
+                            : 'Download Invoice PDF'}
+                        </span>
+                      </button>
+
+                      <button
+                        onClick={() => openOrderReceipt(order)}
                         className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-medium bg-[#1c120c] text-[#ede4dc] border border-[#38281d] cursor-pointer"
                       >
                         <Printer className="w-3.5 h-3.5 text-[#dfc471]" />
@@ -425,11 +506,32 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
                 <h3 className="font-serif text-2xl font-bold text-[#f9f6f2]">Seth And Sons DryFruits</h3>
                 <p className="text-xs text-[#dfc471] tracking-wider uppercase mt-1">Heritage Dry Fruit Mandi, Jammu (J&amp;K)</p>
                 <p data-clarity-mask="true" className="text-xs text-[#d5c4b4]/60 mt-1">Order Receipt #{selectedOrderForReceipt.orderNumber}</p>
+                {selectedOrderForReceipt.billUpdatedAt && (
+                  <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#2c2110] border border-[#dfc471]/50 text-[11px] text-[#dfc471]">
+                    <span>
+                      Updated on{' '}
+                      {new Date(selectedOrderForReceipt.billUpdatedAt).toLocaleString('en-IN', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                      {selectedOrderForReceipt.billUpdateNote ? ` • ${selectedOrderForReceipt.billUpdateNote}` : ''}
+                    </span>
+                  </div>
+                )}
               </div>
               <div data-clarity-mask="true" className="py-5 space-y-2 text-xs">
                 <div className="flex justify-between">
                   <span className="text-[#d5c4b4]/60">Customer:</span>
                   <span className="font-semibold text-[#ede4dc]">{selectedOrderForReceipt.deliveryAddressObj.fullName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#d5c4b4]/60">Payment:</span>
+                  <span className="font-semibold text-[#ede4dc]">
+                    {selectedOrderForReceipt.paymentMethod} ({selectedOrderForReceipt.paymentStatus.toUpperCase()})
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#d5c4b4]/60">Delivery Address:</span>
@@ -451,12 +553,45 @@ export default function OrderHistory({ onReorder }: OrderHistoryProps) {
                     <span className="font-bold text-[#dfc471]">{formatINR(it.subtotal)}</span>
                   </div>
                 ))}
+                <div className="pt-2 border-t border-[#251a13] space-y-1 text-xs text-[#d5c4b4]/80">
+                  <div className="flex justify-between">
+                    <span>Subtotal:</span>
+                    <span>{formatINR(selectedOrderForReceipt.subtotal)}</span>
+                  </div>
+                  {Number(selectedOrderForReceipt.discountAmount || 0) > 0 && (
+                    <div className="flex justify-between text-emerald-300">
+                      <span>Discount:</span>
+                      <span>-{formatINR(selectedOrderForReceipt.discountAmount)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span>Shipping:</span>
+                    <span>
+                      {Number(selectedOrderForReceipt.shippingCharge || 0) > 0
+                        ? formatINR(selectedOrderForReceipt.shippingCharge)
+                        : 'Complimentary'}
+                    </span>
+                  </div>
+                </div>
                 <div className="pt-3 border-t border-[#38281d] flex justify-between font-bold text-base">
                   <span>Final Amount:</span>
                   <span className="text-[#dfc471] text-lg">{formatINR(selectedOrderForReceipt.totalAmount)}</span>
                 </div>
               </div>
-              <div className="mt-8 flex justify-end gap-3 pt-4 border-t border-[#38281d]">
+              <div className="mt-8 flex flex-wrap justify-end gap-3 pt-4 border-t border-[#38281d]">
+                <button
+                  type="button"
+                  disabled={downloadingInvoiceOrder === selectedOrderForReceipt.orderNumber}
+                  onClick={() => void handleDownloadInvoice(selectedOrderForReceipt.orderNumber)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-semibold bg-[#064e3b] text-[#dfc471] border border-[#dfc471]/40 cursor-pointer disabled:opacity-50"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>
+                    {downloadingInvoiceOrder === selectedOrderForReceipt.orderNumber
+                      ? 'Preparing PDF...'
+                      : 'Download PDF Invoice'}
+                  </span>
+                </button>
                 <button
                   onClick={() => window.print()}
                   className="px-4 py-2.5 rounded-full text-xs font-semibold bg-[#251a13] text-[#ede4dc] cursor-pointer"
