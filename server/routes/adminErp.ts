@@ -73,6 +73,12 @@ import {
 } from '../services/exportService.ts';
 import { generateAdminEmailDraft, LlmDraftError } from '../services/llmEmailService.ts';
 import {
+  GstServiceError,
+  JAMKU_GST_APIDOCS_URL,
+  syncSupplierGstFromJamku,
+} from '../services/gstService.ts';
+import { normalizeGstin, validateGstin } from '../../shared/gstin.ts';
+import {
   escapeHtml,
   generateSecureToken,
   hashPassword,
@@ -81,7 +87,27 @@ import {
   normalizeMobile,
   validatePasswordStrength,
 } from '../utils/crypto.ts';
-import { AppConfig } from '../config.ts';
+import { AppConfig, loadConfig } from '../config.ts';
+
+const inFlightGstSync = new Map<string, Promise<any>>();
+
+function resolveGstRuntimeConfig(
+  config?: AppConfig
+): Pick<AppConfig, 'gstRapidApiKey' | 'gstRapidApiHost' | 'gstApiBaseUrl'> {
+  if (config?.nodeEnv === 'test') {
+    return {
+      gstRapidApiKey: config.gstRapidApiKey || '',
+      gstRapidApiHost: config.gstRapidApiHost || 'gst-return-status.p.rapidapi.com',
+      gstApiBaseUrl: config.gstApiBaseUrl || 'https://gst-return-status.p.rapidapi.com',
+    };
+  }
+  const fresh = loadConfig();
+  return {
+    gstRapidApiKey: fresh.gstRapidApiKey || config?.gstRapidApiKey || '',
+    gstRapidApiHost: fresh.gstRapidApiHost || config?.gstRapidApiHost || 'gst-return-status.p.rapidapi.com',
+    gstApiBaseUrl: fresh.gstApiBaseUrl || config?.gstApiBaseUrl || 'https://gst-return-status.p.rapidapi.com',
+  };
+}
 import { ctaButtonHtml, wrapInBrandEmailLayout } from '../emails/brandLayout.ts';
 import { hydrateOrder } from './orders.ts';
 import { invalidatePublicCache, parseProductRow } from './public.ts';
@@ -6036,14 +6062,55 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     res.json({
       suppliers: suppliers.map(s => {
         const st = agg.get(s.id) || { count: 0, volume: 0 };
+        const normGstin = normalizeGstin(s.gstin);
+        const gstCheck = normGstin ? validateGstin(normGstin) : null;
         return {
           ...s,
+          gstin: normGstin || String(s.gstin || ''),
+          gstStateCode: s.gstStateCode || gstCheck?.stateCode || '',
+          gstStateName: s.gstStateName || gstCheck?.stateName || '',
+          gstPan: s.gstPan || gstCheck?.pan || '',
+          gstChecksumValid:
+            typeof s.gstChecksumValid === 'boolean'
+              ? s.gstChecksumValid
+              : gstCheck
+              ? gstCheck.valid
+              : null,
           active: Boolean(s.active),
           totalPurchases: st.count,
           totalVolume: st.volume,
         };
       }),
     });
+  });
+
+  router.get('/suppliers/gst-config', requirePermission('suppliers'), (_req, res) => {
+    const gstCfg = resolveGstRuntimeConfig(config);
+    res.json({
+      configured: Boolean(gstCfg.gstRapidApiKey?.trim()),
+      host: gstCfg.gstRapidApiHost || 'gst-return-status.p.rapidapi.com',
+      docsUrl: JAMKU_GST_APIDOCS_URL,
+      rapidApiUrl: 'https://rapidapi.com/adarshmadrecha/api/gst-return-status',
+    });
+  });
+
+  router.post('/suppliers/gst-lookup', requirePermission('suppliers'), async (req, res) => {
+    const rawGstin = typeof req.body?.gstin === 'string' ? req.body.gstin : '';
+    try {
+      const gstCfg = resolveGstRuntimeConfig(config);
+      const syncRes = await syncSupplierGstFromJamku(rawGstin, gstCfg);
+      res.json(syncRes);
+    } catch (err) {
+      if (err instanceof GstServiceError) {
+        res.status(err.statusCode).json({
+          error: err.message,
+          code: err.code,
+          retryAfterSeconds: err.retryAfterSeconds ?? null,
+        });
+        return;
+      }
+      res.status(502).json({ error: 'Unable to lookup GSTIN details right now.' });
+    }
   });
 
   router.post('/suppliers', requirePermission('suppliers'), async (req, res) => {
@@ -6056,6 +6123,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       res.status(400).json({ error: 'Supplier name and phone are required.' });
       return;
     }
+    const cleanGstin = normalizeGstin(b.gstin);
+    const gstCheck = cleanGstin ? validateGstin(cleanGstin) : null;
     const id = `sup_${crypto.randomUUID()}`;
     const now = new Date().toISOString();
     await db.models.Supplier.create({
@@ -6066,7 +6135,12 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       phone,
       email: b.email || '',
       address: b.address || '',
-      gstin: b.gstin || '',
+      gstin: cleanGstin,
+      gstStateCode: gstCheck?.stateCode || '',
+      gstStateName: gstCheck?.stateName || '',
+      gstPan: gstCheck?.pan || '',
+      gstChecksumValid: gstCheck ? gstCheck.valid : null,
+      gstTurnoverSlab: typeof b.gstTurnoverSlab === 'string' ? b.gstTurnoverSlab.trim() : '',
       paymentTerms: b.paymentTerms || 'Net 15 Days',
       outstandingBalance: 0,
       notes: b.notes || '',
@@ -6084,25 +6158,194 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       res.status(400).json({ error: 'Supplier name is required.' });
       return;
     }
-    await db.models.Supplier.updateOne(
-      { id: req.params.id },
-      {
-        $set: {
-          supplierName,
-          businessName: b.businessName || supplierName,
-          contactPerson: b.contactPerson || supplierName,
-          phone: b.phone || '',
-          email: b.email || '',
-          address: b.address || '',
-          gstin: b.gstin || '',
-          paymentTerms: b.paymentTerms || 'Net 15 Days',
-          notes: b.notes || '',
-          active: b.active !== false,
-          updatedAt: new Date().toISOString(),
-        },
-      }
-    );
+    const existing = await db.models.Supplier.findOne({ id: req.params.id }).lean();
+    const cleanGstin = normalizeGstin(b.gstin);
+    const prevGstin = normalizeGstin(existing?.gstin);
+    const gstinChanged = cleanGstin !== prevGstin;
+    const gstCheck = cleanGstin ? validateGstin(cleanGstin) : null;
+
+    const updates: Record<string, unknown> = {
+      supplierName,
+      businessName: b.businessName || supplierName,
+      contactPerson: b.contactPerson || supplierName,
+      phone: b.phone || '',
+      email: b.email || '',
+      address: b.address || '',
+      gstin: cleanGstin,
+      gstStateCode: gstCheck?.stateCode || '',
+      gstStateName: gstCheck?.stateName || '',
+      gstPan: gstCheck?.pan || '',
+      gstChecksumValid: gstCheck ? gstCheck.valid : null,
+      paymentTerms: b.paymentTerms || 'Net 15 Days',
+      notes: b.notes || '',
+      active: b.active !== false,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (typeof b.gstTurnoverSlab === 'string') {
+      updates.gstTurnoverSlab = b.gstTurnoverSlab.trim();
+    }
+
+    if (gstinChanged) {
+      updates.gstProfile = null;
+      updates.gstReturns = [];
+      updates.gstFilingFrequency = null;
+      updates.gstProfileMeta = null;
+      updates.gstReturnsMeta = null;
+      updates.gstLastSyncedAt = null;
+      updates.gstLastSyncStatus = null;
+      updates.gstLastSyncError = null;
+      updates.gstRetryAfterSeconds = null;
+    }
+
+    await db.models.Supplier.updateOne({ id: req.params.id }, { $set: updates });
     res.json({ message: 'Supplier updated.' });
+  });
+
+  router.post('/suppliers/:id/gst-sync', requirePermission('suppliers'), async (req, res) => {
+    const supplier = await db.models.Supplier.findOne({ id: req.params.id }).lean();
+    if (!supplier) {
+      res.status(404).json({ error: 'Supplier not found.' });
+      return;
+    }
+
+    const rawGstin =
+      typeof req.body?.gstin === 'string' && req.body.gstin.trim()
+        ? req.body.gstin
+        : supplier.gstin;
+    if (!String(rawGstin || '').trim()) {
+      res.status(400).json({ error: 'This supplier does not have a GSTIN saved yet.' });
+      return;
+    }
+
+    try {
+      const gstCfg = resolveGstRuntimeConfig(config);
+      const cleanKeyGstin = normalizeGstin(String(rawGstin));
+      const syncLockKey = `${supplier.id}:${cleanKeyGstin}`;
+      let pendingSync = inFlightGstSync.get(syncLockKey);
+      if (!pendingSync) {
+        pendingSync = syncSupplierGstFromJamku(String(rawGstin), gstCfg).finally(() => {
+          inFlightGstSync.delete(syncLockKey);
+        });
+        inFlightGstSync.set(syncLockKey, pendingSync);
+      }
+      const syncRes = await pendingSync;
+
+      const profOk = syncRes.profileResult?.ok && syncRes.profileResult.data;
+      const retOk = syncRes.returnsResult?.ok && syncRes.returnsResult.data;
+      const anyPending = Boolean(syncRes.profileResult?.pending || syncRes.returnsResult?.pending);
+      const anyNotFound = Boolean(syncRes.profileResult?.notFound && !profOk);
+
+      const statusLabel =
+        profOk && retOk
+          ? 'synced'
+          : anyPending
+          ? 'data_not_ready'
+          : anyNotFound
+          ? 'not_found'
+          : profOk || retOk
+          ? 'partial'
+          : 'error';
+
+      const syncError =
+        (!syncRes.profileResult?.ok ? syncRes.profileResult?.message : null) ||
+        (!syncRes.returnsResult?.ok ? syncRes.returnsResult?.message : null) ||
+        null;
+
+      const setDoc: Record<string, unknown> = {
+        gstin: syncRes.validation.gstin,
+        gstStateCode: syncRes.validation.stateCode,
+        gstStateName: syncRes.validation.stateName || '',
+        gstPan: syncRes.validation.pan,
+        gstChecksumValid: syncRes.validation.valid,
+        gstLastSyncStatus: statusLabel,
+        gstLastSyncError: syncError,
+        gstRetryAfterSeconds: syncRes.rateHeaders.retryAfterSeconds ?? null,
+        gstQuotaRemaining: syncRes.rateHeaders.remaining ?? null,
+        gstQuotaLimit: syncRes.rateHeaders.limit ?? null,
+        gstQuotaWindow: syncRes.rateHeaders.window ?? null,
+        updatedAt: syncRes.syncedAt,
+      };
+
+      if (profOk || retOk || anyPending || anyNotFound) {
+        setDoc.gstLastSyncedAt = syncRes.syncedAt;
+      }
+
+      if (profOk && syncRes.profileResult?.data) {
+        setDoc.gstProfile = syncRes.profileResult.data;
+        setDoc.gstProfileMeta = syncRes.profileResult.data.meta || null;
+      }
+      if (retOk && syncRes.returnsResult?.data) {
+        setDoc.gstReturns = syncRes.returnsResult.data.returns || [];
+        setDoc.gstFilingFrequency = syncRes.returnsResult.data.filingFrequency || {};
+        setDoc.gstReturnsMeta = syncRes.returnsResult.data.meta || null;
+      }
+
+      await db.models.Supplier.updateOne({ id: supplier.id }, { $set: setDoc });
+      const updated = await db.models.Supplier.findOne({ id: supplier.id }, { _id: 0 }).lean();
+
+      await logAudit(db, {
+        actorId: req.user?.id || 'admin',
+        actorEmail: req.user?.email || 'admin@sethandsons.com',
+        action: 'supplier_gst_synced',
+        entityType: 'supplier',
+        entityId: supplier.id,
+        details: {
+          gstin: syncRes.validation.gstin,
+          status: statusLabel,
+          profileOk: Boolean(profOk),
+          returnsOk: Boolean(retOk),
+        },
+        ipAddress: req.ip || '',
+      });
+
+      if (statusLabel === 'error') {
+        const primaryErrCode =
+          (!profOk && syncRes.profileResult?.errorCode) ||
+          (!retOk && syncRes.returnsResult?.errorCode) ||
+          'GST_SYNC_FAILED';
+        const retryWait =
+          syncRes.profileResult?.retryAfterSeconds ??
+          syncRes.returnsResult?.retryAfterSeconds ??
+          syncRes.rateHeaders.retryAfterSeconds ??
+          null;
+        if (primaryErrCode === 'RATE_LIMITED' || primaryErrCode === 'QUOTA_EXCEEDED') {
+          res.status(429).json({
+            error:
+              syncError ||
+              'RapidAPI GST rate limit reached. Please wait a few seconds before syncing again.',
+            code: primaryErrCode,
+            retryAfterSeconds: retryWait ?? 5,
+            supplier: updated,
+            profileResult: syncRes.profileResult,
+            returnsResult: syncRes.returnsResult,
+            rateHeaders: syncRes.rateHeaders,
+          });
+          return;
+        }
+      }
+
+      res.json({
+        supplier: updated,
+        profileResult: syncRes.profileResult,
+        returnsResult: syncRes.returnsResult,
+        rateHeaders: syncRes.rateHeaders,
+        message:
+          statusLabel === 'synced'
+            ? 'GST profile and return filings synced cleanly.'
+            : syncError || 'GST sync completed with notices.',
+      });
+    } catch (err) {
+      if (err instanceof GstServiceError) {
+        res.status(err.statusCode).json({
+          error: err.message,
+          code: err.code,
+          retryAfterSeconds: err.retryAfterSeconds ?? null,
+        });
+        return;
+      }
+      res.status(502).json({ error: 'Unable to sync GST details right now.' });
+    }
   });
 
   router.delete('/suppliers/:id', requirePermission('suppliers'), async (req, res) => {

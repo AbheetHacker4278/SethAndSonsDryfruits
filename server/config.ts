@@ -50,6 +50,9 @@ export interface AppConfig {
   canvaRedirectUri: string;
   nvidiaApiKey: string;
   nvidiaNimModel: string;
+  gstRapidApiKey: string;
+  gstRapidApiHost: string;
+  gstApiBaseUrl: string;
   adminSeedEmail: string;
   adminSeedPassword: string;
 }
@@ -160,6 +163,9 @@ export function loadConfig(): AppConfig {
     ),
     nvidiaApiKey: get('NVIDIA_API_KEY', ''),
     nvidiaNimModel: get('NVIDIA_NIM_MODEL', 'thinkingmachines/inkling-2-mini'),
+    gstRapidApiKey: get('RAPIDAPI_GST_KEY', ''),
+    gstRapidApiHost: get('GST_RAPIDAPI_HOST', 'gst-return-status.p.rapidapi.com'),
+    gstApiBaseUrl: get('GST_API_BASE_URL', 'https://gst-return-status.p.rapidapi.com').replace(/\/+$/, ''),
     adminSeedEmail: get('ADMIN_SEED_EMAIL', 'aseth9588@gmail.com'),
     adminSeedPassword: get('ADMIN_SEED_PASSWORD', 'RoyalAdmin@2026!'),
   };
