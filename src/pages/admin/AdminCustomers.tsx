@@ -66,6 +66,7 @@ interface CustomerStats {
     name: string;
     email: string;
     phone: string;
+    profilePicture?: string | null;
     tier: string;
     totalOrders: number;
     totalSpent: number;
@@ -73,6 +74,70 @@ interface CustomerStats {
     lastOrderAt: string | null;
     createdAt: string;
   }>;
+}
+
+function CustomerAvatar({
+  name,
+  profilePicture,
+  size = 'md',
+  onPreview,
+}: {
+  name?: string;
+  profilePicture?: string | null;
+  size?: 'sm' | 'md' | 'lg';
+  onPreview?: (url: string) => void;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [profilePicture]);
+
+  const sizeClass =
+    size === 'lg'
+      ? 'w-14 h-14 text-lg'
+      : size === 'sm'
+      ? 'w-8 h-8 text-xs'
+      : 'w-9 h-9 text-xs';
+
+  const initial = (name && name.trim().charAt(0).toUpperCase()) || 'P';
+  const cleanUrl = typeof profilePicture === 'string' ? profilePicture.trim() : '';
+
+  if (cleanUrl && !imgFailed) {
+    const imgEl = (
+      <img
+        src={cleanUrl}
+        alt={name || 'Customer'}
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+        className={`${sizeClass} rounded-full object-cover border border-[#C8A96B]/60 bg-[#FAF8F3] shrink-0`}
+      />
+    );
+    if (onPreview) {
+      return (
+        <button
+          type="button"
+          onClick={e => {
+            e.stopPropagation();
+            onPreview(cleanUrl);
+          }}
+          title="View customer profile photo"
+          className="rounded-full shrink-0 cursor-zoom-in hover:ring-2 hover:ring-[#C8A96B]/70 transition"
+        >
+          {imgEl}
+        </button>
+      );
+    }
+    return imgEl;
+  }
+
+  return (
+    <div
+      className={`${sizeClass} rounded-full bg-[#183D32]/10 border border-[#E9E4D9] text-[#183D32] flex items-center justify-center font-bold uppercase shrink-0`}
+    >
+      {initial}
+    </div>
+  );
 }
 
 export default function AdminCustomers() {
@@ -88,6 +153,7 @@ export default function AdminCustomers() {
 
   // Modals & Target States
   const [detail, setDetail] = useState<any | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<{ name: string; email?: string; url: string } | null>(null);
   const [expandedOrders, setExpandedOrders] = useState<Record<string, boolean>>({});
   const [showFrequentLeaderboard, setShowFrequentLeaderboard] = useState(false);
 
@@ -938,8 +1004,20 @@ export default function AdminCustomers() {
                       <tr key={fb.id} className="hover:bg-[#F8F6F0]/60">
                         <td className="py-2.5 pr-3 font-bold text-[#C8A96B]">#{idx + 1}</td>
                         <td className="py-2.5 pr-3">
-                          <div className="font-semibold text-[#183D32]">{fb.name}</div>
-                          <div className="text-[11px] text-[#888B83]">{fb.email}</div>
+                          <div className="flex items-center gap-2.5">
+                            <CustomerAvatar
+                              name={fb.name}
+                              profilePicture={fb.profilePicture}
+                              size="sm"
+                              onPreview={url =>
+                                setPhotoPreview({ name: fb.name, email: fb.email, url })
+                              }
+                            />
+                            <div>
+                              <div className="font-semibold text-[#183D32]">{fb.name}</div>
+                              <div className="text-[11px] text-[#888B83]">{fb.email}</div>
+                            </div>
+                          </div>
                         </td>
                         <td className="py-2.5 pr-3 font-bold text-[#183D32]">{fb.totalOrders}</td>
                         <td className="py-2.5 pr-3 font-bold text-[#245746]">{formatINR(fb.totalSpent)}</td>
@@ -1124,10 +1202,15 @@ export default function AdminCustomers() {
                     return (
                       <tr key={c.id} className="hover:bg-[#F8F6F0]/60 transition">
                         <td className="py-3 pr-3 font-semibold text-[#183D32]">
-                          <div className="flex items-center gap-2">
-                            <div className="w-7 h-7 rounded-full bg-[#183D32]/10 text-[#183D32] flex items-center justify-center font-bold text-xs uppercase">
-                              {c.name ? c.name.charAt(0) : 'P'}
-                            </div>
+                          <div className="flex items-center gap-2.5">
+                            <CustomerAvatar
+                              name={c.name}
+                              profilePicture={c.profilePicture}
+                              size="md"
+                              onPreview={url =>
+                                setPhotoPreview({ name: c.name, email: c.email, url })
+                              }
+                            />
                             <div>
                               <div>{c.name}</div>
                               {c.isOneTime ? (
@@ -1316,6 +1399,57 @@ export default function AdminCustomers() {
         >
           {detail && (
             <div className="space-y-4 text-xs">
+              {/* Customer Profile Avatar & Identity Header */}
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-white border border-[#E9E4D9]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <CustomerAvatar
+                    name={detail.customer.name}
+                    profilePicture={detail.customer.profilePicture}
+                    size="lg"
+                    onPreview={url =>
+                      setPhotoPreview({
+                        name: detail.customer.name,
+                        email: detail.customer.email,
+                        url,
+                      })
+                    }
+                  />
+                  <div className="min-w-0">
+                    <div className="font-admin-serif text-base font-bold text-[#183D32] truncate">
+                      {detail.customer.name}
+                    </div>
+                    <div className="text-[11px] text-[#5C6058] truncate">{detail.customer.email}</div>
+                    <div className="text-[11px] text-[#888B83]">
+                      {detail.customer.phone || 'No mobile number'}
+                    </div>
+                  </div>
+                </div>
+                {detail.customer.profilePicture ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPhotoPreview({
+                        name: detail.customer.name,
+                        email: detail.customer.email,
+                        url: detail.customer.profilePicture,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF8F3] hover:bg-[#E9E4D9]/70 border border-[#E9E4D9] text-[#183D32] font-semibold text-[11px] cursor-pointer transition"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-[#C8A96B]" />
+                    <span>
+                      {String(detail.customer.profilePicture).includes('googleusercontent.com')
+                        ? 'Google Photo'
+                        : 'Saved Profile Photo'}
+                    </span>
+                  </button>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-full bg-[#F8F6F0] border border-[#E9E4D9] text-[10px] text-[#888B83]">
+                    No Profile Photo Saved
+                  </span>
+                )}
+              </div>
+
               {/* Quick Actions in Detail Modal */}
               <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -2509,6 +2643,31 @@ export default function AdminCustomers() {
               </div>
             );
           })()}
+        </AdminModal>
+
+        {/* FULL PROFILE IMAGE PREVIEW LIGHTBOX */}
+        <AdminModal
+          open={Boolean(photoPreview)}
+          onClose={() => setPhotoPreview(null)}
+          title={photoPreview?.name || 'Profile Photo'}
+          subtitle={photoPreview?.email}
+          maxWidth="max-w-md"
+        >
+          {photoPreview && (
+            <div className="flex flex-col items-center gap-3 py-2">
+              <img
+                src={photoPreview.url}
+                alt={photoPreview.name}
+                referrerPolicy="no-referrer"
+                className="w-64 h-64 rounded-2xl object-cover border border-[#C8A96B]/60 shadow-sm bg-[#FAF8F3]"
+              />
+              <div className="text-[11px] text-[#888B83]">
+                {photoPreview.url.includes('googleusercontent.com')
+                  ? 'Synced from Google account profile'
+                  : 'Uploaded by customer'}
+              </div>
+            </div>
+          )}
         </AdminModal>
       </div>
     </AdminLayout>

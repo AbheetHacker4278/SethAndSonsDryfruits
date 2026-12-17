@@ -596,7 +596,7 @@ describe('One-Tap Google Sign-In (RS256 JWT Verifier + Auth API + Security Bound
       .send({ credential: 'dummy.jwt.token' });
     expect(unauthLink.status).toBe(401);
 
-    // 2. Link a verified Google account while already logged in
+    // 2. Link a verified Google account while already logged in (with Google picture)
     const profileLinkCred = signRs256Jwt(
       {
         iss: 'https://accounts.google.com',
@@ -605,6 +605,7 @@ describe('One-Tap Google Sign-In (RS256 JWT Verifier + Auth API + Security Bound
         email: 'ananya.personal@gmail.com',
         email_verified: true,
         name: 'Ananya Verma',
+        picture: 'https://lh3.googleusercontent.com/a/ananya-avatar-photo',
         exp: now + 600,
       },
       privateKey,
@@ -693,5 +694,50 @@ describe('One-Tap Google Sign-In (RS256 JWT Verifier + Auth API + Security Bound
     expect(googleRelogin.body.user.id).toBe(regRes.body.user.id);
     expect(googleRelogin.body.user.email).toBe('ananya.profile@yahoo.com');
     expect(googleRelogin.body.user.googleConnected).toBe(true);
+    expect(googleRelogin.body.user.profilePicture).toBe(
+      'https://lh3.googleusercontent.com/a/ananya-avatar-photo'
+    );
+
+    // Also allow Vikram to save a custom profile picture and verify Admin Customer directory & detail expose both avatars
+    const vikramSavePic = await otherUserAgent
+      .put('/api/account/profile')
+      .set('X-CSRF-Token', otherCsrf)
+      .send({
+        name: 'Vikram Gill',
+        phone: '9876599887',
+        profilePicture: 'https://res.cloudinary.com/demo/image/upload/v1/avatars/vikram.jpg',
+      });
+    expect(vikramSavePic.status).toBe(200);
+
+    const adminAgent = request.agent(instance.app);
+    const adminInit = await adminAgent.get('/api/auth/me');
+    const adminCsrf = extractCookieValue(adminInit.headers['set-cookie'], 'as_csrf');
+    const otpReq = await adminAgent
+      .post('/api/auth/admin-otp/request')
+      .set('X-CSRF-Token', adminCsrf)
+      .send({ email: 'aseth9588@gmail.com' });
+    expect(otpReq.status).toBe(200);
+    const otpMail = [...spyTransport.sent]
+      .reverse()
+      .find(m => m.to === 'aseth9588@gmail.com' && m.subject.includes('Admin Portal Login OTP'));
+    const otpCode = otpMail!.text.match(/\b(\d{6})\b/)?.[1];
+    const otpVerify = await adminAgent
+      .post('/api/auth/admin-otp/verify')
+      .set('X-CSRF-Token', adminCsrf)
+      .send({ email: 'aseth9588@gmail.com', otp: otpCode, rememberMe: true });
+    expect(otpVerify.status).toBe(200);
+
+    const listRes = await adminAgent.get('/api/admin/customers');
+    expect(listRes.status).toBe(200);
+    const ananyaRow = listRes.body.customers.find((c: any) => c.id === regRes.body.user.id);
+    const vikramRow = listRes.body.customers.find((c: any) => c.id === otherReg.body.user.id);
+    expect(ananyaRow?.profilePicture).toBe('https://lh3.googleusercontent.com/a/ananya-avatar-photo');
+    expect(vikramRow?.profilePicture).toBe('https://res.cloudinary.com/demo/image/upload/v1/avatars/vikram.jpg');
+
+    const ananyaDetail = await adminAgent.get(`/api/admin/customers/${regRes.body.user.id}`);
+    expect(ananyaDetail.status).toBe(200);
+    expect(ananyaDetail.body.customer.profilePicture).toBe(
+      'https://lh3.googleusercontent.com/a/ananya-avatar-photo'
+    );
   });
 });
