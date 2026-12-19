@@ -130,7 +130,7 @@ describe('Broadcast & Direct Email Image Automatic Compression (< 1 MB)', () => 
     );
     expect(src).toContain('compressEmailImageFile');
     expect(src).toContain('MAX_EMAIL_IMAGE_BYTES');
-    expect(src).toContain('Images auto-compressed &lt; 1 MB');
+    expect(src).toContain('Images auto-compressed < 1 MB');
   });
 });
 
@@ -220,5 +220,131 @@ describe('Server Email Attachment Under-1MB Image Guard', () => {
       .attach('file', okPdf, { filename: 'price-list.pdf', contentType: 'application/pdf' });
     expect(okPdfRes.status).toBe(200);
     expect(okPdfRes.body.attachment.sizeBytes).toBe(1_500_000);
+  }, 30_000);
+
+  it('supports image-only preview, direct email, and mass broadcast without requiring body text', async () => {
+    const spyTransport = createSpyTransport();
+    instance = await createApp({
+      config: {
+        mongodbUri: `${mongod.getUri()}rh_email_img_only`,
+        nodeEnv: 'test',
+        isProduction: false,
+      },
+      emailTransport: spyTransport,
+      mediaStorage: createSpyMediaStorage(),
+      startQueueWorker: false,
+    });
+
+    const now = new Date().toISOString();
+    await instance.db.models.Customer.create({
+      id: 'cust_img_only_1',
+      name: 'Meera Kapoor',
+      email: 'meera.kapoor@example.com',
+      role: 'customer',
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const agent = request.agent(instance.app);
+    const meRes = await agent.get('/api/auth/me').set('x-portal-scope', 'admin');
+    const cookieHeader = Array.isArray(meRes.headers['set-cookie'])
+      ? meRes.headers['set-cookie'].find(c => c.includes('as_csrf=')) || ''
+      : '';
+    const csrfMatch = cookieHeader.match(/as_csrf=([^;]+)/);
+    const csrf = csrfMatch ? decodeURIComponent(csrfMatch[1]) : '';
+
+    await agent
+      .post('/api/auth/admin-otp/request')
+      .set('x-csrf-token', csrf)
+      .set('x-portal-scope', 'admin')
+      .send({ email: 'aseth9588@gmail.com' });
+    const otpMail = spyTransport.sent.find(m => m.subject.includes('Admin Portal Login OTP'));
+    const otp = otpMail!.text.match(/\b(\d{6})\b/)![1];
+    await agent
+      .post('/api/auth/admin-otp/verify')
+      .set('x-csrf-token', csrf)
+      .set('x-portal-scope', 'admin')
+      .send({ email: 'aseth9588@gmail.com', otp, rememberMe: true });
+
+    const imgAttachment = {
+      filename: 'festive-poster.jpg',
+      url: 'https://res.cloudinary.com/asulesh-test/image/upload/v1/broadcast/festive-poster.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 320_000,
+    };
+
+    // 1. Reject imageOnly without image
+    const noImgPrev = await agent
+      .post('/api/admin/customers/preview-email')
+      .set('x-csrf-token', csrf)
+      .set('x-portal-scope', 'admin')
+      .send({ subject: 'Diwali Flyer', message: '', imageOnly: true, attachments: [] });
+    expect(noImgPrev.status).toBe(400);
+
+    // 2. Preview imageOnly cleanly without greeting or filename caption
+    const prevRes = await agent
+      .post('/api/admin/customers/preview-email')
+      .set('x-csrf-token', csrf)
+      .set('x-portal-scope', 'admin')
+      .send({
+        recipientName: 'Meera Kapoor',
+        recipientEmail: 'meera.kapoor@example.com',
+        subject: 'Diwali Flyer',
+        message: '',
+        imageOnly: true,
+        attachments: [imgAttachment],
+      });
+    expect(prevRes.status).toBe(200);
+    expect(prevRes.body.html).toContain(imgAttachment.url);
+    expect(prevRes.body.html).not.toContain('Namaste Meera Kapoor');
+    expect(prevRes.body.html).not.toContain('>festive-poster.jpg<');
+
+    // 3. Direct image-only email
+    const directRes = await agent
+      .post('/api/admin/customers/cust_img_only_1/send-email')
+      .set('x-csrf-token', csrf)
+      .set('x-portal-scope', 'admin')
+      .send({
+        subject: 'Diwali Direct Flyer',
+        message: '',
+        imageOnly: true,
+        attachments: [imgAttachment],
+      });
+    expect(directRes.status).toBe(200);
+    const directMail = spyTransport.sent.find(m => m.subject === 'Diwali Direct Flyer');
+    expect(directMail).toBeDefined();
+    expect(directMail?.html).toContain(imgAttachment.url);
+    expect(directMail?.html).not.toContain('Namaste Meera Kapoor');
+
+    // 4. Mass broadcast image-only email
+    const massRes = await agent
+      .post('/api/admin/customers/mass-email')
+      .set('x-csrf-token', csrf)
+      .set('x-portal-scope', 'admin')
+      .send({
+        segment: 'all',
+        subject: 'Diwali Broadcast Flyer',
+        message: '',
+        imageOnly: true,
+        ctaText: 'Shop Now',
+        ctaUrl: '/catalog',
+        attachments: [imgAttachment],
+      });
+    expect(massRes.status).toBe(200);
+    const massMail = spyTransport.sent.find(m => m.subject === 'Diwali Broadcast Flyer');
+    expect(massMail).toBeDefined();
+    expect(massMail?.html).toContain(imgAttachment.url);
+    expect(massMail?.html).toContain('Shop Now');
+    expect(massMail?.html).not.toContain('Namaste Meera Kapoor');
+
+    // 5. Static check that AdminCustomers exposes Image Only toggle
+    const src = readFileSync(
+      resolve(process.cwd(), 'src/pages/admin/AdminCustomers.tsx'),
+      'utf8'
+    );
+    expect(src).toContain('directImageOnly');
+    expect(src).toContain('massImageOnly');
+    expect(src).toContain('Image Only');
   }, 30_000);
 });

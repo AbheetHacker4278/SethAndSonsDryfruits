@@ -41,6 +41,8 @@ import {
   Clock,
   Trash2,
   Plug,
+  Snowflake,
+  Loader2,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../services/api';
@@ -94,7 +96,30 @@ export default function AdminLayout({
 }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, logout, publicSettings, refreshPublicSettings } = useAuth();
+  const [togglingTheme, setTogglingTheme] = useState(false);
+
+  const canSwitchTheme =
+    user?.adminRole === 'super_admin' ||
+    (Array.isArray(user?.permissions) && user.permissions.includes('settings'));
+  const isChristmasActive = publicSettings?.website?.seasonalTheme === 'christmas';
+
+  const handleToggleSeasonalTheme = async () => {
+    if (togglingTheme) return;
+    const nextTheme: 'normal' | 'christmas' = isChristmasActive ? 'normal' : 'christmas';
+    setTogglingTheme(true);
+    try {
+      await apiRequest('/api/admin/settings/website', {
+        method: 'PUT',
+        body: { seasonalTheme: nextTheme },
+      });
+      await refreshPublicSettings();
+    } catch {
+      // swallow silently; Admin Website Settings page surfaces full error feedback
+    } finally {
+      setTogglingTheme(false);
+    }
+  };
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -525,8 +550,41 @@ export default function AdminLayout({
             )}
           </div>
 
-          {/* Right Controls: Microsoft Clarity + Quick Action + Quick Notes + Notifications + Profile */}
+          {/* Right Controls: Seasonal Theme + Microsoft Clarity + Quick Action + Quick Notes + Notifications + Profile */}
           <div className="flex items-center gap-2.5">
+            {canSwitchTheme && (
+              <button
+                type="button"
+                disabled={togglingTheme}
+                onClick={() => void handleToggleSeasonalTheme()}
+                title={
+                  isChristmasActive
+                    ? 'Switch Storefront back to Normal Theme'
+                    : 'Switch Storefront to Christmas Theme'
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors shadow-2xs cursor-pointer disabled:opacity-60 ${
+                  isChristmasActive
+                    ? 'bg-[#183D32] border-[#C8A96B] text-[#FCE8B2] hover:bg-[#224F41]'
+                    : 'bg-white border-[#E9E4D9] text-[#183D32] hover:border-[#C8A96B] hover:bg-[#FAF3E3]'
+                }`}
+              >
+                {togglingTheme ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8A96B]" aria-hidden="true" />
+                ) : (
+                  <Snowflake
+                    className={`w-3.5 h-3.5 ${
+                      isChristmasActive ? 'text-[#F3CE7A]' : 'text-[#8F6C2B]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="hidden lg:inline">
+                  {isChristmasActive ? 'Christmas Theme: ON' : 'Christmas Theme'}
+                </span>
+                <span className="lg:hidden">{isChristmasActive ? 'Xmas ON' : 'Xmas'}</span>
+              </button>
+            )}
+
             {/* Direct Link to Microsoft Clarity Dashboard */}
             <a
               href={getClarityDashboardUrl()}

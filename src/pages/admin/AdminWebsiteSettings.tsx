@@ -14,6 +14,8 @@ import {
   RotateCcw,
   Sparkles,
   Search,
+  Snowflake,
+  Sun,
 } from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
 import { AdminCard, LoadingSkeleton, ToastBanner } from '../../components/admin/AdminUI';
@@ -39,6 +41,7 @@ interface WebsiteSettings {
   welcomeSubtitle: string;
   welcomeCtaLabel: string;
   newlyLaunchedProductIds: string[];
+  seasonalTheme: 'normal' | 'christmas';
   navbarItems: NavbarItemConfig[];
   promotionalSections: Array<{ title: string; subtitle: string; active: boolean }>;
   footerAbout: string;
@@ -95,6 +98,7 @@ export default function AdminWebsiteSettings() {
         newlyLaunchedProductIds: Array.isArray(ws.newlyLaunchedProductIds)
           ? ws.newlyLaunchedProductIds
           : [],
+        seasonalTheme: ws.seasonalTheme === 'christmas' ? 'christmas' : 'normal',
         navbarItems: Array.isArray(ws.navbarItems)
           ? ws.navbarItems
           : DEFAULT_NAVBAR_ITEMS.map(item => ({ ...item })),
@@ -140,6 +144,8 @@ export default function AdminWebsiteSettings() {
         newlyLaunchedProductIds: Array.isArray(res.settings.newlyLaunchedProductIds)
           ? res.settings.newlyLaunchedProductIds
           : nextSettings.newlyLaunchedProductIds,
+        seasonalTheme:
+          res.settings.seasonalTheme === 'christmas' ? 'christmas' : 'normal',
         navbarItems: Array.isArray(res.settings.navbarItems)
           ? res.settings.navbarItems
           : nextSettings.navbarItems,
@@ -259,6 +265,146 @@ export default function AdminWebsiteSettings() {
           </AdminCard>
         ) : (
           <form onSubmit={handleSave} className="space-y-6 text-xs">
+            {/* Storefront Seasonal Theme Switcher (One-Click Normal ↔ Christmas) */}
+            <AdminCard className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-[#183D32]">
+                  <span
+                    className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                      settings.seasonalTheme === 'christmas'
+                        ? 'bg-[#183D32] border-[#C8A96B] text-[#F5D384]'
+                        : 'bg-[#FAF3E3] border-[#E8D5A7] text-[#8F6C2B]'
+                    }`}
+                  >
+                    {settings.seasonalTheme === 'christmas' ? (
+                      <Snowflake className="w-4 h-4" />
+                    ) : (
+                      <Sun className="w-4 h-4" />
+                    )}
+                  </span>
+                  <div>
+                    <h2 className="font-admin-serif text-xl font-semibold">
+                      Storefront Seasonal Theme
+                    </h2>
+                    <p className="text-[11px] text-[#5C6058]">
+                      Switch the Customer Home Page hero between the classic Normal theme and the festive Christmas theme with one click.
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border ${
+                    settings.seasonalTheme === 'christmas'
+                      ? 'bg-[#183D32] text-[#FCE8B2] border-[#C8A96B]'
+                      : 'bg-[#FAF8F5] text-[#5C6058] border-[#E9E4D9]'
+                  }`}
+                >
+                  {settings.seasonalTheme === 'christmas' ? (
+                    <>
+                      <Snowflake className="w-3 h-3 text-[#F3CE7A]" />
+                      <span>Christmas Theme Active</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sun className="w-3 h-3 text-[#8F6C2B]" />
+                      <span>Normal Theme Active</span>
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    if (settings.seasonalTheme === 'normal') return;
+                    const next = { ...settings, seasonalTheme: 'normal' as const };
+                    setSettings(next);
+                    void persistWebsiteSettings(next, 'Switched storefront back to Normal Theme.');
+                  }}
+                  className={`flex items-center justify-between gap-3 p-4 rounded-2xl border text-left transition cursor-pointer disabled:opacity-60 ${
+                    settings.seasonalTheme === 'normal'
+                      ? 'bg-[#FAF6EC] border-2 border-[#183D32] shadow-xs'
+                      : 'bg-[#F8F6F0] border-[#E9E4D9] hover:border-[#C8A96B]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="w-10 h-10 rounded-xl bg-white border border-[#E8D5A7] flex items-center justify-center text-[#8F6C2B] shrink-0">
+                      <Sun className="w-5 h-5" />
+                    </span>
+                    <div>
+                      <div className="font-semibold text-sm text-[#183D32]">Normal Theme</div>
+                      <div className="text-[11px] text-[#5C6058]">
+                        Classic Kashmir alpine hero &amp; clean editorial canvas
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                      settings.seasonalTheme === 'normal'
+                        ? 'bg-[#183D32] text-white'
+                        : 'bg-white border border-[#E9E4D9] text-[#5C6058]'
+                    }`}
+                  >
+                    {settings.seasonalTheme === 'normal' ? 'Active' : 'Switch'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    if (settings.seasonalTheme === 'christmas') return;
+                    const next = { ...settings, seasonalTheme: 'christmas' as const };
+                    setSettings(next);
+                    void persistWebsiteSettings(next, 'Christmas Theme is now live on the storefront!');
+                  }}
+                  className={`flex items-center justify-between gap-3 p-4 rounded-2xl border text-left transition cursor-pointer disabled:opacity-60 ${
+                    settings.seasonalTheme === 'christmas'
+                      ? 'bg-[#183D32] border-2 border-[#C8A96B] text-white shadow-sm'
+                      : 'bg-[#F8F6F0] border-[#E9E4D9] hover:border-[#C8A96B]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <span
+                      className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+                        settings.seasonalTheme === 'christmas'
+                          ? 'bg-white/10 border-[#C8A96B]/60 text-[#F5D384]'
+                          : 'bg-[#183D32] border-[#183D32] text-[#F5D384]'
+                      }`}
+                    >
+                      <Snowflake className="w-5 h-5" />
+                    </span>
+                    <div>
+                      <div
+                        className={`font-semibold text-sm ${
+                          settings.seasonalTheme === 'christmas' ? 'text-white' : 'text-[#183D32]'
+                        }`}
+                      >
+                        Christmas Theme
+                      </div>
+                      <div
+                        className={`text-[11px] ${
+                          settings.seasonalTheme === 'christmas' ? 'text-white/80' : 'text-[#5C6058]'
+                        }`}
+                      >
+                        Pine garnish, kraft gifts, gold ornaments, saffron bowl &amp; fairy lights
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                      settings.seasonalTheme === 'christmas'
+                        ? 'bg-[#C8A96B] text-[#183D32]'
+                        : 'bg-[#183D32] text-white'
+                    }`}
+                  >
+                    {settings.seasonalTheme === 'christmas' ? 'Active' : 'Switch'}
+                  </span>
+                </button>
+              </div>
+            </AdminCard>
+
             {/* Brand & Identity */}
             <AdminCard className="space-y-4">
               <div className="flex items-center gap-2 text-[#183D32]">

@@ -124,6 +124,7 @@ export const DEFAULT_WEBSITE_SETTINGS = {
   welcomeSubtitle: 'Discover our latest hand-graded Jammu & Kashmir harvest, curated fresh for discerning tables.',
   welcomeCtaLabel: 'Enter Website',
   newlyLaunchedProductIds: [] as string[],
+  seasonalTheme: 'normal' as 'normal' | 'christmas',
   navbarItems: DEFAULT_NAVBAR_ITEMS,
   promotionalSections: [
     {
@@ -1704,6 +1705,7 @@ function normalizeWebsiteSettings(raw?: Record<string, any>): typeof DEFAULT_WEB
     newlyLaunchedProductIds: Array.isArray(src.newlyLaunchedProductIds)
       ? src.newlyLaunchedProductIds.map(String).filter(Boolean)
       : [...DEFAULT_WEBSITE_SETTINGS.newlyLaunchedProductIds],
+    seasonalTheme: src.seasonalTheme === 'christmas' ? 'christmas' : 'normal',
     navbarItems: Array.isArray(src.navbarItems)
       ? normalizeNavbarItems(src.navbarItems)
       : DEFAULT_WEBSITE_SETTINGS.navbarItems.map(item => ({ ...item })),

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { DEFAULT_NAVBAR_ITEMS, type NavbarIconKey, type NavbarItemConfig } from '../../shared/navbarDefaults';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import ThemeToggle from './ThemeToggle';
 
 export type NavPage = 'home' | 'catalog' | 'custom-order' | 'orders' | 'login' | 'account';
@@ -52,6 +53,8 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout, publicSettings } = useAuth();
+  const { isDark } = useTheme();
+  const isChristmasTheme = publicSettings?.website?.seasonalTheme === 'christmas';
   const rawNavItems: NavbarItemConfig[] =
     publicSettings?.website?.navbarItems !== undefined
       ? publicSettings.website.navbarItems
@@ -109,14 +112,65 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
 
   return (
     <header
-      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${isScrolled || !isHome
+      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
+        isChristmasTheme
+          ? isDark
+            ? 'bg-[#141311]/95 backdrop-blur-md border-b border-[#DFC471]/35 py-2.5 sm:py-3 shadow-lg'
+            : 'bg-[#FCF9F1]/96 backdrop-blur-md border-b border-[#E5D7BA] py-2.5 sm:py-3 shadow-[0_4px_20px_-8px_rgba(32,59,37,0.12)]'
+          : isScrolled || !isHome
           ? 'bg-[var(--rh-bg-primary)]/96 backdrop-blur-md border-b border-[var(--rh-border)] py-2.5 sm:py-3 shadow-lg'
           : 'bg-[var(--rh-bg-primary)]/90 backdrop-blur-md border-b border-[var(--rh-border)] py-3 sm:py-3.5 shadow-sm'
-        }`}
+      }`}
     >
-      <div className="absolute bottom-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-[#dfc471]/35 to-transparent pointer-events-none" />
+      {/* Festive Christmas Navbar Edge Garnishes (strictly gated by Admin one-click theme toggle) */}
+      {isChristmasTheme && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute inset-0 overflow-hidden"
+        >
+          {/* Left watercolor holly, crimson berries & winter flower sprig */}
+          <img
+            src="/assets/christmas/navbar-holly-flower.webp"
+            alt=""
+            decoding="async"
+            className={`hidden sm:block absolute left-0 top-1/2 -translate-y-1/2 h-[112%] w-auto max-w-none object-contain object-left ${
+              isDark ? 'opacity-80 drop-shadow-[0_2px_6px_rgba(0,0,0,0.6)]' : 'opacity-95 mix-blend-multiply'
+            }`}
+          />
+          {/* Right mirrored watercolor holly, crimson berries & winter flower sprig */}
+          <img
+            src="/assets/christmas/navbar-holly-flower.webp"
+            alt=""
+            decoding="async"
+            className={`hidden sm:block absolute right-0 top-1/2 -translate-y-1/2 h-[112%] w-auto max-w-none -scale-x-100 object-contain object-left ${
+              isDark ? 'opacity-80 drop-shadow-[0_2px_6px_rgba(0,0,0,0.6)]' : 'opacity-95 mix-blend-multiply'
+            }`}
+          />
+          {/* Subtle antique-gold 4-point sparkle stars flanking the inner bar */}
+          <svg
+            viewBox="0 0 120 56"
+            fill="none"
+            className="hidden xl:block absolute left-[64px] top-1/2 -translate-y-1/2 w-[108px] h-[50px] opacity-80"
+          >
+            <path d="M22 10L24 18L32 20L24 22L22 30L20 22L12 20L20 18L22 10Z" fill="#C9A24B" />
+            <path d="M62 28L63.5 34L69.5 35.5L63.5 37L62 43L60.5 37L54.5 35.5L60.5 34L62 28Z" fill="#C9A24B" opacity="0.85" />
+            <circle cx="42" cy="36" r="1.4" fill="#D5B261" opacity="0.7" />
+            <circle cx="86" cy="18" r="1.3" fill="#D5B261" opacity="0.65" />
+          </svg>
+          <svg
+            viewBox="0 0 120 56"
+            fill="none"
+            className="hidden xl:block absolute right-[64px] top-1/2 -translate-y-1/2 w-[108px] h-[50px] -scale-x-100 opacity-80"
+          >
+            <path d="M22 10L24 18L32 20L24 22L22 30L20 22L12 20L20 18L22 10Z" fill="#C9A24B" />
+            <path d="M62 28L63.5 34L69.5 35.5L63.5 37L62 43L60.5 37L54.5 35.5L60.5 34L62 28Z" fill="#C9A24B" opacity="0.85" />
+            <circle cx="42" cy="36" r="1.4" fill="#D5B261" opacity="0.7" />
+            <circle cx="86" cy="18" r="1.3" fill="#D5B261" opacity="0.65" />
+          </svg>
+        </div>
+      )}
 
-      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 flex items-center justify-between gap-1.5 sm:gap-2 lg:gap-4 xl:gap-6">
+      <div className="relative z-10 max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 flex items-center justify-between gap-1.5 sm:gap-2 lg:gap-4 xl:gap-6">
         {/* Brand / Logo with Botanical Lotus Crest */}
         <Link
           to="/"
@@ -128,28 +182,49 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
           className="flex items-center gap-2 group min-w-0 shrink"
         >
           <div className="flex flex-col items-center justify-center text-center min-w-0">
-            {/* Royal Lotus Emblem */}
-            <svg
-              className="w-6 h-4 sm:w-7 sm:h-5 text-[#dfc471] drop-shadow-[0_1px_4px_rgba(223,196,113,0.35)]"
-              viewBox="0 0 32 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+            {/* Royal Lotus Emblem (topped with mini plush Santa hat in Christmas Theme) */}
+            <div className="relative inline-flex items-center justify-center">
+              {isChristmasTheme && (
+                <img
+                  src="/assets/christmas/headline-santa-hat.webp"
+                  alt=""
+                  aria-hidden="true"
+                  decoding="async"
+                  className="pointer-events-none select-none absolute -top-2 -left-3.5 w-6 sm:w-7 h-auto max-w-none -rotate-[12deg] drop-shadow-[0_2px_4px_rgba(32,18,10,0.22)] z-10"
+                />
+              )}
+              <svg
+                className="w-6 h-4 sm:w-7 sm:h-5 text-[#dfc471] drop-shadow-[0_1px_4px_rgba(223,196,113,0.35)]"
+                viewBox="0 0 32 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M16 2C16 2 13 8 13 14C13 17 14.5 19 16 19C17.5 19 19 17 19 14C19 8 16 2 16 2Z" />
+                <path d="M13 7C10 9 8 13 8 16C8 19 10 20 13 19.5" />
+                <path d="M19 7C22 9 24 13 24 16C24 19 22 20 19 19.5" />
+                <path d="M9 13C6 14.5 4 17 4 19.5C4 21.5 6.5 22 10.5 21" />
+                <path d="M23 13C26 14.5 28 17 28 19.5C28 21.5 25.5 22 21.5 21" />
+                <path d="M11 22.5C14 23.5 18 23.5 21 22.5" />
+              </svg>
+            </div>
+            <span
+              className={`font-serif font-bold text-[15px] sm:text-xl tracking-wide leading-none whitespace-nowrap transition-all ${
+                isChristmasTheme && !isDark
+                  ? 'text-[#2B2418] group-hover:text-[#183321]'
+                  : 'text-transparent bg-clip-text bg-gradient-to-r from-[#fffcf5] via-[#faeaad] to-[#dfc471] group-hover:brightness-110'
+              }`}
             >
-              <path d="M16 2C16 2 13 8 13 14C13 17 14.5 19 16 19C17.5 19 19 17 19 14C19 8 16 2 16 2Z" />
-              <path d="M13 7C10 9 8 13 8 16C8 19 10 20 13 19.5" />
-              <path d="M19 7C22 9 24 13 24 16C24 19 22 20 19 19.5" />
-              <path d="M9 13C6 14.5 4 17 4 19.5C4 21.5 6.5 22 10.5 21" />
-              <path d="M23 13C26 14.5 28 17 28 19.5C28 21.5 25.5 22 21.5 21" />
-              <path d="M11 22.5C14 23.5 18 23.5 21 22.5" />
-            </svg>
-            <span className="font-serif font-bold text-[15px] sm:text-xl tracking-wide leading-none whitespace-nowrap text-transparent bg-clip-text bg-gradient-to-r from-[#fffcf5] via-[#faeaad] to-[#dfc471] group-hover:brightness-110 transition-all">
               Seth And Sons
             </span>
-            <span className="font-serif text-[9px] sm:text-[10px] tracking-[0.2em] sm:tracking-[0.22em] text-[#dfc471] mt-0.5 leading-none whitespace-nowrap">
+            <span
+              className={`font-serif text-[9px] sm:text-[10px] tracking-[0.2em] sm:tracking-[0.22em] mt-0.5 leading-none whitespace-nowrap ${
+                isChristmasTheme && !isDark ? 'text-[#7F6432]' : 'text-[#dfc471]'
+              }`}
+            >
               — Dryfruits —
             </span>
           </div>
@@ -157,12 +232,14 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
 
         {/* Desktop Navigation Links */}
         <nav className="hidden lg:flex items-center gap-3 xl:gap-5 2xl:gap-7 text-xs xl:text-sm font-medium tracking-wide">
-          {visibleNavItems.map(item => {
+          {visibleNavItems.map((item, idx) => {
             const isStory = item.path === '/#story' || item.path === '#story';
             const isExternal =
               Boolean(item.openInNewTab) ||
               item.path.startsWith('https://') ||
               item.path.startsWith('http://');
+
+            const showDivider = isChristmasTheme && item.icon === 'clock' && idx > 0;
 
             if (isStory) {
               return (
@@ -193,21 +270,36 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
 
             const isActive = location.pathname === item.path;
             return (
-              <Link
-                key={item.id}
-                to={item.path}
-                onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                className={`whitespace-nowrap transition-colors hover:text-[#dfc471] flex items-center gap-1.5 ${
-                  isActive
-                    ? 'text-[#dfc471] font-semibold'
-                    : item.path === '/'
-                    ? 'text-[#ede4dc]'
-                    : 'text-[#d5c4b4]/90'
-                }`}
-              >
-                {item.icon === 'clock' && <Clock className="w-3.5 h-3.5" />}
-                <span>{item.label}</span>
-              </Link>
+              <div key={item.id} className="flex items-center gap-3 xl:gap-5 2xl:gap-7">
+                {showDivider && (
+                  <span
+                    aria-hidden="true"
+                    className={`h-3.5 w-px ${isDark ? 'bg-[#DFC471]/35' : 'bg-[#C9B387]/65'}`}
+                  />
+                )}
+                <Link
+                  to={item.path}
+                  onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                  className={`relative whitespace-nowrap transition-colors flex items-center gap-1.5 ${
+                    isChristmasTheme
+                      ? isActive
+                        ? isDark
+                          ? 'text-[#F07D7D] font-semibold after:content-[""] after:absolute after:left-0 after:right-0 after:-bottom-1.5 after:h-[2px] after:rounded-full after:bg-[#E05359]'
+                          : 'rh-xmas-nav-active text-[#B4232C] font-semibold after:content-[""] after:absolute after:left-0 after:right-0 after:-bottom-1.5 after:h-[2px] after:rounded-full after:bg-[#B4232C]'
+                        : isDark
+                        ? 'text-[#EAE2D3] hover:text-[#F07D7D]'
+                        : 'text-[#25231E] hover:text-[#B4232C]'
+                      : isActive
+                      ? 'text-[#dfc471] font-semibold'
+                      : item.path === '/'
+                      ? 'text-[#ede4dc] hover:text-[#dfc471]'
+                      : 'text-[#d5c4b4]/90 hover:text-[#dfc471]'
+                  }`}
+                >
+                  {item.icon === 'clock' && <Clock className="w-3.5 h-3.5" />}
+                  <span>{item.label}</span>
+                </Link>
+              </div>
             );
           })}
         </nav>
@@ -508,31 +600,46 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
           )}
           </div>
 
-          {/* Softly Faded Background Saffron Brass Bowl & Crocus Prop in lower mobile drawer space */}
+          {/* Softly Faded Background Prop in lower mobile drawer space (Christmas Trees & Gifts in Christmas Theme, Kesar Bowl in Normal Theme) */}
           <div
             aria-hidden="true"
             className="pointer-events-none select-none relative z-0 mt-5 pt-2 flex items-end justify-between"
           >
             <div className="pb-2 pr-2 max-w-[145px] opacity-75">
               <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#8C6422] dark:text-[#DFC471]/85">
-                Kashmir Reserve
+                {isChristmasTheme ? 'Season’s Greetings' : 'Kashmir Reserve'}
               </p>
               <p className="font-serif italic text-xs text-[var(--rh-text-secondary)]/85 mt-0.5 leading-snug">
-                Pure hand-graded harvests.
+                {isChristmasTheme ? 'Festive harvests & royal gifting.' : 'Pure hand-graded harvests.'}
               </p>
             </div>
-            <img
-              src="/assets/saffron-bowl-cutout.png"
-              alt=""
-              decoding="async"
-              style={{
-                WebkitMaskImage:
-                  'linear-gradient(135deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.62) 45%, rgba(0,0,0,0.92) 100%)',
-                maskImage:
-                  'linear-gradient(135deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.62) 45%, rgba(0,0,0,0.92) 100%)',
-              }}
-              className="w-48 sm:w-56 h-auto -mr-2 -mb-2 opacity-[0.28] dark:opacity-[0.22] mix-blend-multiply dark:mix-blend-normal"
-            />
+            {isChristmasTheme ? (
+              <img
+                src="/assets/christmas/mobile-nav-trees-gifts.webp"
+                alt=""
+                decoding="async"
+                style={{
+                  WebkitMaskImage:
+                    'linear-gradient(145deg, rgba(0,0,0,0.06) 0%, rgba(0,0,0,0.72) 38%, rgba(0,0,0,0.96) 100%)',
+                  maskImage:
+                    'linear-gradient(145deg, rgba(0,0,0,0.06) 0%, rgba(0,0,0,0.72) 38%, rgba(0,0,0,0.96) 100%)',
+                }}
+                className="w-52 sm:w-60 h-auto -mr-2 -mb-2 opacity-[0.34] dark:opacity-[0.26] mix-blend-multiply dark:mix-blend-normal"
+              />
+            ) : (
+              <img
+                src="/assets/saffron-bowl-cutout.png"
+                alt=""
+                decoding="async"
+                style={{
+                  WebkitMaskImage:
+                    'linear-gradient(135deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.62) 45%, rgba(0,0,0,0.92) 100%)',
+                  maskImage:
+                    'linear-gradient(135deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.62) 45%, rgba(0,0,0,0.92) 100%)',
+                }}
+                className="w-48 sm:w-56 h-auto -mr-2 -mb-2 opacity-[0.28] dark:opacity-[0.22] mix-blend-multiply dark:mix-blend-normal"
+              />
+            )}
           </div>
         </div>
       )}

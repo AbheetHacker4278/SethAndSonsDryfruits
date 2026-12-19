@@ -197,7 +197,7 @@ export function createPublicRouter(
   });
 
   router.get('/settings/public', async (_req, res) => {
-    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+    res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
     const cached = await cache.get<any>('public:settings');
     if (cached) {
       return res.json(cached);

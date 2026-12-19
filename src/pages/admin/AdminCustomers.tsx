@@ -26,6 +26,7 @@ import {
   FileText,
   Monitor,
   Smartphone,
+  Image as ImageIcon,
 } from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
 import {
@@ -217,11 +218,16 @@ export default function AdminCustomers() {
   }
 
   const [massAttachments, setMassAttachments] = useState<EmailAttachmentItem[]>([]);
+  const [massImageOnly, setMassImageOnly] = useState(false);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [massAttachmentStatus, setMassAttachmentStatus] = useState('');
   const [directAttachments, setDirectAttachments] = useState<EmailAttachmentItem[]>([]);
+  const [directImageOnly, setDirectImageOnly] = useState(false);
   const [uploadingDirectAttachment, setUploadingDirectAttachment] = useState(false);
   const [directAttachmentStatus, setDirectAttachmentStatus] = useState('');
+
+  const isEmailImageItem = (item: EmailAttachmentItem): boolean =>
+    Boolean(item.mimeType?.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(item.filename));
 
   // Targeted Coupon Generation
   const [couponTarget, setCouponTarget] = useState<any | null>(null);
@@ -539,6 +545,7 @@ export default function AdminCustomers() {
   const openEmailModal = (c: any) => {
     setEmailTarget(c);
     setDirectAttachments([]);
+    setDirectImageOnly(false);
     setEmailForm({
       subject: `A Note From Seth And Sons DryFruits`,
       message: `Dear ${c.name},\n\nWe wanted to extend our sincere appreciation for being a valued patron of our heritage reserve.\n\nShould you have any inquiries regarding upcoming harvest reserves or bespoke packaging, our concierge team remains entirely at your service.`,
@@ -553,6 +560,7 @@ export default function AdminCustomers() {
     const copy = buildNoOrderFollowUpCopy({ name: c.name, daysSinceCreated: days });
     setEmailTarget(c);
     setDirectAttachments([]);
+    setDirectImageOnly(false);
     setEmailForm(copy);
   };
 
@@ -567,8 +575,17 @@ export default function AdminCustomers() {
 
   const handlePreviewIndividualEmail = async () => {
     if (!emailTarget) return;
-    if (!emailForm.subject.trim() || !emailForm.message.trim()) {
-      setToast({ type: 'err', text: 'Please enter a subject and message body before previewing.' });
+    const directImgs = directAttachments.filter(isEmailImageItem);
+    if (!emailForm.subject.trim()) {
+      setToast({ type: 'err', text: 'Please enter a subject line before previewing.' });
+      return;
+    }
+    if (directImageOnly && directImgs.length === 0) {
+      setToast({ type: 'err', text: 'Please upload at least one image to preview an image-only email.' });
+      return;
+    }
+    if (!directImageOnly && !emailForm.message.trim() && directImgs.length === 0) {
+      setToast({ type: 'err', text: 'Please enter a message body or attach an image before previewing.' });
       return;
     }
     setPreviewLoading(true);
@@ -581,11 +598,12 @@ export default function AdminCustomers() {
             recipientName: emailTarget.name,
             recipientEmail: emailTarget.email,
             subject: emailForm.subject,
-            message: emailForm.message,
+            message: directImageOnly ? '' : emailForm.message,
+            imageOnly: directImageOnly,
             previewText: emailForm.previewText,
             ctaText: emailForm.ctaText,
             ctaUrl: emailForm.ctaUrl,
-            attachments: directAttachments,
+            attachments: directImageOnly ? directImgs : directAttachments,
           },
         }
       );
@@ -599,8 +617,17 @@ export default function AdminCustomers() {
   };
 
   const handlePreviewMassEmail = async () => {
-    if (!massEmailForm.subject.trim() || !massEmailForm.message.trim()) {
-      setToast({ type: 'err', text: 'Please enter a subject and message body before previewing.' });
+    const massImgs = massAttachments.filter(isEmailImageItem);
+    if (!massEmailForm.subject.trim()) {
+      setToast({ type: 'err', text: 'Please enter a subject line before previewing.' });
+      return;
+    }
+    if (massImageOnly && massImgs.length === 0) {
+      setToast({ type: 'err', text: 'Please upload at least one image to preview an image-only email.' });
+      return;
+    }
+    if (!massImageOnly && !massEmailForm.message.trim() && massImgs.length === 0) {
+      setToast({ type: 'err', text: 'Please enter a message body or attach an image before previewing.' });
       return;
     }
     setPreviewLoading(true);
@@ -626,11 +653,12 @@ export default function AdminCustomers() {
             recipientName: sampleName,
             recipientEmail: sampleEmail,
             subject: massEmailForm.subject,
-            message: massEmailForm.message,
+            message: massImageOnly ? '' : massEmailForm.message,
+            imageOnly: massImageOnly,
             previewText: massEmailForm.previewText,
             ctaText: massEmailForm.ctaText,
             ctaUrl: massEmailForm.ctaUrl,
-            attachments: massAttachments,
+            attachments: massImageOnly ? massImgs : massAttachments,
           },
         }
       );
@@ -646,17 +674,29 @@ export default function AdminCustomers() {
   const handleSendIndividualEmail = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!emailTarget) return;
+    const directImgs = directAttachments.filter(isEmailImageItem);
+    if (directImageOnly && directImgs.length === 0) {
+      setToast({ type: 'err', text: 'Please upload at least one image to send an image-only email.' });
+      return;
+    }
+    if (!directImageOnly && !emailForm.message.trim() && directImgs.length === 0) {
+      setToast({ type: 'err', text: 'Please enter a message body or attach an image.' });
+      return;
+    }
     setActionLoading(true);
     try {
       const res = await apiRequest<{ message: string }>(`/api/admin/customers/${emailTarget.id}/send-email`, {
         method: 'POST',
         body: {
           ...emailForm,
-          attachments: directAttachments,
+          message: directImageOnly ? '' : emailForm.message,
+          imageOnly: directImageOnly,
+          attachments: directImageOnly ? directImgs : directAttachments,
         },
       });
       setEmailTarget(null);
       setDirectAttachments([]);
+      setDirectImageOnly(false);
       setPreviewModalOpen(false);
       setToast({ type: 'ok', text: res.message || 'Email sent successfully.' });
     } catch (err) {
@@ -672,18 +712,30 @@ export default function AdminCustomers() {
       setToast({ type: 'err', text: 'Please select a specific customer.' });
       return;
     }
+    const massImgs = massAttachments.filter(isEmailImageItem);
+    if (massImageOnly && massImgs.length === 0) {
+      setToast({ type: 'err', text: 'Please upload at least one image to send an image-only email.' });
+      return;
+    }
+    if (!massImageOnly && !massEmailForm.message.trim() && massImgs.length === 0) {
+      setToast({ type: 'err', text: 'Please enter a message body or attach an image.' });
+      return;
+    }
     setActionLoading(true);
     try {
       const res = await apiRequest<{ message: string; dispatchedCount: number }>('/api/admin/customers/mass-email', {
         method: 'POST',
         body: {
           ...massEmailForm,
+          message: massImageOnly ? '' : massEmailForm.message,
+          imageOnly: massImageOnly,
           customerIds: massEmailForm.segment === 'selected' ? [massEmailSelectedCustomerId] : undefined,
-          attachments: massAttachments,
+          attachments: massImageOnly ? massImgs : massAttachments,
         },
       });
       setMassEmailOpen(false);
       setMassAttachments([]);
+      setMassImageOnly(false);
       setPreviewModalOpen(false);
       setToast({ type: 'ok', text: res.message || `Dispatched to ${res.dispatchedCount} patrons.` });
     } catch (err) {
@@ -1952,6 +2004,7 @@ export default function AdminCustomers() {
           onClose={() => {
             setEmailTarget(null);
             setDirectAttachments([]);
+            setDirectImageOnly(false);
           }}
           title={`Compose Direct Email for ${emailTarget?.name || ''}`}
           subtitle={`Sending strictly to: ${emailTarget?.email || ''}`}
@@ -1977,57 +2030,97 @@ export default function AdminCustomers() {
                 </span>
               </div>
 
-              <AdminEmailAiAssistant
-                mode="direct"
-                recipientName={emailTarget.name}
-                onDraftReady={draft => {
-                  setEmailForm(prev => ({
-                    ...prev,
-                    subject: draft.subject,
-                    message: draft.message,
-                    ctaText: draft.ctaText || prev.ctaText,
-                    ctaUrl: draft.ctaUrl || prev.ctaUrl,
-                  }));
-                  setToast({
-                    type: 'ok',
-                    text: `AI drafted direct email for ${emailTarget.name}. Review and preview before dispatching.`,
-                  });
-                }}
-              />
+              {/* Compose Mode Toggle */}
+              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#F3EFEA] border border-[#E9E4D9]">
+                <button
+                  type="button"
+                  onClick={() => setDirectImageOnly(false)}
+                  className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition ${
+                    !directImageOnly
+                      ? 'bg-[#183D32] text-white shadow-xs'
+                      : 'text-[#5C6058] hover:text-[#183D32]'
+                  }`}
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>Text + Attachments</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDirectImageOnly(true)}
+                  className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition ${
+                    directImageOnly
+                      ? 'bg-[#183D32] text-white shadow-xs'
+                      : 'text-[#5C6058] hover:text-[#183D32]'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>Image Only</span>
+                </button>
+              </div>
+
+              {!directImageOnly && (
+                <AdminEmailAiAssistant
+                  mode="direct"
+                  recipientName={emailTarget.name}
+                  onDraftReady={draft => {
+                    setEmailForm(prev => ({
+                      ...prev,
+                      subject: draft.subject,
+                      message: draft.message,
+                      ctaText: draft.ctaText || prev.ctaText,
+                      ctaUrl: draft.ctaUrl || prev.ctaUrl,
+                    }));
+                    setToast({
+                      type: 'ok',
+                      text: `AI drafted direct email for ${emailTarget.name}. Review and preview before dispatching.`,
+                    });
+                  }}
+                />
+              )}
 
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <label className="text-[#5C6058] font-semibold">Subject</label>
-                  <button
-                    type="button"
-                    onClick={applyWhyNoOrderTemplateToComposer}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF3E3] border border-[#E8D5A7] text-[#8F6C2B] hover:bg-[#F3E5C2] font-semibold text-[11px] cursor-pointer transition"
-                  >
-                    <Sparkles className="w-3 h-3 text-[#C8A96B]" />
-                    <span>Auto-Write: &ldquo;Why Not Ordering?&rdquo;</span>
-                  </button>
+                  {!directImageOnly && (
+                    <button
+                      type="button"
+                      onClick={applyWhyNoOrderTemplateToComposer}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF3E3] border border-[#E8D5A7] text-[#8F6C2B] hover:bg-[#F3E5C2] font-semibold text-[11px] cursor-pointer transition"
+                    >
+                      <Sparkles className="w-3 h-3 text-[#C8A96B]" />
+                      <span>Auto-Write: &ldquo;Why Not Ordering?&rdquo;</span>
+                    </button>
+                  )}
                 </div>
                 <input
                   type="text"
                   required
                   value={emailForm.subject}
                   onChange={e => setEmailForm({ ...emailForm, subject: e.target.value })}
-                  placeholder="Subject line..."
+                  placeholder={directImageOnly ? 'Subject line for your image email...' : 'Subject line...'}
                   className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#C8A96B]"
                 />
               </div>
 
-              <div>
-                <label className="block text-[#5C6058] font-semibold mb-1">Message Body</label>
-                <textarea
-                  rows={5}
-                  required
-                  value={emailForm.message}
-                  onChange={e => setEmailForm({ ...emailForm, message: e.target.value })}
-                  placeholder="Type your message..."
-                  className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#C8A96B]"
-                />
-              </div>
+              {!directImageOnly ? (
+                <div>
+                  <label className="block text-[#5C6058] font-semibold mb-1">Message Body</label>
+                  <textarea
+                    rows={5}
+                    value={emailForm.message}
+                    onChange={e => setEmailForm({ ...emailForm, message: e.target.value })}
+                    placeholder="Type your message (or leave blank if sending an image)..."
+                    className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#C8A96B]"
+                  />
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl bg-[#FAF8F5] border border-[#E8D5A7] text-[11px] text-[#5C6058] flex items-start gap-2">
+                  <ImageIcon className="w-4 h-4 text-[#C8A96B] shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-[#183D32]">Image-Only Email:</strong> Only your uploaded image(s) will be sent in the branded email frame — no greeting or message text. Images are auto-compressed under 1 MB.
+                  </span>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
@@ -2056,10 +2149,12 @@ export default function AdminCustomers() {
               <div className="pt-2 border-t border-[#E9E4D9]">
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-[#5C6058] font-semibold">
-                    Attachments (Images &amp; Documents)
+                    {directImageOnly ? 'Email Image(s) *' : 'Attachments (Images & Documents)'}
                   </label>
                   <span className="text-[11px] text-[#888B83]">
-                    {directAttachments.length}/5 files (Images auto-compressed &lt; 1 MB · Docs max 10 MB)
+                    {directImageOnly
+                      ? `${directAttachments.filter(isEmailImageItem).length}/5 images (Auto-compressed < 1 MB)`
+                      : `${directAttachments.length}/5 files (Images auto-compressed < 1 MB · Docs max 10 MB)`}
                   </span>
                 </div>
 
@@ -2069,16 +2164,26 @@ export default function AdminCustomers() {
                       uploadingDirectAttachment || directAttachments.length >= 5 ? 'opacity-50 pointer-events-none' : ''
                     }`}
                   >
-                    <Paperclip className="w-4 h-4 text-[#C8A96B]" />
+                    {directImageOnly ? (
+                      <ImageIcon className="w-4 h-4 text-[#C8A96B]" />
+                    ) : (
+                      <Paperclip className="w-4 h-4 text-[#C8A96B]" />
+                    )}
                     <span>
                       {uploadingDirectAttachment
                         ? directAttachmentStatus || 'Uploading Attachment...'
+                        : directImageOnly
+                        ? 'Upload Image(s)'
                         : 'Attach Images & Documents'}
                     </span>
                     <input
                       type="file"
                       multiple
-                      accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.ppt,.pptx,.zip"
+                      accept={
+                        directImageOnly
+                          ? 'image/png,image/jpeg,image/webp,image/gif'
+                          : 'image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.ppt,.pptx,.zip'
+                      }
                       disabled={uploadingDirectAttachment || directAttachments.length >= 5}
                       onChange={e => {
                         handleAttachmentUpload(e.target.files, true);
@@ -2167,7 +2272,13 @@ export default function AdminCustomers() {
                 <button
                   type="button"
                   onClick={handlePreviewIndividualEmail}
-                  disabled={previewLoading || !emailForm.subject.trim() || !emailForm.message.trim()}
+                  disabled={
+                    previewLoading ||
+                    !emailForm.subject.trim() ||
+                    (directImageOnly
+                      ? !directAttachments.some(isEmailImageItem)
+                      : !emailForm.message.trim() && !directAttachments.some(isEmailImageItem))
+                  }
                   className="px-4 py-2 rounded-xl border border-[#C8A96B] bg-[#FAF8F5] text-[#183D32] font-semibold hover:bg-[#F3EFEA] transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                   title="Preview rendered email in luxury layout"
                 >
@@ -2181,6 +2292,7 @@ export default function AdminCustomers() {
                     onClick={() => {
                       setEmailTarget(null);
                       setDirectAttachments([]);
+                      setDirectImageOnly(false);
                     }}
                     className="px-4 py-2 rounded-xl border border-[#E9E4D9] hover:bg-[#F8F6F0] cursor-pointer"
                   >
@@ -2188,7 +2300,11 @@ export default function AdminCustomers() {
                   </button>
                   <button
                     type="submit"
-                    disabled={actionLoading || uploadingDirectAttachment}
+                    disabled={
+                      actionLoading ||
+                      uploadingDirectAttachment ||
+                      (directImageOnly && !directAttachments.some(isEmailImageItem))
+                    }
                     className="px-5 py-2 rounded-xl bg-[#183D32] text-white font-semibold hover:bg-[#245746] transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                   >
                     <Send className="w-3.5 h-3.5 text-[#C8A96B]" />
@@ -2206,6 +2322,7 @@ export default function AdminCustomers() {
           onClose={() => {
             setMassEmailOpen(false);
             setMassAttachments([]);
+            setMassImageOnly(false);
           }}
           title={massEmailForm.segment === 'selected' ? 'Compose Patron Direct Email' : 'Compose Mass Broadcast Email'}
           subtitle={
@@ -2274,28 +2391,58 @@ export default function AdminCustomers() {
               </div>
             )}
 
-            <AdminEmailAiAssistant
-              mode={massEmailForm.segment === 'selected' ? 'direct' : 'broadcast'}
-              segment={massEmailForm.segment}
-              recipientName={
-                massEmailForm.segment === 'selected'
-                  ? customers.find(c => c.id === massEmailSelectedCustomerId)?.name
-                  : undefined
-              }
-              onDraftReady={draft => {
-                setMassEmailForm(prev => ({
-                  ...prev,
-                  subject: draft.subject,
-                  message: draft.message,
-                  ctaText: draft.ctaText || prev.ctaText,
-                  ctaUrl: draft.ctaUrl || prev.ctaUrl,
-                }));
-                setToast({
-                  type: 'ok',
-                  text: 'AI broadcast email draft generated. Review, preview, or adjust any wording before sending.',
-                });
-              }}
-            />
+            {/* Compose Mode Toggle */}
+            <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#F3EFEA] border border-[#E9E4D9]">
+              <button
+                type="button"
+                onClick={() => setMassImageOnly(false)}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition ${
+                  !massImageOnly
+                    ? 'bg-[#183D32] text-white shadow-xs'
+                    : 'text-[#5C6058] hover:text-[#183D32]'
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>Text + Attachments</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMassImageOnly(true)}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition ${
+                  massImageOnly
+                    ? 'bg-[#183D32] text-white shadow-xs'
+                    : 'text-[#5C6058] hover:text-[#183D32]'
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>Image Only</span>
+              </button>
+            </div>
+
+            {!massImageOnly && (
+              <AdminEmailAiAssistant
+                mode={massEmailForm.segment === 'selected' ? 'direct' : 'broadcast'}
+                segment={massEmailForm.segment}
+                recipientName={
+                  massEmailForm.segment === 'selected'
+                    ? customers.find(c => c.id === massEmailSelectedCustomerId)?.name
+                    : undefined
+                }
+                onDraftReady={draft => {
+                  setMassEmailForm(prev => ({
+                    ...prev,
+                    subject: draft.subject,
+                    message: draft.message,
+                    ctaText: draft.ctaText || prev.ctaText,
+                    ctaUrl: draft.ctaUrl || prev.ctaUrl,
+                  }));
+                  setToast({
+                    type: 'ok',
+                    text: 'AI broadcast email draft generated. Review, preview, or adjust any wording before sending.',
+                  });
+                }}
+              />
+            )}
 
             <div>
               <label className="block text-[#5C6058] font-semibold mb-1">Subject</label>
@@ -2304,22 +2451,30 @@ export default function AdminCustomers() {
                 required
                 value={massEmailForm.subject}
                 onChange={e => setMassEmailForm({ ...massEmailForm, subject: e.target.value })}
-                placeholder="Broadcast subject line..."
+                placeholder={massImageOnly ? 'Subject line for your image broadcast...' : 'Broadcast subject line...'}
                 className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#C8A96B]"
               />
             </div>
 
-            <div>
-              <label className="block text-[#5C6058] font-semibold mb-1">Message Body</label>
-              <textarea
-                rows={5}
-                required
-                value={massEmailForm.message}
-                onChange={e => setMassEmailForm({ ...massEmailForm, message: e.target.value })}
-                placeholder="Broadcast message..."
-                className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#C8A96B]"
-              />
-            </div>
+            {!massImageOnly ? (
+              <div>
+                <label className="block text-[#5C6058] font-semibold mb-1">Message Body</label>
+                <textarea
+                  rows={5}
+                  value={massEmailForm.message}
+                  onChange={e => setMassEmailForm({ ...massEmailForm, message: e.target.value })}
+                  placeholder="Broadcast message (or leave blank if sending an image)..."
+                  className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#C8A96B]"
+                />
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-[#FAF8F5] border border-[#E8D5A7] text-[11px] text-[#5C6058] flex items-start gap-2">
+                <ImageIcon className="w-4 h-4 text-[#C8A96B] shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-[#183D32]">Image-Only Broadcast:</strong> Only your uploaded image(s) will be sent in the branded email frame — no greeting or message text. Images are auto-compressed under 1 MB.
+                </span>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2">
               <div>
@@ -2348,10 +2503,12 @@ export default function AdminCustomers() {
             <div className="pt-2 border-t border-[#E9E4D9]">
               <div className="flex items-center justify-between mb-1.5">
                 <label className="block text-[#5C6058] font-semibold">
-                  Attachments (Images &amp; Documents)
+                  {massImageOnly ? 'Email Image(s) *' : 'Attachments (Images & Documents)'}
                 </label>
                 <span className="text-[11px] text-[#888B83]">
-                  {massAttachments.length}/5 files (Images auto-compressed &lt; 1 MB · Docs max 10 MB)
+                  {massImageOnly
+                    ? `${massAttachments.filter(isEmailImageItem).length}/5 images (Auto-compressed < 1 MB)`
+                    : `${massAttachments.length}/5 files (Images auto-compressed < 1 MB · Docs max 10 MB)`}
                 </span>
               </div>
 
@@ -2361,16 +2518,26 @@ export default function AdminCustomers() {
                     uploadingAttachment || massAttachments.length >= 5 ? 'opacity-50 pointer-events-none' : ''
                   }`}
                 >
-                  <Paperclip className="w-4 h-4 text-[#C8A96B]" />
+                  {massImageOnly ? (
+                    <ImageIcon className="w-4 h-4 text-[#C8A96B]" />
+                  ) : (
+                    <Paperclip className="w-4 h-4 text-[#C8A96B]" />
+                  )}
                   <span>
                     {uploadingAttachment
                       ? massAttachmentStatus || 'Uploading Attachment...'
+                      : massImageOnly
+                      ? 'Upload Image(s)'
                       : 'Attach Images & Documents'}
                   </span>
                   <input
                     type="file"
                     multiple
-                    accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.ppt,.pptx,.zip"
+                    accept={
+                      massImageOnly
+                        ? 'image/png,image/jpeg,image/webp,image/gif'
+                        : 'image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.ppt,.pptx,.zip'
+                    }
                     disabled={uploadingAttachment || massAttachments.length >= 5}
                     onChange={e => {
                       handleAttachmentUpload(e.target.files, false);
@@ -2455,7 +2622,13 @@ export default function AdminCustomers() {
               <button
                 type="button"
                 onClick={handlePreviewMassEmail}
-                disabled={previewLoading || !massEmailForm.subject.trim() || !massEmailForm.message.trim()}
+                disabled={
+                  previewLoading ||
+                  !massEmailForm.subject.trim() ||
+                  (massImageOnly
+                    ? !massAttachments.some(isEmailImageItem)
+                    : !massEmailForm.message.trim() && !massAttachments.some(isEmailImageItem))
+                }
                 className="px-4 py-2 rounded-xl border border-[#C8A96B] bg-[#FAF8F5] text-[#183D32] font-semibold hover:bg-[#F3EFEA] transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                 title="Preview rendered email in luxury layout"
               >
@@ -2469,6 +2642,7 @@ export default function AdminCustomers() {
                   onClick={() => {
                     setMassEmailOpen(false);
                     setMassAttachments([]);
+                    setMassImageOnly(false);
                   }}
                   className="px-4 py-2 rounded-xl border border-[#E9E4D9] hover:bg-[#F8F6F0] cursor-pointer"
                 >
@@ -2476,7 +2650,12 @@ export default function AdminCustomers() {
                 </button>
                 <button
                   type="submit"
-                  disabled={actionLoading || uploadingAttachment || (massEmailForm.segment === 'selected' && !massEmailSelectedCustomerId)}
+                  disabled={
+                    actionLoading ||
+                    uploadingAttachment ||
+                    (massEmailForm.segment === 'selected' && !massEmailSelectedCustomerId) ||
+                    (massImageOnly && !massAttachments.some(isEmailImageItem))
+                  }
                   className="px-5 py-2 rounded-xl bg-[#183D32] text-white font-semibold hover:bg-[#245746] transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                 >
                   <Send className="w-3.5 h-3.5 text-[#C8A96B]" />

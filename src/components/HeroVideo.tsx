@@ -5,6 +5,7 @@ import { ArrowRight, Gift, Headphones, Leaf, MapPin, PackageCheck, ShieldCheck, 
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import type { CatalogProduct } from '../data/products';
+import { HeroChristmasDecor, HeroChristmasHeadline } from './HeroChristmasDecor';
 import './HeroVideo.css';
 
 const HERO_SPOTLIGHT_COUNT = 5;
@@ -111,6 +112,7 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
   const shouldReduceMotion = useReducedMotion();
 
   const website = publicSettings?.website;
+  const isChristmasTheme = website?.seasonalTheme === 'christmas';
   const eyebrowText = (website?.welcomeEyebrow || '').trim() || 'NEW LAUNCH • ROYAL HARVEST RESERVE';
   const headlineText = (website?.welcomeTitle || '').trim() || 'Welcome to Seth And Sons DryFruits';
   const subtitleText =
@@ -147,7 +149,7 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
     for (const prefId of PREFERRED_SPOTLIGHT_IDS) {
       pushUnique(
         eligiblePool.find((p) => p.id === prefId) ||
-          eligiblePool.find((p) => p.id.startsWith(prefId))
+        eligiblePool.find((p) => p.id.startsWith(prefId))
       );
       if (picked.length >= HERO_SPOTLIGHT_COUNT) return picked;
     }
@@ -209,9 +211,8 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
           src="/assets/hero-kashmir-mountain.jpg"
           alt=""
           decoding="async"
-          className={`w-[840px] max-w-none h-auto -ml-4 -mt-2 select-none transition-opacity duration-500 ${
-            isDark ? 'opacity-[0.16] invert mix-blend-screen' : 'opacity-[0.35] mix-blend-multiply'
-          }`}
+          className={`w-[840px] max-w-none h-auto -ml-4 -mt-2 select-none transition-opacity duration-500 ${isDark ? 'opacity-[0.16] invert mix-blend-screen' : 'opacity-[0.35] mix-blend-multiply'
+            }`}
         />
       </div>
 
@@ -230,9 +231,8 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
           src="/assets/hero-kashmir-mountain.jpg"
           alt=""
           decoding="async"
-          className={`h-full w-auto max-w-none object-contain object-left select-none transition-opacity duration-500 ${
-            isDark ? 'opacity-20 invert mix-blend-screen' : 'opacity-78 mix-blend-multiply'
-          }`}
+          className={`h-full w-auto max-w-none object-contain object-left select-none transition-opacity duration-500 ${isDark ? 'opacity-20 invert mix-blend-screen' : 'opacity-78 mix-blend-multiply'
+            }`}
         />
       </div>
 
@@ -251,13 +251,15 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
           src="/assets/hero-kashmir-mountain.jpg"
           alt=""
           decoding="async"
-          className={`absolute top-0 right-0 h-full w-auto max-w-none object-contain object-left -scale-x-100 select-none transition-opacity duration-500 ${
-            isDark ? 'opacity-20 invert mix-blend-screen' : 'opacity-76 mix-blend-multiply'
-          }`}
+          className={`absolute top-0 right-0 h-full w-auto max-w-none object-contain object-left -scale-x-100 select-none transition-opacity duration-500 ${isDark ? 'opacity-20 invert mix-blend-screen' : 'opacity-76 mix-blend-multiply'
+            }`}
         />
       </div>
 
       {/* Main Content Container */}
+      {isChristmasTheme && (
+        <HeroChristmasDecor isDark={isDark} shouldReduceMotion={Boolean(shouldReduceMotion)} />
+      )}
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-24 sm:pt-28 pb-7 sm:pb-9">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-8 items-center">
           {/* LEFT EDITORIAL COLUMN (Infused smoothly beside serene mountain slopes) */}
@@ -270,8 +272,8 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
             {/* Eyebrow Reserve Pill */}
             <div
               className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-[10px] sm:text-[11px] font-semibold tracking-[0.14em] uppercase shadow-xs ${isDark
-                  ? 'bg-[#1D1B17]/90 border-[#C6A15B]/40 text-[#DFC471]'
-                  : 'bg-[#FFFDF8]/95 border-[#D8C59B] text-[#8E6A29]'
+                ? 'bg-[#1D1B17]/90 border-[#C6A15B]/40 text-[#DFC471]'
+                : 'bg-[#FFFDF8]/95 border-[#D8C59B] text-[#8E6A29]'
                 }`}
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -279,15 +281,25 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
             </div>
 
             {/* Editorial Serif Headline */}
-            <h1 className="font-serif font-medium tracking-[-0.02em] leading-[1.06] text-4xl sm:text-5xl xl:text-[3.5rem]">
-              <span className="block">{titleParts.lead}</span>
-              {titleParts.brand && <span className="block">{titleParts.brand}</span>}
-              {titleParts.accent && (
-                <span className={isDark ? 'block text-[#DFC471]' : 'block text-[#203B25]'}>
-                  {titleParts.accent}
-                </span>
-              )}
-            </h1>
+            {isChristmasTheme ? (
+              <HeroChristmasHeadline
+                lead={titleParts.lead}
+                brand={titleParts.brand}
+                accent={titleParts.accent}
+                isDark={isDark}
+                shouldReduceMotion={Boolean(shouldReduceMotion)}
+              />
+            ) : (
+              <h1 className="font-serif font-medium tracking-[-0.02em] leading-[1.06] text-4xl sm:text-5xl xl:text-[3.5rem]">
+                <span className="block">{titleParts.lead}</span>
+                {titleParts.brand && <span className="block">{titleParts.brand}</span>}
+                {titleParts.accent && (
+                  <span className={isDark ? 'block text-[#DFC471]' : 'block text-[#203B25]'}>
+                    {titleParts.accent}
+                  </span>
+                )}
+              </h1>
+            )}
 
             {/* Heritage Sub-line with Rule & Botanical Motif */}
             <div className="flex items-center gap-3 max-w-md pt-0.5">
@@ -314,8 +326,8 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
                 <div
                   key={pillar.key}
                   className={`flex flex-col items-center text-center px-2.5 py-3 rounded-xl border transition-colors ${isDark
-                      ? 'bg-[#191815]/90 border-[#2F2B23]'
-                      : 'bg-[#FFFDF8]/90 border-[#E9DFC9] shadow-[0_2px_10px_-4px_rgba(32,59,37,0.08)]'
+                    ? 'bg-[#191815]/90 border-[#2F2B23]'
+                    : 'bg-[#FFFDF8]/90 border-[#E9DFC9] shadow-[0_2px_10px_-4px_rgba(32,59,37,0.08)]'
                     }`}
                 >
                   <div
@@ -338,8 +350,8 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
                 type="button"
                 onClick={handleOpenInCatalog}
                 className={`inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-full text-xs sm:text-[13px] font-semibold uppercase tracking-[0.09em] whitespace-nowrap transition-all cursor-pointer shadow-sm ${isDark
-                    ? 'bg-[#C6A15B] text-[#14130F] hover:bg-[#D5B26E]'
-                    : 'bg-[#203B25] text-white hover:bg-[#172B1B]'
+                  ? 'bg-[#C6A15B] text-[#14130F] hover:bg-[#D5B26E]'
+                  : 'bg-[#203B25] text-white hover:bg-[#172B1B]'
                   }`}
               >
                 <span>View Launch in Catalog</span>
@@ -381,8 +393,8 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
                     {spotlightProducts.length > 1 && (
                       <span
                         className={`px-2.5 py-1 rounded-full border text-[10px] font-semibold tabular-nums tracking-[0.12em] ${isDark
-                            ? 'bg-[#22201B] border-[#383226] text-[#DFC471]'
-                            : 'bg-[#FAF6EC] border-[#E5DABF] text-[#7B5D23]'
+                          ? 'bg-[#22201B] border-[#383226] text-[#DFC471]'
+                          : 'bg-[#FAF6EC] border-[#E5DABF] text-[#7B5D23]'
                           }`}
                       >
                         {`${String(activeLaunchIdx + 1).padStart(2, '0')} / ${String(spotlightProducts.length).padStart(2, '0')}`}
@@ -449,8 +461,8 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
                             {activeProduct.grade && (
                               <span
                                 className={`shrink-0 max-w-[195px] truncate px-2 py-0.5 rounded-md border text-[9.5px] font-semibold uppercase tracking-[0.08em] ${isDark
-                                    ? 'bg-[#25221C] border-[#3A3428] text-[#DFC471]'
-                                    : 'bg-[#F6EFE0] border-[#E5D7B8] text-[#755823]'
+                                  ? 'bg-[#25221C] border-[#3A3428] text-[#DFC471]'
+                                  : 'bg-[#F6EFE0] border-[#E5D7B8] text-[#755823]'
                                   }`}
                               >
                                 {activeProduct.grade}
@@ -510,12 +522,12 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
                                 aria-pressed={active}
                                 onClick={() => setActiveLaunchIdx(idx)}
                                 className={`aspect-square rounded-lg overflow-hidden transition-all cursor-pointer border ${active
-                                    ? isDark
-                                      ? 'border-2 border-[#C6A15B] bg-[#24211A] shadow-xs opacity-100'
-                                      : 'border-2 border-[#183321] bg-white shadow-xs opacity-100'
-                                    : isDark
-                                      ? 'border-[#332E24] bg-[#201E19] opacity-65 hover:opacity-100'
-                                      : 'border-[#E5DAC2] bg-white opacity-75 hover:opacity-100'
+                                  ? isDark
+                                    ? 'border-2 border-[#C6A15B] bg-[#24211A] shadow-xs opacity-100'
+                                    : 'border-2 border-[#183321] bg-white shadow-xs opacity-100'
+                                  : isDark
+                                    ? 'border-[#332E24] bg-[#201E19] opacity-65 hover:opacity-100'
+                                    : 'border-[#E5DAC2] bg-white opacity-75 hover:opacity-100'
                                   }`}
                               >
                                 <img
@@ -541,8 +553,8 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
                         type="button"
                         onClick={handleOpenInCatalog}
                         className={`w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold uppercase tracking-[0.09em] whitespace-nowrap transition-colors cursor-pointer shadow-xs ${isDark
-                            ? 'bg-[#C6A15B] text-[#14130F] hover:bg-[#D5B26E]'
-                            : 'bg-[#183321] text-white hover:bg-[#122619]'
+                          ? 'bg-[#C6A15B] text-[#14130F] hover:bg-[#D5B26E]'
+                          : 'bg-[#183321] text-white hover:bg-[#122619]'
                           }`}
                       >
                         <span>Open in Catalog</span>
@@ -580,8 +592,8 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
                       key={initials}
                       aria-hidden="true"
                       className={`w-7 h-7 rounded-full border-2 flex items-center justify-center text-[10px] font-semibold ${isDark
-                          ? 'bg-[#2A261E] border-[#191815] text-[#DFC471]'
-                          : 'bg-[#203B25] border-white text-white'
+                        ? 'bg-[#2A261E] border-[#191815] text-[#DFC471]'
+                        : 'bg-[#203B25] border-white text-white'
                         }`}
                     >
                       {initials}
@@ -607,8 +619,8 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
         {/* Centered Elevated Cream Assurance Pill Card bridging smoothly over the Provenance Band */}
         <div
           className={`relative z-20 mt-8 sm:mt-9 max-w-5xl mx-auto rounded-2xl border px-4 sm:px-6 py-3.5 sm:py-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-0 lg:divide-x transition-colors ${isDark
-              ? 'bg-[#191815]/95 border-[#332E24] divide-[#2E2A21] shadow-[0_18px_40px_-14px_rgba(0,0,0,0.65)]'
-              : 'bg-[#FCF8EF]/98 border-[#E6DBC4] divide-[#EAE0CA] shadow-[0_18px_40px_-14px_rgba(18,38,26,0.16)]'
+            ? 'bg-[#191815]/95 border-[#332E24] divide-[#2E2A21] shadow-[0_18px_40px_-14px_rgba(0,0,0,0.65)]'
+            : 'bg-[#FCF8EF]/98 border-[#E6DBC4] divide-[#EAE0CA] shadow-[0_18px_40px_-14px_rgba(18,38,26,0.16)]'
             }`}
         >
           <div className="flex items-center lg:justify-center gap-3 lg:px-3">

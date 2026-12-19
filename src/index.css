@@ -622,6 +622,11 @@ html[data-theme="light"] .rh-storefront nav :is(a, button) {
   font-weight: 600;
 }
 
+/* Preserve holiday crimson active link color when Christmas Theme is active */
+html[data-theme="light"] .rh-storefront nav a.rh-xmas-nav-active {
+  color: #B4232C !important;
+}
+
 html[data-theme="light"] .rh-storefront :is(.opacity-60,
   .opacity-70,
   .opacity-75,

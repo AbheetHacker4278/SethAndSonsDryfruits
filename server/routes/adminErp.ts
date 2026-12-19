@@ -224,7 +224,11 @@ interface BroadcastEmailAttachment {
   content?: string;
 }
 
-function generateEmailAttachmentsHtml(attachments: BroadcastEmailAttachment[], baseUrl?: string): {
+function generateEmailAttachmentsHtml(
+  attachments: BroadcastEmailAttachment[],
+  baseUrl?: string,
+  options?: { hideImageCaption?: boolean; linkImagesToUrl?: string }
+): {
   imagesHtml: string;
   docsHtml: string;
 } {
@@ -234,23 +238,36 @@ function generateEmailAttachmentsHtml(attachments: BroadcastEmailAttachment[], b
 
   const images = attachments.filter(a => isImageMime(a.mimeType, a.filename));
   const docs = attachments.filter(a => !isImageMime(a.mimeType, a.filename));
+  const resolvedLink = (() => {
+    const raw = (options?.linkImagesToUrl || '').trim();
+    if (!raw) return '';
+    if (raw.startsWith('/')) {
+      return baseUrl ? `${baseUrl.replace(/\/+$/, '')}${raw}` : raw;
+    }
+    if (/^https?:\/\//i.test(raw)) return raw;
+    return '';
+  })();
 
   let imagesHtml = '';
   if (images.length > 0) {
     imagesHtml = `
-      <div style="margin:20px 0 24px 0;">
+      <div style="margin:${options?.hideImageCaption ? '4px 0 16px 0' : '20px 0 24px 0'};">
         ${images
         .map(
           img => {
-            const safeImgUrl = baseUrl && !img.url.startsWith('http')
+            const safeImgUrl = baseUrl && !img.url.startsWith('http') && !img.url.startsWith('data:')
               ? `${baseUrl.replace(/\/+$/, '')}/${img.url.replace(/^\/+/, '')}`
               : img.url;
+            const hrefUrl = resolvedLink || safeImgUrl;
+            const captionHtml = options?.hideImageCaption
+              ? ''
+              : `<div style="font-size:12px;color:#888B83;margin-top:6px;font-style:italic;">${escapeHtml(img.filename)}</div>`;
             return `
-          <div style="margin:16px 0;text-align:center;">
-            <a href="${escapeHtml(safeImgUrl)}" target="_blank" style="text-decoration:none;display:inline-block;">
+          <div style="margin:${options?.hideImageCaption ? '8px 0' : '16px 0'};text-align:center;">
+            <a href="${escapeHtml(hrefUrl)}" target="_blank" style="text-decoration:none;display:inline-block;">
               <img src="${escapeHtml(safeImgUrl)}" alt="${escapeHtml(img.filename)}" style="max-width:100%;height:auto;border-radius:12px;border:1px solid #E9E4D9;box-shadow:0 4px 14px rgba(0,0,0,0.06);display:block;margin:0 auto;" />
             </a>
-            <div style="font-size:12px;color:#888B83;margin-top:6px;font-style:italic;">${escapeHtml(img.filename)}</div>
+            ${captionHtml}
           </div>
         `;
           }
@@ -4993,6 +5010,54 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     }
   );
 
+  function parseBooleanFlag(val: unknown): boolean {
+    return val === true || val === 'true' || val === '1' || val === 1;
+  }
+
+  function buildCustomerEmailBodyHtml(opts: {
+    recipientName: string;
+    message: string;
+    ctaText?: string;
+    ctaUrl?: string;
+    attachments: BroadcastEmailAttachment[];
+    origin: string;
+    imageOnly: boolean;
+  }): { bodyHtml: string; isImageOnly: boolean } {
+    const hasImage = opts.attachments.some(a => isImageMime(a.mimeType, a.filename));
+    const trimmedMessage = (opts.message || '').trim();
+    const isImageOnly = opts.imageOnly || (hasImage && !trimmedMessage);
+    const { imagesHtml, docsHtml } = generateEmailAttachmentsHtml(opts.attachments, opts.origin, {
+      hideImageCaption: isImageOnly,
+      linkImagesToUrl: isImageOnly && opts.ctaUrl ? opts.ctaUrl : undefined,
+    });
+
+    let bodyHtml = isImageOnly
+      ? `<div style="text-align:center;">${imagesHtml}</div>`
+      : `
+      <p style="margin:0 0 16px 0;font-size:16px;line-height:24px;color:#183D32;font-weight:600;">
+        Namaste ${escapeHtml(opts.recipientName)},
+      </p>
+      <div style="font-size:15px;line-height:26px;color:#27332D;white-space:pre-wrap;margin-bottom:20px;">
+        ${escapeHtml(trimmedMessage).replace(/\n/g, '<br/>')}
+      </div>
+      ${imagesHtml}
+    `;
+
+    if (opts.ctaText && opts.ctaUrl) {
+      bodyHtml += `
+        <div style="margin:${isImageOnly ? '20px 0 8px' : '28px 0'};text-align:center;">
+          ${ctaButtonHtml(opts.ctaText, opts.ctaUrl)}
+        </div>
+      `;
+    }
+
+    if (!isImageOnly || docsHtml) {
+      bodyHtml += docsHtml;
+    }
+
+    return { bodyHtml, isImageOnly };
+  }
+
   router.post('/customers/preview-email', requirePermission('customers'), maybeBroadcastMultipart, async (req, res) => {
     if (typeof req.body.attachments === 'string') {
       try { req.body.attachments = JSON.parse(req.body.attachments); } catch { }
@@ -5002,7 +5067,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       recipientName: z.string().optional().default('Valued Patron'),
       recipientEmail: z.string().optional().default('patron@sethandsons.com'),
       subject: z.string().trim().min(1, 'Subject is required'),
-      message: z.string().trim().min(1, 'Message body is required'),
+      message: z.string().trim().optional().default(''),
+      imageOnly: z.preprocess(parseBooleanFlag, z.boolean()).optional().default(false),
       previewText: z.string().trim().optional(),
       ctaText: z.string().trim().optional(),
       ctaUrl: z.string().trim().optional(),
@@ -5022,7 +5088,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       return;
     }
 
-    const { recipientName, recipientEmail, subject, message, previewText, ctaText, ctaUrl } = parsed.data;
+    const { recipientName, recipientEmail, subject, message, imageOnly, previewText, ctaText, ctaUrl } = parsed.data;
     const allAttachments: BroadcastEmailAttachment[] = [...(parsed.data.attachments || [])];
 
     const files = (req.files as Express.Multer.File[] | undefined) || [];
@@ -5039,29 +5105,31 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       }
     }
 
-    const origin = getRequestOrigin(req, config?.appUrl || 'http://localhost:3000');
-    const brandLogoUrl = await getBrandLogoUrl();
-    const { imagesHtml, docsHtml } = generateEmailAttachmentsHtml(allAttachments, origin);
-
-    let bodyHtml = `
-      <p style="margin:0 0 16px 0;font-size:16px;line-height:24px;color:#183D32;font-weight:600;">
-        Namaste ${escapeHtml(recipientName)},
-      </p>
-      <div style="font-size:15px;line-height:26px;color:#27332D;white-space:pre-wrap;margin-bottom:20px;">
-        ${escapeHtml(message).replace(/\n/g, '<br/>')}
-      </div>
-      ${imagesHtml}
-    `;
-
-    if (ctaText && ctaUrl) {
-      bodyHtml += `
-        <div style="margin:28px 0;text-align:center;">
-          ${ctaButtonHtml(ctaText, ctaUrl)}
-        </div>
-      `;
+    const hasImageAttachment = allAttachments.some(a => isImageMime(a.mimeType, a.filename));
+    if (imageOnly && !hasImageAttachment) {
+      res.status(400).json({ error: 'Please upload at least one image to preview an image-only email.' });
+      return;
+    }
+    if (!imageOnly && !message && !hasImageAttachment) {
+      res.status(400).json({ error: 'Message body is required (or attach an image to send image-only).' });
+      return;
     }
 
-    bodyHtml += docsHtml;
+    const effectiveAttachments = imageOnly
+      ? allAttachments.filter(a => isImageMime(a.mimeType, a.filename))
+      : allAttachments;
+
+    const origin = getRequestOrigin(req, config?.appUrl || 'http://localhost:3000');
+    const brandLogoUrl = await getBrandLogoUrl();
+    const { bodyHtml } = buildCustomerEmailBodyHtml({
+      recipientName,
+      message,
+      ctaText,
+      ctaUrl,
+      attachments: effectiveAttachments,
+      origin,
+      imageOnly,
+    });
 
     const html = wrapInBrandEmailLayout({
       brandLogoUrl,
@@ -5076,7 +5144,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       subject,
       recipientName,
       recipientEmail,
-      attachmentsCount: allAttachments.length,
+      attachmentsCount: effectiveAttachments.length,
     });
   });
 
@@ -5092,7 +5160,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       segment: z.enum(['all', 'frequent', 'vip', 'unverified', 'inactive', 'no_orders', 'selected']),
       customerIds: z.array(z.string()).optional(),
       subject: z.string().trim().min(2, 'Subject must be at least 2 characters'),
-      message: z.string().trim().min(5, 'Message body must be at least 5 characters'),
+      message: z.string().trim().optional().default(''),
+      imageOnly: z.preprocess(parseBooleanFlag, z.boolean()).optional().default(false),
       previewText: z.string().trim().optional(),
       ctaText: z.string().trim().optional(),
       ctaUrl: z.string().trim().optional(),
@@ -5112,7 +5181,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       return;
     }
 
-    const { segment, customerIds, subject, message, previewText, ctaText, ctaUrl } = parsed.data;
+    const { segment, customerIds, subject, message, imageOnly, previewText, ctaText, ctaUrl } = parsed.data;
     const allAttachments: BroadcastEmailAttachment[] = [...(parsed.data.attachments || [])];
 
     const files = (req.files as Express.Multer.File[] | undefined) || [];
@@ -5145,6 +5214,19 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         });
       }
     }
+
+    const hasImageAttachment = allAttachments.some(a => isImageMime(a.mimeType, a.filename));
+    if (imageOnly && !hasImageAttachment) {
+      res.status(400).json({ error: 'Please upload at least one image to send an image-only email.' });
+      return;
+    }
+    if (!imageOnly && !hasImageAttachment && message.length < 5) {
+      res.status(400).json({ error: 'Message body must be at least 5 characters (or attach an image to send image-only).' });
+      return;
+    }
+    const effectiveAttachments = imageOnly
+      ? allAttachments.filter(a => isImageMime(a.mimeType, a.filename))
+      : allAttachments;
 
     let targetDocs: any[] = [];
     if (segment === 'selected' && customerIds && customerIds.length > 0) {
@@ -5191,29 +5273,20 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
 
     const origin = getRequestOrigin(req, config?.appUrl || 'http://localhost:3000');
     const brandLogoUrl = await getBrandLogoUrl();
-    const { imagesHtml, docsHtml } = generateEmailAttachmentsHtml(allAttachments, origin);
 
     let dispatched = 0;
+    let resolvedImageOnly = imageOnly;
     for (const cust of targetDocs) {
-      let bodyHtml = `
-        <p style="margin:0 0 16px 0;font-size:16px;line-height:24px;color:#183D32;font-weight:600;">
-          Namaste ${escapeHtml(cust.name)},
-        </p>
-        <div style="font-size:15px;line-height:26px;color:#27332D;white-space:pre-wrap;margin-bottom:20px;">
-          ${escapeHtml(message).replace(/\n/g, '<br/>')}
-        </div>
-        ${imagesHtml}
-      `;
-
-      if (ctaText && ctaUrl) {
-        bodyHtml += `
-          <div style="margin:28px 0;text-align:center;">
-            ${ctaButtonHtml(ctaText, ctaUrl)}
-          </div>
-        `;
-      }
-
-      bodyHtml += docsHtml;
+      const { bodyHtml, isImageOnly } = buildCustomerEmailBodyHtml({
+        recipientName: cust.name,
+        message,
+        ctaText,
+        ctaUrl,
+        attachments: effectiveAttachments,
+        origin,
+        imageOnly,
+      });
+      resolvedImageOnly = isImageOnly;
 
       const html = wrapInBrandEmailLayout({
         brandLogoUrl,
@@ -5223,18 +5296,19 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         bodyHtml,
       });
 
-      const textAttachments = allAttachments.length > 0
-        ? `\n\nAttachments:\n` + allAttachments.map(a => `- ${a.filename}: ${a.url}`).join('\n')
+      const textAttachments = effectiveAttachments.length > 0
+        ? `\n\nAttachments:\n` + effectiveAttachments.map(a => `- ${a.filename}: ${a.url}`).join('\n')
         : '';
 
+      const textIntro = isImageOnly ? subject : message;
       const job = await queue.enqueue({
         recipient: cust.email,
         customerId: cust.id,
         emailType: 'admin_broadcast',
         subject,
         html,
-        text: `${message}\n\n${ctaText && ctaUrl ? `${ctaText}: ${ctaUrl}\n\n` : ''}${textAttachments}\n\nWarm regards,\nSeth And Sons DryFruits`,
-        attachments: allAttachments.map(a => ({
+        text: `${textIntro}\n\n${ctaText && ctaUrl ? `${ctaText}: ${ctaUrl}\n\n` : ''}${textAttachments}\n\nWarm regards,\nSeth And Sons DryFruits`,
+        attachments: effectiveAttachments.map(a => ({
           filename: a.filename,
           url: a.url,
           contentType: a.mimeType,
@@ -5256,13 +5330,13 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       action: 'customer_mass_email_sent',
       entityType: 'customer',
       entityId: segment,
-      details: { segment, recipientsCount: dispatched, subject, attachmentsCount: allAttachments.length },
+      details: { segment, recipientsCount: dispatched, subject, attachmentsCount: effectiveAttachments.length, imageOnly: resolvedImageOnly },
       ipAddress: req.ip || '',
     });
 
     res.json({
       dispatchedCount: dispatched,
-      message: `Mass broadcast successfully delivered to ${dispatched} patrons${allAttachments.length > 0 ? ` with ${allAttachments.length} attachment(s)` : ''}.`,
+      message: `Mass broadcast successfully delivered to ${dispatched} patrons${effectiveAttachments.length > 0 ? ` with ${effectiveAttachments.length} attachment(s)` : ''}.`,
     });
   });
 
@@ -5817,7 +5891,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
 
     const emailSchema = z.object({
       subject: z.string().trim().min(2, 'Subject must be at least 2 characters'),
-      message: z.string().trim().min(5, 'Message body must be at least 5 characters'),
+      message: z.string().trim().optional().default(''),
+      imageOnly: z.preprocess(parseBooleanFlag, z.boolean()).optional().default(false),
       previewText: z.string().trim().optional(),
       ctaText: z.string().trim().optional(),
       ctaUrl: z.string().trim().optional(),
@@ -5837,7 +5912,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       return;
     }
 
-    const { subject, message, previewText, ctaText, ctaUrl } = parsed.data;
+    const { subject, message, imageOnly, previewText, ctaText, ctaUrl } = parsed.data;
     const allAttachments: BroadcastEmailAttachment[] = [...(parsed.data.attachments || [])];
 
     const files = (req.files as Express.Multer.File[] | undefined) || [];
@@ -5871,29 +5946,30 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       }
     }
 
+    const hasImageAttachment = allAttachments.some(a => isImageMime(a.mimeType, a.filename));
+    if (imageOnly && !hasImageAttachment) {
+      res.status(400).json({ error: 'Please upload at least one image to send an image-only email.' });
+      return;
+    }
+    if (!imageOnly && !hasImageAttachment && message.length < 5) {
+      res.status(400).json({ error: 'Message body must be at least 5 characters (or attach an image to send image-only).' });
+      return;
+    }
+    const effectiveAttachments = imageOnly
+      ? allAttachments.filter(a => isImageMime(a.mimeType, a.filename))
+      : allAttachments;
+
     const origin = getRequestOrigin(req, config?.appUrl || 'http://localhost:3000');
     const brandLogoUrl = await getBrandLogoUrl();
-    const { imagesHtml, docsHtml } = generateEmailAttachmentsHtml(allAttachments, origin);
-
-    let bodyHtml = `
-      <p style="margin:0 0 16px 0;font-size:16px;line-height:24px;color:#183D32;font-weight:600;">
-        Namaste ${escapeHtml(target.name)},
-      </p>
-      <div style="font-size:15px;line-height:26px;color:#27332D;white-space:pre-wrap;margin-bottom:20px;">
-        ${escapeHtml(message).replace(/\n/g, '<br/>')}
-      </div>
-      ${imagesHtml}
-    `;
-
-    if (ctaText && ctaUrl) {
-      bodyHtml += `
-        <div style="margin:28px 0;text-align:center;">
-          ${ctaButtonHtml(ctaText, ctaUrl)}
-        </div>
-      `;
-    }
-
-    bodyHtml += docsHtml;
+    const { bodyHtml, isImageOnly } = buildCustomerEmailBodyHtml({
+      recipientName: target.name,
+      message,
+      ctaText,
+      ctaUrl,
+      attachments: effectiveAttachments,
+      origin,
+      imageOnly,
+    });
 
     const html = wrapInBrandEmailLayout({
       brandLogoUrl,
@@ -5903,18 +5979,19 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       bodyHtml,
     });
 
-    const textAttachments = allAttachments.length > 0
-      ? `\n\nAttachments:\n` + allAttachments.map(a => `- ${a.filename}: ${a.url}`).join('\n')
+    const textAttachments = effectiveAttachments.length > 0
+      ? `\n\nAttachments:\n` + effectiveAttachments.map(a => `- ${a.filename}: ${a.url}`).join('\n')
       : '';
 
+    const textIntro = isImageOnly ? subject : message;
     const job = await queue.enqueue({
       recipient: target.email,
       customerId: target.id,
       emailType: 'admin_direct_message',
       subject,
       html,
-      text: `${message}\n\n${ctaText && ctaUrl ? `${ctaText}: ${ctaUrl}\n\n` : ''}${textAttachments}\n\nWarm regards,\nSeth And Sons DryFruits`,
-      attachments: allAttachments.map(a => ({
+      text: `${textIntro}\n\n${ctaText && ctaUrl ? `${ctaText}: ${ctaUrl}\n\n` : ''}${textAttachments}\n\nWarm regards,\nSeth And Sons DryFruits`,
+      attachments: effectiveAttachments.map(a => ({
         filename: a.filename,
         url: a.url,
         contentType: a.mimeType,
@@ -8349,6 +8426,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     welcomeSubtitle: z.string().trim().max(400).optional(),
     welcomeCtaLabel: z.string().trim().max(60).optional(),
     newlyLaunchedProductIds: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+    seasonalTheme: z.enum(['normal', 'christmas']).optional(),
     navbarItems: z
       .array(
         z.object({
@@ -8456,6 +8534,12 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
           ? input.welcomeCtaLabel.trim()
           : current.welcomeCtaLabel,
       newlyLaunchedProductIds: input.newlyLaunchedProductIds ?? current.newlyLaunchedProductIds,
+      seasonalTheme:
+        input.seasonalTheme !== undefined
+          ? input.seasonalTheme
+          : current.seasonalTheme === 'christmas'
+          ? 'christmas'
+          : 'normal',
       navbarItems:
         input.navbarItems !== undefined
           ? normalizeNavbarItems(input.navbarItems)
