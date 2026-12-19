@@ -44,6 +44,13 @@ import {
   formatAccountAgeLabel,
 } from '../../../shared/customerFollowUp';
 import { formatINR } from '../../utils/priceCalculator';
+import {
+  compressEmailImageFile,
+  isRasterEmailImageFile,
+  MAX_EMAIL_IMAGE_BYTES,
+  MAX_EMAIL_SOURCE_IMAGE_BYTES,
+} from '../../utils/compressEmailImage';
+import { formatBytesCompact } from '../../utils/compressCanvaImage';
 
 interface CustomerStats {
   totalCustomers: number;
@@ -211,8 +218,10 @@ export default function AdminCustomers() {
 
   const [massAttachments, setMassAttachments] = useState<EmailAttachmentItem[]>([]);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [massAttachmentStatus, setMassAttachmentStatus] = useState('');
   const [directAttachments, setDirectAttachments] = useState<EmailAttachmentItem[]>([]);
   const [uploadingDirectAttachment, setUploadingDirectAttachment] = useState(false);
+  const [directAttachmentStatus, setDirectAttachmentStatus] = useState('');
 
   // Targeted Coupon Generation
   const [couponTarget, setCouponTarget] = useState<any | null>(null);
@@ -446,6 +455,7 @@ export default function AdminCustomers() {
     const currentList = isDirect ? directAttachments : massAttachments;
     const setList = isDirect ? setDirectAttachments : setMassAttachments;
     const setUploading = isDirect ? setUploadingDirectAttachment : setUploadingAttachment;
+    const setStatus = isDirect ? setDirectAttachmentStatus : setMassAttachmentStatus;
 
     if (currentList.length + files.length > 5) {
       setToast({ type: 'err', text: 'You can attach at most 5 files (Images & Documents).' });
@@ -455,24 +465,46 @@ export default function AdminCustomers() {
     setUploading(true);
     try {
       const newItems: EmailAttachmentItem[] = [];
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        if (file.size > 10 * 1024 * 1024) {
-          setToast({ type: 'err', text: `"${file.name}" exceeds the 10 MB limit.` });
-          continue;
-        }
+      const compressionSummaries: string[] = [];
 
-        const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
-        if (!ALLOWED_ATTACHMENT_EXTS.includes(ext) && !file.type.startsWith('image/') && file.type !== 'application/pdf') {
+      for (let i = 0; i < files.length; i++) {
+        const rawFile = files[i];
+        const isImgFile = isRasterEmailImageFile(rawFile);
+        const maxSourceBytes = isImgFile ? MAX_EMAIL_SOURCE_IMAGE_BYTES : 10 * 1024 * 1024;
+        if (rawFile.size > maxSourceBytes) {
           setToast({
             type: 'err',
-            text: `"${file.name}" has an unsupported format. Supported: Images, PDFs, Word, Excel, CSV, TXT, PowerPoint, ZIP.`,
+            text: isImgFile
+              ? `"${rawFile.name}" exceeds the 25 MB source image limit.`
+              : `"${rawFile.name}" exceeds the 10 MB limit.`,
           });
           continue;
         }
 
+        const ext = rawFile.name.slice(rawFile.name.lastIndexOf('.')).toLowerCase();
+        if (!ALLOWED_ATTACHMENT_EXTS.includes(ext) && !rawFile.type.startsWith('image/') && rawFile.type !== 'application/pdf') {
+          setToast({
+            type: 'err',
+            text: `"${rawFile.name}" has an unsupported format. Supported: Images, PDFs, Word, Excel, CSV, TXT, PowerPoint, ZIP.`,
+          });
+          continue;
+        }
+
+        let fileToUpload = rawFile;
+        if (isImgFile && rawFile.size >= MAX_EMAIL_IMAGE_BYTES) {
+          setStatus(`Compressing "${rawFile.name}" under 1 MB...`);
+          const compressed = await compressEmailImageFile(rawFile);
+          fileToUpload = compressed.file;
+          if (compressed.wasCompressed) {
+            compressionSummaries.push(
+              `${rawFile.name} (${formatBytesCompact(compressed.originalBytes)} → ${formatBytesCompact(compressed.compressedBytes)})`
+            );
+          }
+        }
+
+        setStatus(`Uploading "${fileToUpload.name}"...`);
         const fd = new FormData();
-        fd.append('file', file);
+        fd.append('file', fileToUpload);
         const res = await apiUpload<{ attachment: EmailAttachmentItem }>(
           '/api/admin/customers/upload-attachment',
           fd
@@ -482,14 +514,24 @@ export default function AdminCustomers() {
 
       if (newItems.length > 0) {
         setList(prev => [...prev, ...newItems]);
-        setToast({ type: 'ok', text: `Attached ${newItems.length} file(s) successfully.` });
+        const summaryText =
+          compressionSummaries.length > 0
+            ? `Attached ${newItems.length} file(s). Auto-compressed under 1 MB: ${compressionSummaries.join(', ')}.`
+            : `Attached ${newItems.length} file(s) successfully.`;
+        setToast({ type: 'ok', text: summaryText });
       }
     } catch (err) {
       setToast({
         type: 'err',
-        text: err instanceof ApiError ? err.message : 'Failed to upload attachment.',
+        text:
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error
+            ? err.message
+            : 'Failed to upload attachment.',
       });
     } finally {
+      setStatus('');
       setUploading(false);
     }
   };
@@ -2017,7 +2059,7 @@ export default function AdminCustomers() {
                     Attachments (Images &amp; Documents)
                   </label>
                   <span className="text-[11px] text-[#888B83]">
-                    {directAttachments.length}/5 files (Max 10 MB each)
+                    {directAttachments.length}/5 files (Images auto-compressed &lt; 1 MB · Docs max 10 MB)
                   </span>
                 </div>
 
@@ -2030,7 +2072,7 @@ export default function AdminCustomers() {
                     <Paperclip className="w-4 h-4 text-[#C8A96B]" />
                     <span>
                       {uploadingDirectAttachment
-                        ? 'Uploading Attachment...'
+                        ? directAttachmentStatus || 'Uploading Attachment...'
                         : 'Attach Images & Documents'}
                     </span>
                     <input
@@ -2309,7 +2351,7 @@ export default function AdminCustomers() {
                   Attachments (Images &amp; Documents)
                 </label>
                 <span className="text-[11px] text-[#888B83]">
-                  {massAttachments.length}/5 files (Images, PDFs, Word, Excel, CSV, TXT, Max 10 MB each)
+                  {massAttachments.length}/5 files (Images auto-compressed &lt; 1 MB · Docs max 10 MB)
                 </span>
               </div>
 
@@ -2322,7 +2364,7 @@ export default function AdminCustomers() {
                   <Paperclip className="w-4 h-4 text-[#C8A96B]" />
                   <span>
                     {uploadingAttachment
-                      ? 'Uploading Attachment...'
+                      ? massAttachmentStatus || 'Uploading Attachment...'
                       : 'Attach Images & Documents'}
                   </span>
                   <input

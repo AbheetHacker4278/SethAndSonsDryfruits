@@ -177,6 +177,8 @@ function isImageMime(mime: string, name: string): boolean {
   );
 }
 
+const MAX_EMAIL_IMAGE_BYTES = 1_000_000; // Email image attachments must be strictly under 1 MB
+
 const broadcastDocUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB per file
@@ -4957,6 +4959,14 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       try {
         const mime = req.file.mimetype || 'application/octet-stream';
         const isImg = isImageMime(mime, req.file.originalname);
+        const byteSize = req.file.size || req.file.buffer.length;
+        if (isImg && byteSize >= MAX_EMAIL_IMAGE_BYTES) {
+          res.status(400).json({
+            error: `Image "${req.file.originalname || 'image'}" is ${(byteSize / 1_000_000).toFixed(2)} MB. Email images must be under 1 MB.`,
+            code: 'EMAIL_IMAGE_TOO_LARGE',
+          });
+          return;
+        }
         const uploaded = await mediaStorage.uploadBuffer({
           buffer: req.file.buffer,
           filename: req.file.originalname || 'attachment',
@@ -5110,6 +5120,14 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       for (const file of files) {
         const mime = file.mimetype || 'application/octet-stream';
         const isImg = isImageMime(mime, file.originalname);
+        const byteSize = file.size || file.buffer.length;
+        if (isImg && byteSize >= MAX_EMAIL_IMAGE_BYTES) {
+          res.status(400).json({
+            error: `Image "${file.originalname || 'image'}" is ${(byteSize / 1_000_000).toFixed(2)} MB. Email images must be under 1 MB.`,
+            code: 'EMAIL_IMAGE_TOO_LARGE',
+          });
+          return;
+        }
         const uploaded = await mediaStorage.uploadBuffer({
           buffer: file.buffer,
           filename: file.originalname || 'attachment',
@@ -5827,6 +5845,14 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       for (const file of files) {
         const mime = file.mimetype || 'application/octet-stream';
         const isImg = isImageMime(mime, file.originalname);
+        const byteSize = file.size || file.buffer.length;
+        if (isImg && byteSize >= MAX_EMAIL_IMAGE_BYTES) {
+          res.status(400).json({
+            error: `Image "${file.originalname || 'image'}" is ${(byteSize / 1_000_000).toFixed(2)} MB. Email images must be under 1 MB.`,
+            code: 'EMAIL_IMAGE_TOO_LARGE',
+          });
+          return;
+        }
         const uploaded = await mediaStorage.uploadBuffer({
           buffer: file.buffer,
           filename: file.originalname || 'attachment',
