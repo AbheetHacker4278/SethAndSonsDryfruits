@@ -6370,7 +6370,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         updatedAt: syncRes.syncedAt,
       };
 
-      if (profOk || retOk || anyPending || anyNotFound) {
+      if (profOk || retOk || anyNotFound) {
         setDoc.gstLastSyncedAt = syncRes.syncedAt;
       }
 
@@ -6433,6 +6433,10 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         profileResult: syncRes.profileResult,
         returnsResult: syncRes.returnsResult,
         rateHeaders: syncRes.rateHeaders,
+        pendingReason:
+          syncRes.profileResult?.pendingReason ||
+          syncRes.returnsResult?.pendingReason ||
+          null,
         message:
           statusLabel === 'synced'
             ? 'GST profile and return filings synced cleanly.'

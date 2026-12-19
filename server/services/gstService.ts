@@ -128,8 +128,8 @@ function getFriendlyErrorMessage(
   switch (code) {
     case 'DATA_NOT_READY':
       return retryAfterSeconds
-        ? `GST portal data is queued by Jamku and will be ready in ~${retryAfterSeconds}s. Retry after cooldown.`
-        : 'GST portal data is being fetched by Jamku. Please retry shortly.';
+        ? `This GSTIN is valid, and Jamku is still fetching its live record from the GST portal (~${retryAfterSeconds}s). No daily quota was deducted.`
+        : 'This GSTIN is valid, and Jamku is still fetching its live record from the GST portal. No daily quota was deducted.';
     case 'UNAUTHORIZED':
       return 'Invalid or missing RapidAPI subscription key for GST Return Status API.';
     case 'RAPIDAPI_NOT_SUBSCRIBED':
@@ -321,6 +321,19 @@ export async function syncSupplierGstFromJamku(
       403,
       'RAPIDAPI_NOT_SUBSCRIBED'
     );
+  }
+
+  // If Jamku hasn't cached this GSTIN yet (202 DATA_NOT_READY), skip the redundant /returns call
+  // so we don't double-hit RapidAPI while the worker is still pulling from the GST portal.
+  if (profileResult.pending) {
+    return {
+      validation,
+      configured: true,
+      syncedAt: new Date().toISOString(),
+      profileResult,
+      returnsResult: null,
+      rateHeaders: profileResult.headers,
+    };
   }
 
   const delayMs = options?.sequentialDelayMs ?? 1150;

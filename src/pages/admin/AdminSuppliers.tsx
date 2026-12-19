@@ -68,8 +68,12 @@ export default function AdminSuppliers() {
     type: 'ok' | 'warn' | 'err' | 'setup';
     text: string;
     retryAfterSeconds?: number | null;
+    exhaustedPending?: boolean;
   } | null>(null);
+  const [autoRetryCountdown, setAutoRetryCountdown] = useState<number | null>(null);
+  const [autoRetryAttempt, setAutoRetryAttempt] = useState(0);
   const [lookupLoading, setLookupLoading] = useState(false);
+  const MAX_AUTO_RETRIES = 3;
 
   const [form, setForm] = useState({
     supplierName: '',
@@ -235,15 +239,40 @@ export default function AdminSuppliers() {
     setGstModalSupplier(supplier);
     setGstModalTab('profile');
     setGstModalNotice(null);
+    setAutoRetryCountdown(null);
+    setAutoRetryAttempt(0);
   };
 
-  const handleSyncSupplierGst = async (supplier: any) => {
+  useEffect(() => {
+    if (!gstModalSupplier) {
+      setAutoRetryCountdown(null);
+      setAutoRetryAttempt(0);
+      return;
+    }
+    if (autoRetryCountdown === null) return;
+    if (autoRetryCountdown <= 0) {
+      setAutoRetryCountdown(null);
+      void handleSyncSupplierGst(gstModalSupplier, autoRetryAttempt);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setAutoRetryCountdown(prev => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRetryCountdown, gstModalSupplier]);
+
+  const handleSyncSupplierGst = async (supplier: any, attemptNumber = 0) => {
     if (!supplier?.gstin?.trim()) {
       setGstModalNotice({
         type: 'err',
         text: 'Add a 15-character GSTIN to this supplier first before syncing.',
       });
       return;
+    }
+    if (attemptNumber === 0) {
+      setAutoRetryCountdown(null);
+      setAutoRetryAttempt(0);
     }
     setGstSyncingId(supplier.id);
     setGstModalNotice(null);
@@ -263,28 +292,54 @@ export default function AdminSuppliers() {
 
       const anyPending = Boolean(res.profileResult?.pending || res.returnsResult?.pending);
       if (anyPending) {
-        const waitSec =
-          res.profileResult?.retryAfterSeconds || res.returnsResult?.retryAfterSeconds || null;
-        setGstModalNotice({
-          type: 'warn',
-          text:
-            res.profileResult?.message ||
-            res.returnsResult?.message ||
-            'GST portal data is queued and will be ready shortly.',
-          retryAfterSeconds: waitSec,
-        });
+        const waitSec = Math.max(
+          5,
+          Math.min(
+            30,
+            res.profileResult?.retryAfterSeconds || res.returnsResult?.retryAfterSeconds || 10
+          )
+        );
+        if (attemptNumber < MAX_AUTO_RETRIES) {
+          const nextAttempt = attemptNumber + 1;
+          setAutoRetryAttempt(nextAttempt);
+          setAutoRetryCountdown(waitSec);
+          setGstModalNotice({
+            type: 'warn',
+            text:
+              res.profileResult?.message ||
+              res.returnsResult?.message ||
+              'This GSTIN is valid, and Jamku is still fetching its live record from the GST portal.',
+            retryAfterSeconds: waitSec,
+            exhaustedPending: false,
+          });
+        } else {
+          setAutoRetryCountdown(null);
+          setAutoRetryAttempt(0);
+          setGstModalNotice({
+            type: 'warn',
+            text: `${supplier.gstin} is valid, but Jamku's backend still hasn't received the record from the Indian GST portal after ${MAX_AUTO_RETRIES} automatic checks (202 DATA_NOT_READY). No daily quota was deducted.`,
+            retryAfterSeconds: null,
+            exhaustedPending: true,
+          });
+        }
       } else if (res.profileResult?.ok || res.returnsResult?.ok) {
+        setAutoRetryCountdown(null);
+        setAutoRetryAttempt(0);
         setGstModalNotice({
           type: 'ok',
           text: res.message || 'GST profile and return filings synced cleanly.',
         });
       } else {
+        setAutoRetryCountdown(null);
+        setAutoRetryAttempt(0);
         setGstModalNotice({
           type: 'err',
           text: res.message || 'Unable to sync GST details.',
         });
       }
     } catch (err) {
+      setAutoRetryCountdown(null);
+      setAutoRetryAttempt(0);
       if (
         err instanceof ApiError &&
         (err.code === 'GST_API_KEY_MISSING' || err.code === 'RAPIDAPI_NOT_SUBSCRIBED')
@@ -800,11 +855,52 @@ export default function AdminSuppliers() {
                           </li>
                         </ol>
                       )}
-                      {gstModalNotice.retryAfterSeconds && (
-                        <div className="text-[11px]">
-                          Recommended retry wait: <strong>{gstModalNotice.retryAfterSeconds}s</strong>
+                      {autoRetryCountdown !== null && (
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] pt-0.5">
+                          <span>
+                            Auto-checking again in <strong>{autoRetryCountdown}s</strong> (attempt{' '}
+                            {autoRetryAttempt}/{MAX_AUTO_RETRIES})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAutoRetryCountdown(null);
+                              setAutoRetryAttempt(0);
+                            }}
+                            className="underline font-semibold cursor-pointer hover:text-amber-700"
+                          >
+                            Stop Auto-Retry
+                          </button>
                         </div>
                       )}
+                      {gstModalNotice.exhaustedPending && (
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] pt-1">
+                          <a
+                            href="https://services.gst.gov.in/services/searchtp"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 underline font-semibold text-amber-900 hover:text-[#183D32]"
+                          >
+                            <span>Verify directly on Official GST Portal</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void handleSyncSupplierGst(gstModalSupplier, 0)}
+                            className="underline font-semibold text-[#183D32] cursor-pointer"
+                          >
+                            Check Again Now
+                          </button>
+                        </div>
+                      )}
+                      {!autoRetryCountdown &&
+                        !gstModalNotice.exhaustedPending &&
+                        gstModalNotice.retryAfterSeconds && (
+                          <div className="text-[11px]">
+                            Recommended retry wait:{' '}
+                            <strong>{gstModalNotice.retryAfterSeconds}s</strong>
+                          </div>
+                        )}
                     </div>
                   </div>
                 </div>

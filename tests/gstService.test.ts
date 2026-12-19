@@ -164,6 +164,34 @@ describe('Supplier GST API v2 Integration & Validation', () => {
       statusCode: 403,
       code: 'RAPIDAPI_NOT_SUBSCRIBED',
     });
+
+    // When /profile returns 202 DATA_NOT_READY, skip redundant /returns call
+    let pendingCalls = 0;
+    const pendingFetch: typeof fetch = async () => {
+      pendingCalls += 1;
+      return new Response(
+        JSON.stringify({
+          success: false,
+          data: null,
+          message: 'Data is not ready yet.',
+          error: { code: 'DATA_NOT_READY', details: { retryAfterSeconds: 10, reason: 'active' } },
+        }),
+        {
+          status: 202,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '10' },
+        }
+      );
+    };
+
+    const pendingRes = await syncSupplierGstFromJamku('10NLMPS0274J1ZP', cfg, {
+      fetchImpl: pendingFetch,
+      sequentialDelayMs: 10,
+    });
+    expect(pendingCalls).toBe(1);
+    expect(pendingRes.profileResult?.pending).toBe(true);
+    expect(pendingRes.returnsResult).toBeNull();
+    expect(pendingRes.profileResult?.retryAfterSeconds).toBe(10);
+    expect(pendingRes.profileResult?.message).toContain('No daily quota was deducted');
   });
 
   describe('Admin Supplier GST routes & RBAC', () => {
