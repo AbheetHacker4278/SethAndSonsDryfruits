@@ -11,7 +11,7 @@ services:
         destination: /index.html
     envVars:
       - key: VITE_API_URL
-        value: https://sethandsonsdryfruits.onrender.com
+        value: https://sethandsonsdryfruits.store
 
   # 2. Backend API Web Service (Node.js + Express + MongoDB)
   - type: web
@@ -33,9 +33,13 @@ services:
       - key: COOKIE_SECRET
         generateValue: true
       - key: APP_URL
-        value: https://sethandsonsdryfruits.onrender.com
+        value: https://sethandsonsdryfruits.store
       - key: ADMIN_URL
-        value: https://sethandsonsdryfruits.onrender.com
+        value: https://sethandsonsdryfruits.store
+      - key: GOOGLE_REDIRECT_URI
+        value: https://sethandsonsdryfruits.store/api/auth/google/callback
+      - key: CANVA_REDIRECT_URI
+        value: https://sethandsonsdryfruits.store/api/admin/canva/callback
       - key: EMAIL_FROM
         value: admin.sethandsonsdryfruits@gmail.com
       - key: EMAIL_FROM_NAME
