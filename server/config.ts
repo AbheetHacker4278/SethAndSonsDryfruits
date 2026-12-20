@@ -98,7 +98,7 @@ export function loadConfig(): AppConfig {
     if (rawAppUrl && !rawAppUrl.includes('localhost') && !rawAppUrl.includes('127.0.0.1')) {
       appUrl = rawAppUrl;
     } else {
-      appUrl = renderExternalUrl || vercelUrl || 'https://sethandsonsdryfruits.store';
+      appUrl = renderExternalUrl || vercelUrl || 'https://www.sethandsonsdryfruits.store';
     }
   } else {
     appUrl = rawAppUrl || 'http://localhost:3000';
