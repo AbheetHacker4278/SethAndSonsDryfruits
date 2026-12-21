@@ -736,6 +736,18 @@ export async function fetchPublishedProducts(): Promise<CatalogProduct[]> {
   return data.products;
 }
 
+export interface TopSellingProductsPayload {
+  productIds: string[];
+  source: 'all_time_orders' | 'catalog_fallback';
+  updatedAt: string;
+}
+
+export async function fetchTopSellingProductIds(limit = 3): Promise<TopSellingProductsPayload> {
+  return apiRequest<TopSellingProductsPayload>(
+    `/api/products/top-selling?limit=${encodeURIComponent(String(limit))}`
+  );
+}
+
 export async function fetchPublicCategories(): Promise<PublicCategory[]> {
   const data = await apiRequest<{ categories: PublicCategory[] }>('/api/categories');
   return data.categories || [];

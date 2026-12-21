@@ -1,10 +1,11 @@
-import { useEffect, useRef, useMemo } from 'react';
+import { useEffect, useRef, useMemo, useState } from 'react';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { Sparkles, ArrowRight } from 'lucide-react';
 import HollowGlowHeading from './HollowGlowHeading';
-import { PRODUCTS, GUEST_HIDDEN_PRODUCT_IDS } from '../data/products';
+import { PRODUCTS, type CatalogProduct } from '../data/products';
 import { useAuth } from '../context/AuthContext';
+import { fetchTopSellingProductIds } from '../services/api';
 import { formatINR } from '../utils/priceCalculator';
 
 // Register GSAP plugins
@@ -93,55 +94,69 @@ export default function ParallaxSection({ onRequestPurchase }: ParallaxSectionPr
     };
   }, []);
 
-  const { products, user } = useAuth();
+  const { products } = useAuth();
+  const [topProductIds, setTopProductIds] = useState<string[]>([]);
+  const [hasLiveRanking, setHasLiveRanking] = useState(false);
 
-  const featured = useMemo(() => {
+  useEffect(() => {
+    let active = true;
+    fetchTopSellingProductIds(3)
+      .then(res => {
+        if (!active) return;
+        const ids = Array.isArray(res?.productIds) ? res.productIds.filter(Boolean) : [];
+        setTopProductIds(ids);
+        setHasLiveRanking(res?.source === 'all_time_orders' && ids.length > 0);
+      })
+      .catch(() => {
+        // Silently retain published catalog fallback if endpoint is temporarily unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, [products.length]);
+
+  // Rank order: rankIdx 0 = #1 Highest Performing All-Time, 1 = #2, 2 = #3
+  const rankedTopProducts = useMemo<Array<{ product: CatalogProduct; rank: 1 | 2 | 3 }>>(() => {
     const catalog = products && products.length > 0 ? products : PRODUCTS;
     const published = catalog.filter(p => !p.status || p.status === 'published');
-    const sorted = [...published].sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
+    const byId = new Map(published.map(p => [p.id, p]));
 
-    // 1st Product: Walnut with highest selling price
-    const highestWalnut =
-      [...published]
-        .filter(p => {
-          const n = (p.name || '').toLowerCase();
-          const c = (p.category || '').toLowerCase();
-          const id = (p.id || '').toLowerCase();
-          return (
-            (n.includes('walnut') || n.includes('akhrot') || c.includes('walnut') || id.includes('akhrot') || id.includes('walnut')) &&
-            !n.includes('cracker') &&
-            !n.includes('oil')
-          );
-        })
-        .sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0))[0] ||
-      catalog.find(p => p.id === 'akhrot-7star-kernels') ||
-      sorted[1] ||
-      sorted[0];
+    const picked: CatalogProduct[] = [];
+    const seen = new Set<string>();
 
-    // 3rd Product: Cashew with highest selling price
-    const highestCashew =
-      [...published]
-        .filter(p => {
-          const n = (p.name || '').toLowerCase();
-          const c = (p.category || '').toLowerCase();
-          const id = (p.id || '').toLowerCase();
-          return (
-            n.includes('cashew') || n.includes('kaju') || c.includes('cashew') || id.includes('kaju') || id.includes('cashew')
-          );
-        })
-        .sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0))[0] ||
-      catalog.find(p => p.id === 'kaju-super-jumbo') ||
-      sorted[2] ||
-      sorted[0];
+    for (const id of topProductIds) {
+      const match = byId.get(id);
+      if (match && !seen.has(match.id)) {
+        seen.add(match.id);
+        picked.push(match);
+        if (picked.length >= 3) break;
+      }
+    }
 
-    // Center Product: Overall highest selling price product from catalog (distinct from walnut and cashew)
-    const centerProduct = sorted.find(p => p.id !== highestWalnut?.id && p.id !== highestCashew?.id) || sorted[0];
+    // Only fill missing slots if fewer than 3 products have recorded orders yet
+    if (picked.length < 3) {
+      const fallback = [...published].sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
+      for (const candidate of fallback) {
+        if (!seen.has(candidate.id)) {
+          seen.add(candidate.id);
+          picked.push(candidate);
+          if (picked.length >= 3) break;
+        }
+      }
+    }
 
-    // Order: 1st = Walnut, 2nd (Center) = Top Selling Product, 3rd = Cashew
-    const list = [highestWalnut, centerProduct, highestCashew].filter(Boolean);
-    if (list.length >= 3) return list;
-    return sorted.slice(0, 3);
-  }, [products]);
+    return picked.slice(0, 3).map((product, idx) => ({
+      product,
+      rank: (idx + 1) as 1 | 2 | 3,
+    }));
+  }, [products, topProductIds]);
+
+  // Desktop podium order: left = #2, center (elevated) = #1, right = #3
+  // Mobile stacks naturally in #1 -> #2 -> #3 order via CSS flex/grid order classes
+  const featuredSlots = useMemo(() => {
+    if (rankedTopProducts.length < 3) return rankedTopProducts;
+    return [rankedTopProducts[1], rankedTopProducts[0], rankedTopProducts[2]];
+  }, [rankedTopProducts]);
 
   return (
     <section
@@ -177,12 +192,21 @@ export default function ParallaxSection({ onRequestPurchase }: ParallaxSectionPr
           </p>
         </div>
 
-        {/* 3 Floating Parallax Cards with staggered architectural museum depth */}
+        {/* 3 Floating Parallax Cards with staggered architectural museum depth (Podium: #2 • #1 • #3) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-10 pt-4 pb-8 sm:pt-8 sm:pb-12">
-          {featured.map((prod, cardIdx) => {
+          {featuredSlots.map(({ product: prod, rank }, cardIdx) => {
             const cardRef = cardIdx === 0 ? card1Ref : cardIdx === 1 ? card2Ref : card3Ref;
-            const isCenter = cardIdx === 1;
-            const lotNumber = `0${cardIdx + 1}`;
+            const isCenter = rank === 1;
+            const orderClass =
+              rank === 1 ? 'order-1 md:order-2' : rank === 2 ? 'order-2 md:order-1' : 'order-3 md:order-3';
+            const badgeText =
+              rank === 1
+                ? hasLiveRanking
+                  ? '#1 Best Seller'
+                  : 'Rare Reserve'
+                : hasLiveRanking
+                ? `#${rank} Top Seller`
+                : `Top 0${rank}`;
             const imgUrl =
               prod.image.startsWith('/assets/') && prod.image.endsWith('.jpg')
                 ? prod.image.replace('.jpg', '.webp')
@@ -192,21 +216,25 @@ export default function ParallaxSection({ onRequestPurchase }: ParallaxSectionPr
               <div
                 key={prod.id}
                 ref={cardRef}
-                className={`rh-luxury-card rh-bracket-frame relative rounded-xl overflow-hidden shadow-2xl group will-change-transform ${
+                className={`${orderClass} rh-luxury-card rh-bracket-frame relative rounded-xl overflow-hidden shadow-2xl group will-change-transform ${
                   isCenter
                     ? 'bg-[#1c120c] border border-[#dfc471]/60 md:-translate-y-6'
                     : 'bg-[#150d09]/90 border border-[#38281d] hover:border-[#dfc471]/45'
                 }`}
               >
                 <div className="absolute top-3.5 left-3.5 z-10 px-2.5 py-0.5 bg-[#0d0805]/80 border border-[#dfc471]/35 text-[10px] font-mono tracking-[0.18em] text-[#dfc471] uppercase backdrop-blur-xs">
-                  Lot {lotNumber}
+                  {hasLiveRanking ? `Rank #${rank}` : `Lot 0${rank}`}
                 </div>
 
-                {isCenter && (
-                  <div className="absolute top-3.5 right-3.5 z-10 px-3 py-1 rounded-full bg-[#dfc471] text-[#0d0805] text-[10px] font-mono font-bold uppercase tracking-wider shadow-md">
-                    Rare Reserve
-                  </div>
-                )}
+                <div
+                  className={`absolute top-3.5 right-3.5 z-10 px-3 py-1 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider shadow-md ${
+                    isCenter
+                      ? 'bg-[#dfc471] text-[#0d0805]'
+                      : 'bg-[#0d0805]/80 border border-[#dfc471]/40 text-[#dfc471] backdrop-blur-xs'
+                  }`}
+                >
+                  {badgeText}
+                </div>
 
                 <div className={`aspect-[4/3] w-full overflow-hidden relative ${isCenter ? 'bg-[#251a13]' : 'bg-[#1c120c]'}`}>
                   <img

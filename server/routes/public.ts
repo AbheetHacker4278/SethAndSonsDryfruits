@@ -468,6 +468,92 @@ export function createPublicRouter(
     res.json({ products });
   });
 
+  // Public-safe dynamic All-Time Highest Performing Products endpoint.
+  // Exposes ONLY ranked published product IDs — never revenue, costs, margins, or order data.
+  router.get('/products/top-selling', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
+    const rawLimit = Number.parseInt(String(req.query.limit ?? '3'), 10);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(10, rawLimit)) : 3;
+    const cacheKey = `public:top_selling_products:${limit}`;
+
+    if (config.nodeEnv !== 'test') {
+      const cached = await cache.get<{
+        productIds: string[];
+        source: 'all_time_orders' | 'catalog_fallback';
+        updatedAt: string;
+      }>(cacheKey);
+      if (cached) {
+        res.json(cached);
+        return;
+      }
+    }
+
+    const [activeOrders, publishedProducts] = await Promise.all([
+      db.models.Order.find(
+        { status: { $nin: ['cancelled', 'returned'] } },
+        { id: 1, _id: 0 }
+      ).lean<Array<{ id: string }>>(),
+      db.models.Product.find(
+        { status: 'published' },
+        { id: 1, _id: 0 }
+      ).lean<Array<{ id: string }>>(),
+    ]);
+
+    const publishedIds = new Set(publishedProducts.map(p => String(p.id)));
+    const orderIds = activeOrders.map(o => String(o.id));
+
+    const statsByProduct = new Map<
+      string,
+      { productId: string; revenue: number; units: number; orderIds: Set<string> }
+    >();
+
+    if (orderIds.length > 0 && publishedIds.size > 0) {
+      const orderItems = await db.models.OrderItem.find(
+        { orderId: { $in: orderIds } },
+        { orderId: 1, productId: 1, quantity: 1, subtotal: 1, _id: 0 }
+      ).lean<
+        Array<{ orderId: string; productId: string; quantity?: number; subtotal?: number }>
+      >();
+
+      for (const item of orderItems) {
+        const pid = String(item.productId || '');
+        if (!pid || !publishedIds.has(pid)) continue;
+        const entry = statsByProduct.get(pid) || {
+          productId: pid,
+          revenue: 0,
+          units: 0,
+          orderIds: new Set<string>(),
+        };
+        entry.revenue += Number(item.subtotal || 0);
+        entry.units += Number(item.quantity || 0);
+        if (item.orderId) entry.orderIds.add(String(item.orderId));
+        statsByProduct.set(pid, entry);
+      }
+    }
+
+    const rankedIds = Array.from(statsByProduct.values())
+      .sort(
+        (a, b) =>
+          b.revenue - a.revenue ||
+          b.units - a.units ||
+          b.orderIds.size - a.orderIds.size
+      )
+      .slice(0, limit)
+      .map(entry => entry.productId);
+
+    const payload = {
+      productIds: rankedIds,
+      source: rankedIds.length > 0 ? ('all_time_orders' as const) : ('catalog_fallback' as const),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (config.nodeEnv !== 'test') {
+      await cache.set(cacheKey, payload, 10);
+    }
+
+    res.json(payload);
+  });
+
   router.post('/coupons/validate', async (req, res) => {
     const code = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
     const subtotal = Number(req.body?.subtotal || 0);
