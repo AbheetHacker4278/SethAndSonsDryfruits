@@ -215,5 +215,22 @@ describe('Server Canva Save 1.5 MB Limit Guard', () => {
       .send({ imageDataUrl: compressedUrl });
     expect(okRes.status).toBe(200);
     expect(okRes.body.imageUrl).toContain('comp_saved.webp');
+
+    // Direct upload without Canva works & persists directly onto the product
+    const directRes = await agent
+      .post(`/api/admin/erp/products/${encodeURIComponent(targetProd.id)}/upload-image`)
+      .set('x-csrf-token', csrf)
+      .set('x-portal-scope', 'admin')
+      .attach('image', compressedBuf, { filename: 'direct-pista.webp', contentType: 'image/webp' });
+    expect(directRes.status).toBe(200);
+    expect(directRes.body.imageUrl).toContain('comp_saved.webp');
+    expect(directRes.body.product.image).toBe(directRes.body.imageUrl);
+
+    const modalSrc = readFileSync(
+      resolve(process.cwd(), 'src/components/admin/CanvaRedesignModal.tsx'),
+      'utf8'
+    );
+    expect(modalSrc).toContain('Direct Upload (No Canva)');
+    expect(modalSrc).toContain('/upload-image');
   }, 25_000);
 });

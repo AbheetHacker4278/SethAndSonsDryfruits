@@ -15,7 +15,9 @@ import {
 } from 'lucide-react';
 import { apiRequest, ApiError, apiUpload } from '../../services/api';
 import {
+  blobToDataUrl,
   compressCanvaImageDataUrl,
+  dataUrlToBlob,
   formatBytesCompact,
   MAX_CANVA_COMPRESSED_BYTES,
   type CompressedCanvaImageResult,
@@ -89,6 +91,7 @@ export default function CanvaRedesignModal({
   const [statusLoading, setStatusLoading] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [activeMode, setActiveMode] = useState<'canva' | 'direct'>('canva');
 
   const [prompt, setPrompt] = useState('');
   const [aspectRatio, setAspectRatio] = useState<'square' | 'landscape' | 'portrait'>('square');
@@ -96,6 +99,15 @@ export default function CanvaRedesignModal({
   const [uploadedSourcePreview, setUploadedSourcePreview] = useState<string | null>(null);
   const [referenceFile, setReferenceFile] = useState<File | null>(null);
   const [referencePreview, setReferencePreview] = useState<string | null>(null);
+
+  const [directFileName, setDirectFileName] = useState<string | null>(null);
+  const [directPreview, setDirectPreview] = useState<{
+    previewDataUrl: string;
+    mimeType: string;
+    width: number | null;
+    height: number | null;
+    compression: CompressedCanvaImageResult;
+  } | null>(null);
 
   const [generating, setGenerating] = useState(false);
   const [compressing, setCompressing] = useState(false);
@@ -117,8 +129,11 @@ export default function CanvaRedesignModal({
 
   useEffect(() => {
     if (!open) return;
+    setActiveMode('canva');
     setErrorMsg(null);
     setGenerated(null);
+    setDirectPreview(null);
+    setDirectFileName(null);
     setCompressing(false);
     setUploadedSourceFile(null);
     setReferenceFile(null);
@@ -197,6 +212,42 @@ export default function CanvaRedesignModal({
     e.target.value = '';
   };
 
+  const handleDirectImageSelect = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setErrorMsg('Please choose a PNG, JPEG, or WebP product image.');
+      return;
+    }
+
+    setErrorMsg(null);
+    setDirectPreview(null);
+    setDirectFileName(file.name);
+    setCompressing(true);
+    try {
+      const rawDataUrl = await blobToDataUrl(file);
+      const compressed = await compressCanvaImageDataUrl(rawDataUrl);
+      setDirectPreview({
+        previewDataUrl: compressed.dataUrl,
+        mimeType: compressed.mimeType,
+        width: compressed.width,
+        height: compressed.height,
+        compression: compressed,
+      });
+    } catch (err) {
+      setDirectFileName(null);
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not process the selected image. Please try another photo.'
+      );
+    } finally {
+      setCompressing(false);
+    }
+  };
+
   const handleGenerateRedesign = async (e: FormEvent) => {
     e.preventDefault();
     if (!prompt.trim()) {
@@ -250,7 +301,51 @@ export default function CanvaRedesignModal({
   };
 
   const handleSaveNewImage = async () => {
-    if (!generated || compressing) return;
+    if (compressing) return;
+
+    if (activeMode === 'direct') {
+      if (!directPreview) return;
+      if (directPreview.compression.compressedBytes >= MAX_CANVA_COMPRESSED_BYTES) {
+        setErrorMsg('Compressed image must remain strictly under 1.5 MB before saving.');
+        return;
+      }
+      setSaving(true);
+      setErrorMsg(null);
+      try {
+        const { blob, mimeType } = dataUrlToBlob(directPreview.previewDataUrl);
+        const ext = mimeType.includes('png') ? 'png' : mimeType.includes('jpeg') ? 'jpg' : 'webp';
+        const baseName = (directFileName || productName || 'product-image')
+          .replace(/\.[^.]+$/, '')
+          .replace(/[^a-zA-Z0-9_-]+/g, '-')
+          .slice(0, 60) || 'product-image';
+        const uploadFile = new File([blob], `${baseName}.${ext}`, { type: mimeType });
+        const fd = new FormData();
+        fd.append('image', uploadFile);
+
+        if (productId) {
+          const res = await apiUpload<{ imageUrl: string; product: any }>(
+            `/api/admin/erp/products/${encodeURIComponent(productId)}/upload-image`,
+            fd
+          );
+          await onSaved({ imageUrl: res.imageUrl, product: res.product });
+        } else {
+          const res = await apiUpload<{ imageUrl: string }>('/api/admin/products/upload-image', fd);
+          await onSaved({ imageUrl: res.imageUrl });
+        }
+        onClose();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof ApiError
+            ? err.message
+            : 'Could not upload product image. Please try again.'
+        );
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    if (!generated) return;
     const compressedDataUrl = generated.compression?.dataUrl || generated.previewDataUrl;
     if (
       generated.compression &&
@@ -298,22 +393,59 @@ export default function CanvaRedesignModal({
     }
   };
 
-  const activeSourcePreview = uploadedSourcePreview || existingImageUrl;
+  const activeSourcePreview = activeMode === 'direct' ? existingImageUrl : uploadedSourcePreview || existingImageUrl;
+  const activePreview = activeMode === 'direct' ? directPreview : generated;
+  const canSaveActive = activeMode === 'direct' ? Boolean(directPreview) : Boolean(generated);
 
   return (
     <AdminModal
       open={open}
       onClose={onClose}
-      title="Redesign Product Image with Canva"
+      title={activeMode === 'direct' ? 'Upload Product Image' : 'Redesign Product Image with Canva'}
       subtitle={
         productName
-          ? `Canva AI Craft Studio • ${productName}`
-          : 'Upload or use an existing product photo and redesign it with Canva.'
+          ? `${activeMode === 'direct' ? 'Direct Upload Studio' : 'Canva AI Craft Studio'} • ${productName}`
+          : 'Directly upload a product photo or redesign it with Canva.'
       }
       maxWidth="max-w-4xl"
     >
       <div className="space-y-4 text-xs">
-        {/* Canva Connection Status Bar */}
+        {/* Mode Switcher: Direct Upload vs Canva Redesign */}
+        <div className="flex items-center gap-2 p-1 rounded-2xl bg-[#F4F1EA] border border-[#E9E4D9]">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveMode('direct');
+              setErrorMsg(null);
+            }}
+            className={`flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl font-semibold text-xs cursor-pointer transition-colors ${
+              activeMode === 'direct'
+                ? 'bg-[#183D32] text-white shadow-xs'
+                : 'text-[#5C6058] hover:text-[#183D32]'
+            }`}
+          >
+            <Upload className="w-3.5 h-3.5 text-[#C8A96B]" />
+            <span>Direct Upload (No Canva)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveMode('canva');
+              setErrorMsg(null);
+            }}
+            className={`flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl font-semibold text-xs cursor-pointer transition-colors ${
+              activeMode === 'canva'
+                ? 'bg-[#183D32] text-white shadow-xs'
+                : 'text-[#5C6058] hover:text-[#183D32]'
+            }`}
+          >
+            <Wand2 className="w-3.5 h-3.5 text-[#C8A96B]" />
+            <span>Redesign with Canva</span>
+          </button>
+        </div>
+
+        {/* Canva Connection Status Bar (only shown in Canva tab) */}
+        {activeMode === 'canva' && (
         <div className="p-3.5 rounded-2xl bg-[#F8F6F0] border border-[#E9E4D9] flex flex-wrap items-center justify-between gap-3">
           {statusLoading ? (
             <span className="text-[#5C6058] flex items-center gap-2">
@@ -388,6 +520,7 @@ export default function CanvaRedesignModal({
             </>
           )}
         </div>
+        )}
 
         {errorMsg && (
           <div className="p-3 rounded-xl bg-[#FCECEB] border border-[#F2C3BE] text-[#9B372D] flex items-start gap-2">
@@ -397,7 +530,69 @@ export default function CanvaRedesignModal({
         )}
 
         <form onSubmit={handleGenerateRedesign} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left: Prompt, Upload Overrides & Generate Controls */}
+          {/* Left: Direct Upload OR Canva Prompt Controls */}
+          {activeMode === 'direct' ? (
+            <div className="lg:col-span-7 space-y-4">
+              <div className="p-5 rounded-2xl bg-[#FDFBF7] border border-[#E9E4D9] space-y-4">
+                <div className="space-y-1">
+                  <h3 className="font-semibold text-sm text-[#183D32]">
+                    Upload Your Own Product Photo
+                  </h3>
+                  <p className="text-[11px] text-[#5C6058] leading-relaxed">
+                    Skip Canva and directly upload a finished PNG, JPEG, or WebP photo. It is automatically compressed under <strong>1.5 MB</strong>, saved permanently to cloud storage, and persists across future deployments.
+                  </p>
+                </div>
+
+                <label className="flex flex-col items-center justify-center gap-2.5 px-5 py-9 rounded-2xl border-2 border-dashed border-[#C8A96B]/80 bg-[#F8F6F0] hover:bg-[#F3EFE6] text-center cursor-pointer transition-colors">
+                  <span className="w-11 h-11 rounded-2xl bg-white border border-[#E9E4D9] flex items-center justify-center shadow-2xs">
+                    {compressing ? (
+                      <RefreshCw className="w-5 h-5 animate-spin text-[#183D32]" />
+                    ) : (
+                      <Upload className="w-5 h-5 text-[#183D32]" />
+                    )}
+                  </span>
+                  <div className="space-y-0.5">
+                    <div className="font-semibold text-[#183D32] text-xs">
+                      {compressing
+                        ? 'Auto-compressing image under 1.5 MB...'
+                        : directFileName
+                        ? `Selected: ${directFileName} (click to replace)`
+                        : 'Click to Choose Product Image'}
+                    </div>
+                    <div className="text-[11px] text-[#70746B]">
+                      PNG, JPEG, or WebP • Automatically optimized for storefront speed
+                    </div>
+                  </div>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={compressing || saving}
+                    className="hidden"
+                    onChange={e => void handleDirectImageSelect(e)}
+                  />
+                </label>
+
+                {directPreview && !compressing && (
+                  <div className="p-3 rounded-xl bg-[#E7F3EE]/70 border border-[#B7DEC9] flex items-center justify-between gap-2 text-[11px] text-[#183D32]">
+                    <span className="flex items-center gap-1.5 font-semibold">
+                      <CheckCircle2 className="w-4 h-4 text-[#245746] shrink-0" />
+                      Ready to publish to storefront
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDirectPreview(null);
+                        setDirectFileName(null);
+                      }}
+                      className="text-[#8F352B] font-semibold hover:underline cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
           <div className="lg:col-span-7 space-y-4">
             {/* Source Image Selector / Upload */}
             <div className="p-3.5 rounded-2xl bg-[#FDFBF7] border border-[#E9E4D9] space-y-2.5">
@@ -514,8 +709,9 @@ export default function CanvaRedesignModal({
               </button>
             </div>
           </div>
+          )}
 
-          {/* Right: Before vs New Canva Preview & Save Action */}
+          {/* Right: Before vs New Preview & Save Action */}
           <div className="lg:col-span-5 flex flex-col justify-between gap-3 p-4 rounded-2xl bg-[#F8F6F0] border border-[#E9E4D9]">
             <div className="grid grid-cols-2 lg:grid-cols-1 gap-3">
               <div>
@@ -538,11 +734,11 @@ export default function CanvaRedesignModal({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[#183D32]">
-                    New Canva Redesign Preview
+                    {activeMode === 'direct' ? 'New Uploaded Image Preview' : 'New Canva Redesign Preview'}
                   </span>
-                  {generated?.width && generated?.height && (
+                  {activePreview?.width && activePreview?.height && (
                     <span className="text-[10px] font-mono text-[#70746B]">
-                      {generated.width}×{generated.height}
+                      {activePreview.width}×{activePreview.height}
                     </span>
                   )}
                 </div>
@@ -561,34 +757,40 @@ export default function CanvaRedesignModal({
                         Auto-compressing under 1.5 MB with Compressor.js...
                       </p>
                     </div>
-                  ) : generated ? (
+                  ) : activePreview ? (
                     <img
-                      src={generated.previewDataUrl || generated.canvaImageUrl}
-                      alt="Redesigned product preview"
+                      src={activePreview.previewDataUrl}
+                      alt={activeMode === 'direct' ? 'Uploaded product preview' : 'Redesigned product preview'}
                       className="w-full h-full object-cover"
                     />
                   ) : (
                     <div className="text-center px-4 space-y-1">
-                      <Sparkles className="w-5 h-5 text-[#C8A96B] mx-auto" />
+                      {activeMode === 'direct' ? (
+                        <Upload className="w-5 h-5 text-[#C8A96B] mx-auto" />
+                      ) : (
+                        <Sparkles className="w-5 h-5 text-[#C8A96B] mx-auto" />
+                      )}
                       <p className="text-[11px] text-[#70746B]">
-                        Click &ldquo;Generate Redesign with Canva&rdquo; to preview the compressed image here.
+                        {activeMode === 'direct'
+                          ? 'Choose a product photo on the left to preview the compressed image here.'
+                          : 'Click "Generate Redesign with Canva" to preview the compressed image here.'}
                       </p>
                     </div>
                   )}
                 </div>
 
-                {generated?.compression && !compressing && (
+                {activePreview?.compression && !compressing && (
                   <div className="mt-2.5 p-2.5 rounded-xl bg-white border border-[#B7DEC9] flex flex-wrap items-center justify-between gap-2 text-[11px]">
                     <div className="flex items-center gap-1.5 text-[#183D32] font-semibold">
                       <CheckCircle2 className="w-3.5 h-3.5 text-[#245746] shrink-0" />
                       <span>
                         Compressed:{' '}
-                        {formatBytesCompact(generated.compression.compressedBytes)}
+                        {formatBytesCompact(activePreview.compression.compressedBytes)}
                       </span>
                       <span className="text-[10px] font-normal text-[#5C6058]">
-                        (from {formatBytesCompact(generated.compression.originalBytes)}
-                        {generated.compression.savedPercent > 0
-                          ? `, -${generated.compression.savedPercent}%`
+                        (from {formatBytesCompact(activePreview.compression.originalBytes)}
+                        {activePreview.compression.savedPercent > 0
+                          ? `, -${activePreview.compression.savedPercent}%`
                           : ''}
                         )
                       </span>
@@ -611,7 +813,7 @@ export default function CanvaRedesignModal({
               </button>
               <button
                 type="button"
-                disabled={!generated || compressing || saving}
+                disabled={!canSaveActive || compressing || saving}
                 onClick={handleSaveNewImage}
                 className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer shadow-sm disabled:opacity-40"
               >

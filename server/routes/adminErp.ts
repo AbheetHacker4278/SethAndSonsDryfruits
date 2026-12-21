@@ -1902,6 +1902,72 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     }
   );
 
+  router.post(
+    '/erp/products/:id/upload-image',
+    requirePermission('products'),
+    productImgUpload.single('image'),
+    async (req, res) => {
+      if (!req.file) {
+        res.status(400).json({ error: 'Please upload a PNG, JPEG, or WEBP image.' });
+        return;
+      }
+      const prod = await db.models.Product.findOne({ id: req.params.id }).lean();
+      if (!prod) {
+        res.status(404).json({ error: 'Product not found.' });
+        return;
+      }
+      try {
+        const uploaded = await mediaStorage.uploadBuffer({
+          buffer: req.file.buffer,
+          filename: req.file.originalname || `${prod.sku || prod.id}.webp`,
+          folder: 'products',
+          mimeType: req.file.mimetype,
+          resourceType: 'image',
+        });
+        const newImageUrl = uploaded.url;
+        const existingImages = Array.isArray(prod.images)
+          ? prod.images.filter((url: unknown) => typeof url === 'string' && url !== prod.image)
+          : [];
+        const existingGallery = Array.isArray(prod.gallery)
+          ? prod.gallery.filter((url: unknown) => typeof url === 'string' && url !== prod.image)
+          : [];
+
+        const updated = await db.models.Product.findOneAndUpdate(
+          { id: prod.id },
+          {
+            $set: {
+              image: newImageUrl,
+              images: [newImageUrl, ...existingImages],
+              gallery: [newImageUrl, ...existingGallery],
+              updatedAt: new Date().toISOString(),
+            },
+          },
+          { returnDocument: 'after' }
+        ).lean();
+
+        invalidatePublicCache();
+        await logAudit(db, {
+          actorId: req.user?.id || 'admin',
+          actorEmail: req.user?.email || 'admin@sethandsons.com',
+          action: 'product_image_uploaded',
+          entityType: 'product',
+          entityId: prod.id,
+          details: {
+            previousImage: prod.image,
+            newImageUrl,
+            sizeBytes: req.file.size || req.file.buffer.length,
+          },
+          ipAddress: req.ip || '',
+        });
+
+        res.json({ imageUrl: newImageUrl, publicId: uploaded.publicId, product: updated });
+      } catch (err) {
+        const sc = (err as { statusCode?: number }).statusCode || 500;
+        res.status(sc).json({ error: err instanceof Error ? err.message : 'Product image upload failed.' });
+      }
+    }
+  );
+
   router.post('/erp/products', requirePermission('products'), async (req, res) => {
     const parsed = erpProductSchema.safeParse(req.body);
     if (!parsed.success) {

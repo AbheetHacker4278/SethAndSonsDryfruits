@@ -1030,7 +1030,7 @@ export default function AdminProducts() {
                                   existingImageUrl: p.image || '',
                                 })
                               }
-                              title="Redesign Image with Canva"
+                              title="Upload or Redesign Product Image (Canva)"
                               className="p-1.5 rounded-lg hover:bg-[#E9E4D9]/60 text-[#7D5A1C] cursor-pointer"
                             >
                               <Wand2 className="w-3.5 h-3.5" />
@@ -1388,7 +1388,7 @@ export default function AdminProducts() {
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer shadow-xs"
               >
                 <Wand2 className="w-3.5 h-3.5 text-[#C8A96B]" />
-                <span>Redesign with Canva</span>
+                <span>Upload / Redesign</span>
               </button>
             </div>
 
@@ -1817,8 +1817,8 @@ export default function AdminProducts() {
             setToast({
               type: 'ok',
               text: updatedProd
-                ? `Saved new Canva image for "${updatedProd.name}" — now displayed across storefront.`
-                : 'New Canva image ready in product form.',
+                ? `Saved new product image for "${updatedProd.name}" — now displayed across storefront.`
+                : 'New product image ready in product form.',
             });
             if (updatedProd) {
               await loadData();
