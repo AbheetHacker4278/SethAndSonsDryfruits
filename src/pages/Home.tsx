@@ -6,10 +6,7 @@ import HeroVideo from '../components/HeroVideo';
 import ProvenanceParallaxBanner from '../components/ProvenanceParallaxBanner';
 import ParallaxSection from '../components/ParallaxSection';
 import ProductShowcase from '../components/ProductShowcase';
-import HarvestVideoShowcase from '../components/HarvestVideoShowcase';
 import BrandStory from '../components/BrandStory';
-import WhyChooseUs from '../components/WhyChooseUs';
-import ClientTestimonials from '../components/ClientTestimonials';
 import { useAuth } from '../context/AuthContext';
 
 interface HomeProps {
@@ -89,22 +86,10 @@ export default function Home({ onNavigateToRequest, onNavigateToCatalog }: HomeP
         onViewCatalog={onNavigateToCatalog}
       />
 
-      {/* 4. Artisanal Harvest Motion Reels: High-definition craft & texture cinema */}
-      <HarvestVideoShowcase
-        onRequestPurchase={(productId) => onNavigateToRequest(productId)}
-        onViewCatalog={() => onNavigateToCatalog()}
-      />
-
-      {/* 5. Legal Ownership Declaration */}
+      {/* 4. Legal Ownership Declaration */}
       <BrandStory />
 
-      {/* 6. Why Choose Us: 6 Core Pillars */}
-      <WhyChooseUs />
-
-      {/* 7. Client Testimonials: Authentic patron reviews with minimalist carousel */}
-      <ClientTestimonials />
-
-      {/* 8. Customer Service Desk Callout */}
+      {/* 5. Customer Service Desk Callout */}
       <section className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 border-t border-[var(--rh-border)] bg-[var(--rh-bg-secondary)]">
         <div className="rh-bracket-frame rh-luxury-card max-w-5xl mx-auto rounded-2xl bg-[#150d09] border border-[#dfc471]/35 p-8 sm:p-11 flex flex-col md:flex-row items-center justify-between gap-6 shadow-2xl">
           <div className="space-y-2.5 text-center md:text-left">
