@@ -165,6 +165,10 @@ describe('productExcelService', () => {
     const ws = wb.getWorksheet('Surat Price List');
     expect(ws).toBeDefined();
 
+    // Brand title on Row 1 and phone number directly below on Row 2
+    expect(ws!.getCell('A1').value).toBe('SETH AND SONS DRYFRUITS');
+    expect(ws!.getCell('A2').value).toBe('+91 9824491931');
+
     const texts: string[] = [];
     ws!.eachRow(row => {
       row.eachCell(cell => {

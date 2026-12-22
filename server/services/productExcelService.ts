@@ -428,12 +428,15 @@ export interface GenerateProductCatalogExcelOptions {
   categories: CategoryExportRow[];
   tier: PriceListTier;
   businessName?: string;
+  contactPhone?: string;
   generatedAt?: Date;
   imageLoader?: (
     primaryUrl?: string | null,
     fallbackUrl?: string | null
   ) => Promise<{ buffer: Buffer; extension: ExcelImageExt } | null>;
 }
+
+const DEFAULT_EXCEL_CONTACT_PHONE = '+91 9824491931';
 
 /**
  * Generates a styled, category-sectioned Excel price list (.xlsx) for Surat or Non-Surat.
@@ -449,6 +452,7 @@ export async function generateProductCatalogExcelBuffer(
     categories,
     tier,
     businessName = 'Seth And Sons DryFruits',
+    contactPhone = DEFAULT_EXCEL_CONTACT_PHONE,
     generatedAt = new Date(),
     imageLoader = resolveProductImageBuffer,
   } = opts;
@@ -486,7 +490,7 @@ export async function generateProductCatalogExcelBuffer(
   wb.modified = generatedAt;
 
   const sheet = wb.addWorksheet(`${tierLabel} Price List`.slice(0, 31), {
-    views: [{ state: 'frozen', ySplit: 2, showGridLines: false }],
+    views: [{ state: 'frozen', ySplit: 3, showGridLines: false }],
     pageSetup: {
       paperSize: 9, // A4
       orientation: 'portrait',
@@ -510,11 +514,20 @@ export async function generateProductCatalogExcelBuffer(
   titleCell.font = { name: 'Georgia', size: 17, bold: true, color: { argb: 'FFC8A96B' } };
   titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF183D32' } };
   titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
-  sheet.getRow(1).height = 36;
+  sheet.getRow(1).height = 34;
 
-  // Subtitle / Tier Banner (Row 2)
+  // Contact Phone Banner directly below title (Row 2)
   sheet.mergeCells('A2:C2');
-  const subCell = sheet.getCell('A2');
+  const phoneCell = sheet.getCell('A2');
+  phoneCell.value = contactPhone.trim();
+  phoneCell.font = { name: 'Calibri', size: 12, bold: true, color: { argb: 'FFF8F6F0' } };
+  phoneCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF183D32' } };
+  phoneCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  sheet.getRow(2).height = 22;
+
+  // Subtitle / Tier Banner (Row 3)
+  sheet.mergeCells('A3:C3');
+  const subCell = sheet.getCell('A3');
   subCell.value = `${tierLabel.toUpperCase()} PRICE LIST (PER KG)  •  ${products.length} Product${
     products.length === 1 ? '' : 's'
   }  •  ${sections.length} Categor${sections.length === 1 ? 'y' : 'ies'}  •  Generated ${dateFormatted}`;
@@ -522,9 +535,9 @@ export async function generateProductCatalogExcelBuffer(
   subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF245746' } };
   subCell.alignment = { vertical: 'middle', horizontal: 'center' };
   subCell.border = { bottom: { style: 'medium', color: { argb: 'FFC8A96B' } } };
-  sheet.getRow(2).height = 24;
+  sheet.getRow(3).height = 24;
 
-  let currentRow = 3;
+  let currentRow = 4;
 
   const thinBorder: Partial<ExcelJS.Border> = { style: 'thin', color: { argb: 'FFE2DACB' } };
   const goldBorder: Partial<ExcelJS.Border> = { style: 'medium', color: { argb: 'FFC8A96B' } };
