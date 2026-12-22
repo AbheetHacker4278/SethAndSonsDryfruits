@@ -71,6 +71,10 @@ import {
   generatePdfBuffer,
   type ReportTableData,
 } from '../services/exportService.ts';
+import {
+  generateProductCatalogExcelBuffer,
+  type PriceListTier,
+} from '../services/productExcelService.ts';
 import { generateAdminEmailDraft, LlmDraftError } from '../services/llmEmailService.ts';
 import {
   GstServiceError,
@@ -1547,6 +1551,92 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
 
   // =============================================
   // 2. PRODUCTS, VARIANTS & CATEGORIES CRUD
+  router.get('/erp/products/export', requirePermission('products'), async (req, res) => {
+    try {
+      const rawTier = String(req.query.tier || 'surat').trim().toLowerCase();
+      if (rawTier !== 'surat' && rawTier !== 'non_surat' && rawTier !== 'non-surat' && rawTier !== 'nonsurat') {
+        res.status(400).json({ error: 'Invalid tier. Choose "surat" or "non_surat".' });
+        return;
+      }
+      const tier: PriceListTier = rawTier === 'surat' ? 'SURAT' : 'NON_SURAT';
+      const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+      const categoryId = typeof req.query.categoryId === 'string' ? req.query.categoryId.trim() : '';
+      const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim().toLowerCase() : 'published';
+
+      const [allProductRows, variantsAll, cats, biz] = await Promise.all([
+        db.models.Product.find({}, { _id: 0 }).sort({ name: 1 }).lean(),
+        db.models.ProductVariant.find({}, { _id: 0 }).lean(),
+        db.models.Category.find({}, { id: 1, name: 1, slug: 1, _id: 0 }).lean(),
+        getBusinessSettingsDoc(db),
+      ]);
+
+      const filteredProducts = allProductRows.filter((r: any) => {
+        if (rawStatus === 'published' && r.status !== 'published') return false;
+        if (rawStatus === 'draft' && r.status !== 'draft') return false;
+        if (categoryId && categoryId !== 'all' && String(r.categoryId || '') !== categoryId) return false;
+        if (search) {
+          const hay = `${r.name || ''} ${r.sku || ''} ${r.origin || ''} ${r.category || ''}`.toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      });
+
+      const buffer = await generateProductCatalogExcelBuffer({
+        products: filteredProducts.map((r: any) => ({
+          id: String(r.id),
+          name: String(r.name || ''),
+          unit: String(r.unit || 'kg'),
+          weightLabel: r.weightLabel ? String(r.weightLabel) : null,
+          price: Number(r.price || 0),
+          suratPrice: r.suratPrice != null && Number(r.suratPrice) > 0 ? Number(r.suratPrice) : null,
+          purchasePrice: Number(r.purchasePrice || 0),
+          category: String(r.category || ''),
+          categoryId: r.categoryId ? String(r.categoryId) : null,
+          image: r.image ? String(r.image) : null,
+          fallbackImage: r.fallbackImage ? String(r.fallbackImage) : null,
+          status: String(r.status || 'published'),
+          sku: r.sku ? String(r.sku) : null,
+        })),
+        variants: variantsAll.map((v: any) => ({
+          productId: String(v.productId),
+          weightLabel: String(v.weightLabel || ''),
+          sellingPrice: Number(v.sellingPrice || 0),
+          suratPrice: v.suratPrice != null && Number(v.suratPrice) > 0 ? Number(v.suratPrice) : null,
+          purchasePrice: Number(v.purchasePrice || 0),
+          active: v.active !== false,
+        })),
+        categories: cats.map((c: any) => ({
+          id: String(c.id),
+          name: String(c.name || ''),
+          slug: c.slug ? String(c.slug) : undefined,
+        })),
+        tier,
+        businessName: String(biz?.businessName || 'Seth And Sons DryFruits'),
+      });
+
+      const dateTag = new Date().toISOString().slice(0, 10);
+      const tierSlug = tier === 'SURAT' ? 'surat' : 'non-surat';
+      const filename = `seth-and-sons-${tierSlug}-price-list-${dateTag}.xlsx`;
+
+      await logAudit(db, {
+        actorId: req.user!.id,
+        actorEmail: req.user!.email,
+        action: 'products_catalog_exported',
+        entityType: 'product',
+        entityId: tier,
+        details: { tier, count: filteredProducts.length, status: rawStatus, categoryId: categoryId || 'all' },
+        ipAddress: req.ip || '',
+      });
+
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(buffer);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to generate Excel price list.' });
+    }
+  });
+
   // =============================================
   router.get('/erp/products', (req, res, next) => {
     if (req.user?.adminRole === 'super_admin' || req.user?.permissions?.includes('products') || req.user?.permissions?.includes('orders') || req.user?.permissions?.includes('expenses') || req.user?.permissions?.includes('purchases')) {

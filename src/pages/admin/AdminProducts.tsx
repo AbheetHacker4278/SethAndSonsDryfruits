@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Plus,
@@ -17,6 +17,9 @@ import {
   AlertTriangle,
   Warehouse,
   Wand2,
+  FileSpreadsheet,
+  ChevronDown,
+  Loader2,
 } from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
 import CanvaRedesignModal from '../../components/admin/CanvaRedesignModal';
@@ -30,7 +33,7 @@ import {
   StatusBadge,
   ToastBanner,
 } from '../../components/admin/AdminUI';
-import { apiRequest, ApiError, apiUpload } from '../../services/api';
+import { apiRequest, ApiError, apiUpload, toApiUrl } from '../../services/api';
 import {
   formatINR,
   calculateKgMarginTiers,
@@ -115,6 +118,78 @@ export default function AdminProducts() {
   const [makeAvailableQty, setMakeAvailableQty] = useState('10');
   const [activateIfDraft, setActivateIfDraft] = useState(false);
   const [makingAvailable, setMakingAvailable] = useState(false);
+
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportingTier, setExportingTier] = useState<'surat' | 'non_surat' | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onOutsideClick = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutsideClick);
+    return () => document.removeEventListener('mousedown', onOutsideClick);
+  }, [exportMenuOpen]);
+
+  const handleDownloadCatalogExcel = async (tier: 'surat' | 'non_surat') => {
+    setExportMenuOpen(false);
+    setExportingTier(tier);
+    setToast(null);
+    const label = tier === 'surat' ? 'Surat' : 'Non-Surat';
+    try {
+      const params = new URLSearchParams({
+        tier,
+        status: statusFilter === 'all' ? 'published' : statusFilter,
+      });
+      if (categoryFilter && categoryFilter !== 'all') params.set('categoryId', categoryFilter);
+      if (search.trim()) params.set('search', search.trim());
+
+      const res = await fetch(toApiUrl(`/api/admin/erp/products/export?${params.toString()}`), {
+        method: 'GET',
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        let msg = `Could not generate ${label} Excel sheet.`;
+        try {
+          const data = await res.json();
+          if (data?.error) msg = String(data.error);
+        } catch {
+          // Ignore non-JSON error body
+        }
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get('Content-Disposition') || '';
+      const fnMatch = /filename="([^"]+)"/i.exec(cd);
+      const dateTag = new Date().toISOString().slice(0, 10);
+      const filename =
+        fnMatch?.[1] || `seth-and-sons-${tier === 'surat' ? 'surat' : 'non-surat'}-price-list-${dateTag}.xlsx`;
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      setToast({
+        type: 'ok',
+        text: `${label} Excel price list downloaded (${filename}).`,
+      });
+    } catch (err) {
+      setToast({
+        type: 'err',
+        text: err instanceof Error ? err.message : `Failed to export ${label} Excel sheet.`,
+      });
+    } finally {
+      setExportingTier(null);
+    }
+  };
 
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [viewProduct, setViewProduct] = useState<any | null>(null);
@@ -683,13 +758,71 @@ export default function AdminProducts() {
       title="Product Catalog Management"
       subtitle="Manage dry-fruit SKUs, purchase & selling prices, GST rates, weight variants (100g–1kg), and stock alerts."
       actions={
-        <button
-          onClick={openCreate}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#183D32] hover:bg-[#245746] text-white cursor-pointer shadow-sm"
-        >
-          <Plus className="w-4 h-4 text-[#C8A96B]" />
-          <span>Add Product</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative" ref={exportMenuRef}>
+            <button
+              type="button"
+              disabled={exportingTier !== null}
+              onClick={() => setExportMenuOpen(prev => !prev)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-white hover:bg-[#FAF3E3] text-[#183D32] border border-[#C8A96B]/70 cursor-pointer shadow-sm disabled:opacity-60"
+            >
+              {exportingTier ? (
+                <Loader2 className="w-4 h-4 text-[#183D32] animate-spin" />
+              ) : (
+                <FileSpreadsheet className="w-4 h-4 text-[#183D32]" />
+              )}
+              <span>
+                {exportingTier === 'surat'
+                  ? 'Exporting Surat...'
+                  : exportingTier === 'non_surat'
+                    ? 'Exporting Non-Surat...'
+                    : 'Download Excel'}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 text-[#8F6C2B]" />
+            </button>
+
+            {exportMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-2 w-64 rounded-2xl bg-white border border-[#E9E4D9] shadow-xl py-1.5 z-40"
+              >
+                <div className="px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#888B83] border-b border-[#E9E4D9]/70">
+                  Price List Excel (.xlsx) • Grouped by Category
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleDownloadCatalogExcel('surat')}
+                  className="w-full text-left px-3.5 py-2.5 hover:bg-[#FAF3E3] transition-colors flex flex-col gap-0.5 cursor-pointer"
+                >
+                  <span className="text-xs font-bold text-[#8F6C2B]">Surat Price List (.xlsx)</span>
+                  <span className="text-[11px] text-[#5C6058]">
+                    Product, Surat per-kg price &amp; image
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleDownloadCatalogExcel('non_surat')}
+                  className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50/70 transition-colors flex flex-col gap-0.5 cursor-pointer border-t border-[#E9E4D9]/50"
+                >
+                  <span className="text-xs font-bold text-[#183D32]">Non-Surat Price List (.xlsx)</span>
+                  <span className="text-[11px] text-[#5C6058]">
+                    Product, Non-Surat per-kg price &amp; image
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            onClick={openCreate}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#183D32] hover:bg-[#245746] text-white cursor-pointer shadow-sm"
+          >
+            <Plus className="w-4 h-4 text-[#C8A96B]" />
+            <span>Add Product</span>
+          </button>
+        </div>
       }
     >
       <div className="space-y-5">
