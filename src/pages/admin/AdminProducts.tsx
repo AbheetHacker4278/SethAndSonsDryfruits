@@ -118,6 +118,10 @@ export default function AdminProducts() {
 
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [viewProduct, setViewProduct] = useState<any | null>(null);
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [detailDraft, setDetailDraft] = useState({ name: '', description: '' });
+  const [savingDetails, setSavingDetails] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [canvaTarget, setCanvaTarget] = useState<{
     productId?: string | null;
@@ -547,6 +551,82 @@ export default function AdminProducts() {
         type: 'err',
         text: err instanceof ApiError ? err.message : 'Could not duplicate product.',
       });
+    }
+  };
+
+  const closeViewModal = () => {
+    setViewProduct(null);
+    setEditingDetails(false);
+    setDetailError(null);
+  };
+
+  const startEditingDetails = (p: any) => {
+    setDetailDraft({
+      name: String(p?.name || ''),
+      description: String(p?.description || ''),
+    });
+    setDetailError(null);
+    setEditingDetails(true);
+  };
+
+  const handleSaveDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!viewProduct) return;
+    const trimmedName = detailDraft.name.trim();
+    const trimmedDesc = detailDraft.description.trim();
+    if (trimmedName.length < 2) {
+      setDetailError('Product name must be at least 2 characters.');
+      return;
+    }
+    if (trimmedDesc.length < 3) {
+      setDetailError('Description must be at least 3 characters.');
+      return;
+    }
+    setSavingDetails(true);
+    setDetailError(null);
+    try {
+      const res = await apiRequest<{ message: string; product: any }>(
+        `/api/admin/erp/products/${viewProduct.id}/details`,
+        {
+          method: 'PATCH',
+          body: { name: trimmedName, description: trimmedDesc },
+        }
+      );
+      setViewProduct((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              name: res.product?.name ?? trimmedName,
+              description: res.product?.description ?? trimmedDesc,
+              updatedAt: res.product?.updatedAt ?? prev.updatedAt,
+            }
+          : prev
+      );
+      setProducts(prev =>
+        prev.map(item =>
+          item.id === viewProduct.id
+            ? {
+                ...item,
+                name: res.product?.name ?? trimmedName,
+                description: res.product?.description ?? trimmedDesc,
+                updatedAt: res.product?.updatedAt ?? item.updatedAt,
+              }
+            : item
+        )
+      );
+      setEditingDetails(false);
+      setToast({
+        type: 'ok',
+        text: `Updated name and description for "${res.product?.name ?? trimmedName}".`,
+      });
+      await loadData();
+      await refreshProducts();
+    } catch (err) {
+      setDetailError(
+        err instanceof ApiError ? err.message : 'Could not update product name and description.'
+      );
+    } finally {
+      setSavingDetails(false);
     }
   };
 
@@ -1615,7 +1695,7 @@ export default function AdminProducts() {
         {/* View Product Modal */}
         <AdminModal
           open={Boolean(viewProduct)}
-          onClose={() => setViewProduct(null)}
+          onClose={closeViewModal}
           title={viewProduct?.name || 'Product Details'}
         >
           {viewProduct && (() => {
@@ -1633,7 +1713,7 @@ export default function AdminProducts() {
             const unitSuffix = formatPriceUnitSuffix(viewProduct);
 
             return (
-              <div className="space-y-4 text-xs">
+              <form onSubmit={handleSaveDetails} className="space-y-4 text-xs">
                 <div className="flex gap-4 items-start">
                   <div className="space-y-2 shrink-0">
                     <img src={viewProduct.image} alt={viewProduct.name} className="w-24 h-24 rounded-xl object-cover border border-[#E9E4D9]" />
@@ -1652,8 +1732,38 @@ export default function AdminProducts() {
                       <span>Redesign</span>
                     </button>
                   </div>
-                  <div className="space-y-1.5 flex-1">
-                    <div className="font-semibold text-base text-[#183D32]">{viewProduct.name}</div>
+                  <div className="space-y-1.5 flex-1 min-w-0">
+                    {editingDetails ? (
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase tracking-wide text-[#5C6058] mb-1">
+                          Product Name *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          minLength={2}
+                          maxLength={160}
+                          autoFocus
+                          value={detailDraft.name}
+                          onChange={e => setDetailDraft(d => ({ ...d, name: e.target.value }))}
+                          className="w-full px-3 py-1.5 rounded-lg bg-white border border-[#C8A96B] text-sm font-semibold text-[#183D32] focus:outline-none focus:ring-2 focus:ring-[#183D32]/20"
+                          placeholder="Enter product name"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-semibold text-base text-[#183D32]">{viewProduct.name}</div>
+                        <button
+                          type="button"
+                          onClick={() => startEditingDetails(viewProduct)}
+                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F8F6F0] hover:bg-[#ECE7DC] border border-[#E9E4D9] text-[#183D32] text-[10px] font-semibold cursor-pointer"
+                          title="Edit product name and description directly"
+                        >
+                          <Edit3 className="w-3 h-3 text-[#C8A96B]" />
+                          <span>Edit Name &amp; Desc</span>
+                        </button>
+                      </div>
+                    )}
                     <div className="text-[#888B83]">SKU: {viewProduct.sku} • Origin: {viewProduct.origin}</div>
                     <div className="flex flex-wrap items-center gap-2 py-1">
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-300 font-medium">
@@ -1669,7 +1779,54 @@ export default function AdminProducts() {
                     <div>Stock: <strong>{viewProduct.stock} {viewProduct.unit}</strong> (Min alert: {viewProduct.minStockAlert})</div>
                   </div>
                 </div>
-                <p className="text-[#5C6058]">{viewProduct.description}</p>
+                {editingDetails ? (
+                  <div className="space-y-2.5 p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
+                    <div>
+                      <label className="block text-[10px] font-semibold uppercase tracking-wide text-[#5C6058] mb-1">
+                        Description *
+                      </label>
+                      <textarea
+                        required
+                        minLength={3}
+                        maxLength={3000}
+                        rows={3}
+                        value={detailDraft.description}
+                        onChange={e => setDetailDraft(d => ({ ...d, description: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#C8A96B] text-xs text-[#2B2E28] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#183D32]/20"
+                        placeholder="Enter product description"
+                      />
+                    </div>
+                    {detailError && (
+                      <div className="flex items-center gap-1.5 text-[11px] text-rose-700 font-medium">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{detailError}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={savingDetails}
+                        onClick={() => {
+                          setEditingDetails(false);
+                          setDetailError(null);
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-[#E9E4D9] bg-white hover:bg-[#F3EFE6] text-[#5C6058] text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingDetails}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#C8A96B]" />
+                        <span>{savingDetails ? 'Saving...' : 'Save Changes'}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[#5C6058] leading-relaxed">{viewProduct.description}</p>
+                )}
                 <div className="text-[#888B83]">Storage: {viewProduct.storageInstructions}</div>
                 {Array.isArray(viewProduct.weightVariants) && viewProduct.weightVariants.length > 0 && (
                   <div className="mt-3 p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
@@ -1713,7 +1870,7 @@ export default function AdminProducts() {
                     })}
                   </div>
                 )}
-              </div>
+              </form>
             );
           })()}
         </AdminModal>

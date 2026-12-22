@@ -2200,6 +2200,47 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     res.json({ message: `Product ${status === 'published' ? 'activated' : 'deactivated'}.`, status });
   });
 
+  const productDetailsPatchSchema = z.object({
+    name: z.string().trim().min(2, 'Product name must be at least 2 characters').max(160, 'Product name is too long'),
+    description: z.string().trim().min(3, 'Description must be at least 3 characters').max(3000, 'Description is too long'),
+  });
+
+  router.patch('/erp/products/:id/details', requirePermission('products'), async (req, res) => {
+    const existing = await db.models.Product.findOne({ id: req.params.id }, { _id: 0 }).lean();
+    if (!existing) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    const parsed = productDetailsPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid product name or description.' });
+      return;
+    }
+    const { name, description } = parsed.data;
+    const now = new Date().toISOString();
+    const updated = await db.models.Product.findOneAndUpdate(
+      { id: req.params.id },
+      { $set: { name, description, updatedAt: now } },
+      { returnDocument: 'after', projection: { _id: 0 } }
+    ).lean();
+
+    await logAudit(db, {
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: 'product_details_updated',
+      entityType: 'product',
+      entityId: req.params.id,
+      details: {
+        previousName: existing.name,
+        name,
+        descriptionChanged: existing.description !== description,
+      },
+      ipAddress: req.ip || '',
+    });
+    invalidatePublicCache();
+    res.json({ message: 'Product name and description updated.', product: updated });
+  });
+
   async function recordDeletedSeedId(settingKey: string, id: string) {
     const row = await db.models.SiteSetting.findOne({ key: settingKey }).lean();
     const prevIds = Array.isArray(row?.value) ? row.value.map(String) : [];
