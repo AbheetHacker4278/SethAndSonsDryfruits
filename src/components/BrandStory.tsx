@@ -8,7 +8,7 @@ export default function BrandStory() {
 
   const owners = [
     { id: 1, name: 'Asulesh Prasad Seth', role: 'Owner & Managing Partner' },
-    { id: 2, name: 'Anjana Prasad Seth', role: 'Owner & Managing Partner' },
+    { id: 2, name: 'ANJANA ASULESH SETH', role: 'Owner & Managing Partner' },
     { id: 3, name: 'Arihant Seth', role: 'Owner & Managing Partner' },
     { id: 4, name: 'Abheet Seth', role: 'Owner & Managing Partner' },
   ];
