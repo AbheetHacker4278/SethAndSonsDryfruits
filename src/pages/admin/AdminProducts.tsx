@@ -119,7 +119,7 @@ export default function AdminProducts() {
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [viewProduct, setViewProduct] = useState<any | null>(null);
   const [editingDetails, setEditingDetails] = useState(false);
-  const [detailDraft, setDetailDraft] = useState({ name: '', description: '' });
+  const [detailDraft, setDetailDraft] = useState({ name: '', description: '', origin: '' });
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
@@ -564,6 +564,7 @@ export default function AdminProducts() {
     setDetailDraft({
       name: String(p?.name || ''),
       description: String(p?.description || ''),
+      origin: String(p?.origin || ''),
     });
     setDetailError(null);
     setEditingDetails(true);
@@ -574,12 +575,17 @@ export default function AdminProducts() {
     if (!viewProduct) return;
     const trimmedName = detailDraft.name.trim();
     const trimmedDesc = detailDraft.description.trim();
+    const trimmedOrigin = detailDraft.origin.trim();
     if (trimmedName.length < 2) {
       setDetailError('Product name must be at least 2 characters.');
       return;
     }
     if (trimmedDesc.length < 3) {
       setDetailError('Description must be at least 3 characters.');
+      return;
+    }
+    if (trimmedOrigin.length < 2) {
+      setDetailError('Origin must be at least 2 characters.');
       return;
     }
     setSavingDetails(true);
@@ -589,7 +595,7 @@ export default function AdminProducts() {
         `/api/admin/erp/products/${viewProduct.id}/details`,
         {
           method: 'PATCH',
-          body: { name: trimmedName, description: trimmedDesc },
+          body: { name: trimmedName, description: trimmedDesc, origin: trimmedOrigin },
         }
       );
       setViewProduct((prev: any) =>
@@ -598,6 +604,7 @@ export default function AdminProducts() {
               ...prev,
               name: res.product?.name ?? trimmedName,
               description: res.product?.description ?? trimmedDesc,
+              origin: res.product?.origin ?? trimmedOrigin,
               updatedAt: res.product?.updatedAt ?? prev.updatedAt,
             }
           : prev
@@ -609,6 +616,7 @@ export default function AdminProducts() {
                 ...item,
                 name: res.product?.name ?? trimmedName,
                 description: res.product?.description ?? trimmedDesc,
+                origin: res.product?.origin ?? trimmedOrigin,
                 updatedAt: res.product?.updatedAt ?? item.updatedAt,
               }
             : item
@@ -617,13 +625,13 @@ export default function AdminProducts() {
       setEditingDetails(false);
       setToast({
         type: 'ok',
-        text: `Updated name and description for "${res.product?.name ?? trimmedName}".`,
+        text: `Updated name, origin, and description for "${res.product?.name ?? trimmedName}".`,
       });
       await loadData();
       await refreshProducts();
     } catch (err) {
       setDetailError(
-        err instanceof ApiError ? err.message : 'Could not update product name and description.'
+        err instanceof ApiError ? err.message : 'Could not update product details.'
       );
     } finally {
       setSavingDetails(false);
@@ -1734,37 +1742,59 @@ export default function AdminProducts() {
                   </div>
                   <div className="space-y-1.5 flex-1 min-w-0">
                     {editingDetails ? (
-                      <div>
-                        <label className="block text-[10px] font-semibold uppercase tracking-wide text-[#5C6058] mb-1">
-                          Product Name *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          minLength={2}
-                          maxLength={160}
-                          autoFocus
-                          value={detailDraft.name}
-                          onChange={e => setDetailDraft(d => ({ ...d, name: e.target.value }))}
-                          className="w-full px-3 py-1.5 rounded-lg bg-white border border-[#C8A96B] text-sm font-semibold text-[#183D32] focus:outline-none focus:ring-2 focus:ring-[#183D32]/20"
-                          placeholder="Enter product name"
-                        />
+                      <div className="space-y-2">
+                        <div>
+                          <label className="block text-[10px] font-semibold uppercase tracking-wide text-[#5C6058] mb-1">
+                            Product Name *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            minLength={2}
+                            maxLength={160}
+                            autoFocus
+                            value={detailDraft.name}
+                            onChange={e => setDetailDraft(d => ({ ...d, name: e.target.value }))}
+                            className="w-full px-3 py-1.5 rounded-lg bg-white border border-[#C8A96B] text-sm font-semibold text-[#183D32] focus:outline-none focus:ring-2 focus:ring-[#183D32]/20"
+                            placeholder="Enter product name"
+                          />
+                        </div>
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                          <span className="text-[#888B83] shrink-0">SKU: {viewProduct.sku} •</span>
+                          <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                            <label className="text-[10px] font-semibold uppercase tracking-wide text-[#5C6058] shrink-0">
+                              Origin *
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              minLength={2}
+                              maxLength={200}
+                              value={detailDraft.origin}
+                              onChange={e => setDetailDraft(d => ({ ...d, origin: e.target.value }))}
+                              className="w-full px-2.5 py-1 rounded-lg bg-white border border-[#C8A96B] text-xs text-[#2B2E28] focus:outline-none focus:ring-2 focus:ring-[#183D32]/20"
+                              placeholder="Enter origin (e.g. Turkish Harvest)"
+                            />
+                          </div>
+                        </div>
                       </div>
                     ) : (
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="font-semibold text-base text-[#183D32]">{viewProduct.name}</div>
-                        <button
-                          type="button"
-                          onClick={() => startEditingDetails(viewProduct)}
-                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F8F6F0] hover:bg-[#ECE7DC] border border-[#E9E4D9] text-[#183D32] text-[10px] font-semibold cursor-pointer"
-                          title="Edit product name and description directly"
-                        >
-                          <Edit3 className="w-3 h-3 text-[#C8A96B]" />
-                          <span>Edit Name &amp; Desc</span>
-                        </button>
-                      </div>
+                      <>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-semibold text-base text-[#183D32]">{viewProduct.name}</div>
+                          <button
+                            type="button"
+                            onClick={() => startEditingDetails(viewProduct)}
+                            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F8F6F0] hover:bg-[#ECE7DC] border border-[#E9E4D9] text-[#183D32] text-[10px] font-semibold cursor-pointer"
+                            title="Edit product name, origin, and description directly"
+                          >
+                            <Edit3 className="w-3 h-3 text-[#C8A96B]" />
+                            <span>Edit Details</span>
+                          </button>
+                        </div>
+                        <div className="text-[#888B83]">SKU: {viewProduct.sku} • Origin: {viewProduct.origin}</div>
+                      </>
                     )}
-                    <div className="text-[#888B83]">SKU: {viewProduct.sku} • Origin: {viewProduct.origin}</div>
                     <div className="flex flex-wrap items-center gap-2 py-1">
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-300 font-medium">
                         <span className="font-bold">Surat:</span> {formatINR(suratPrice)}/{unitSuffix} ({baseSuratProfit.profitPercent >= 0 ? `+${baseSuratProfit.profitPercent}%` : `${baseSuratProfit.profitPercent}%`})

@@ -2203,6 +2203,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
   const productDetailsPatchSchema = z.object({
     name: z.string().trim().min(2, 'Product name must be at least 2 characters').max(160, 'Product name is too long'),
     description: z.string().trim().min(3, 'Description must be at least 3 characters').max(3000, 'Description is too long'),
+    origin: z.string().trim().min(2, 'Origin must be at least 2 characters').max(200, 'Origin is too long').optional(),
   });
 
   router.patch('/erp/products/:id/details', requirePermission('products'), async (req, res) => {
@@ -2213,14 +2214,18 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     }
     const parsed = productDetailsPatchSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid product name or description.' });
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid product details.' });
       return;
     }
-    const { name, description } = parsed.data;
+    const { name, description, origin } = parsed.data;
     const now = new Date().toISOString();
+    const updateFields: Record<string, unknown> = { name, description, updatedAt: now };
+    if (origin !== undefined) {
+      updateFields.origin = origin;
+    }
     const updated = await db.models.Product.findOneAndUpdate(
       { id: req.params.id },
-      { $set: { name, description, updatedAt: now } },
+      { $set: updateFields },
       { returnDocument: 'after', projection: { _id: 0 } }
     ).lean();
 
@@ -2234,11 +2239,12 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         previousName: existing.name,
         name,
         descriptionChanged: existing.description !== description,
+        ...(origin !== undefined ? { previousOrigin: existing.origin, origin } : {}),
       },
       ipAddress: req.ip || '',
     });
     invalidatePublicCache();
-    res.json({ message: 'Product name and description updated.', product: updated });
+    res.json({ message: 'Product details updated.', product: updated });
   });
 
   async function recordDeletedSeedId(settingKey: string, id: string) {
