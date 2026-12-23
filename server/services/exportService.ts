@@ -269,24 +269,6 @@ export function generateOrderInvoicePdf(params: {
     doc.text(`Order ID: ${params.orderNumber}`, 45, 154);
     doc.text(`Order Date: ${new Date(params.orderDate).toLocaleDateString('en-IN')}`, 45, 170);
     doc.text(`Payment: ${params.paymentMethod} (${params.paymentStatus.toUpperCase()})`, 45, 186);
-    if (params.billUpdatedAt) {
-      const revDateStr = new Date(params.billUpdatedAt).toLocaleString('en-IN', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-      doc
-        .fillColor('#245746')
-        .fontSize(8.5)
-        .text(
-          `Revised Invoice: ${revDateStr}${params.billUpdateNote ? ` • ${params.billUpdateNote}` : ''}`,
-          45,
-          202,
-          { width: 270 }
-        );
-    }
 
     doc.fillColor('#183D32').fontSize(11).text('Bill & Ship To:', 330, 138);
     doc.fillColor('#252923').fontSize(10);
@@ -295,7 +277,7 @@ export function generateOrderInvoicePdf(params: {
     doc.text(params.customerAddress, 330, 186, { width: 220 });
 
     // Table header
-    let y = params.billUpdatedAt ? 248 : 238;
+    let y = 238;
     doc.rect(45, y, 505, 22).fill('#183D32');
     doc.fillColor('#FFFFFF').fontSize(9);
     doc.text('Product', 52, y + 7);
