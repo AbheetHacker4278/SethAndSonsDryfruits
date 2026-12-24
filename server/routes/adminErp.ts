@@ -2294,6 +2294,20 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     name: z.string().trim().min(2, 'Product name must be at least 2 characters').max(160, 'Product name is too long'),
     description: z.string().trim().min(3, 'Description must be at least 3 characters').max(3000, 'Description is too long'),
     origin: z.string().trim().min(2, 'Origin must be at least 2 characters').max(200, 'Origin is too long').optional(),
+    purchasePrice: z.number().finite().min(0, 'Cost price cannot be negative').optional(),
+    suratPrice: z.number().finite().nonnegative('Surat price cannot be negative').nullable().optional(),
+    price: z.number().finite().positive('Non-Surat price must be greater than zero').optional(),
+    weightVariants: z
+      .array(
+        z.object({
+          id: z.string().trim().optional(),
+          weightLabel: z.string().trim().min(1),
+          purchasePrice: z.number().finite().min(0, 'Variant cost price cannot be negative'),
+          suratPrice: z.number().finite().nonnegative('Variant Surat price cannot be negative').nullable().optional(),
+          sellingPrice: z.number().finite().positive('Variant Non-Surat price must be greater than zero'),
+        })
+      )
+      .optional(),
   });
 
   router.patch('/erp/products/:id/details', requirePermission('products'), async (req, res) => {
@@ -2307,17 +2321,94 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid product details.' });
       return;
     }
-    const { name, description, origin } = parsed.data;
+    const { name, description, origin, purchasePrice, suratPrice, price, weightVariants } = parsed.data;
     const now = new Date().toISOString();
     const updateFields: Record<string, unknown> = { name, description, updatedAt: now };
     if (origin !== undefined) {
       updateFields.origin = origin;
+    }
+    if (purchasePrice !== undefined) {
+      updateFields.purchasePrice = purchasePrice;
+    }
+    if (suratPrice !== undefined) {
+      updateFields.suratPrice = suratPrice !== null && suratPrice > 0 ? suratPrice : null;
+    }
+    if (price !== undefined) {
+      updateFields.price = price;
     }
     const updated = await db.models.Product.findOneAndUpdate(
       { id: req.params.id },
       { $set: updateFields },
       { returnDocument: 'after', projection: { _id: 0 } }
     ).lean();
+
+    let updatedVariantCount = 0;
+    if (Array.isArray(weightVariants) && weightVariants.length > 0) {
+      for (const v of weightVariants) {
+        const variantFilter = v.id
+          ? { id: v.id, productId: req.params.id }
+          : { productId: req.params.id, weightLabel: v.weightLabel };
+        const updRes = await db.models.ProductVariant.updateOne(variantFilter, {
+          $set: {
+            purchasePrice: v.purchasePrice,
+            suratPrice: typeof v.suratPrice === 'number' && v.suratPrice > 0 ? v.suratPrice : null,
+            sellingPrice: v.sellingPrice,
+            updatedAt: now,
+          },
+        });
+        updatedVariantCount += updRes.matchedCount || 0;
+      }
+    }
+
+    const latestVariants = await db.models.ProductVariant.find(
+      { productId: req.params.id },
+      { _id: 0 }
+    )
+      .sort({ sellingPrice: 1 })
+      .lean();
+
+    const baseProd = updated ? parseProductRow(updated) : parseProductRow(existing);
+    const baseCost = getProductBaseCost(baseProd);
+    const prodWeight =
+      parseWeightGrams(baseProd.weightLabel || (baseProd.unit === 'gram' ? '1g' : '1kg')) ||
+      (baseProd.unit === 'gram' ? 1 : 1000);
+    const effectiveNonSuratPrice =
+      Number(baseProd.price || 0) || calculateDynamicSellingPrice(baseCost, 40, prodWeight);
+    const effectiveSuratPrice =
+      updated?.suratPrice != null && Number(updated.suratPrice) > 0
+        ? Number(updated.suratPrice)
+        : calculateDynamicSellingPrice(baseCost, 25, prodWeight);
+    const prodSuratMetrics = calculateProfitMetrics(effectiveSuratPrice, baseCost);
+    const prodNonSuratMetrics = calculateProfitMetrics(effectiveNonSuratPrice, baseCost);
+
+    const enrichedVariants = latestVariants.map(v => {
+      const vw = parseWeightGrams(String(v.weightLabel)) || 1000;
+      let vCost = getVariantBaseCost(v as any);
+      if ((!vCost || vCost <= 0) && baseCost > 0) {
+        vCost = Number(((baseCost / prodWeight) * vw).toFixed(2));
+      }
+      const vNonSurat = Number(v.sellingPrice || 0) || calculateDynamicSellingPrice(vCost, 40, vw);
+      const vSurat =
+        v.suratPrice != null && Number(v.suratPrice) > 0
+          ? Number(v.suratPrice)
+          : calculateDynamicSellingPrice(vCost, 25, vw);
+      const vSuratMetrics = calculateProfitMetrics(vSurat, vCost);
+      const vNonSuratMetrics = calculateProfitMetrics(vNonSurat, vCost);
+      return {
+        ...v,
+        suratPrice: v.suratPrice != null && Number(v.suratPrice) > 0 ? Number(v.suratPrice) : null,
+        active: Boolean(v.active),
+        profitSummary: {
+          costPrice: vCost,
+          suratPrice: vSurat,
+          nonSuratPrice: vNonSurat,
+          suratProfitAmount: vSuratMetrics.profitAmount,
+          suratProfitPercent: vSuratMetrics.profitPercent,
+          nonSuratProfitAmount: vNonSuratMetrics.profitAmount,
+          nonSuratProfitPercent: vNonSuratMetrics.profitPercent,
+        },
+      };
+    });
 
     await logAudit(db, {
       actorId: req.user!.id,
@@ -2330,11 +2421,33 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         name,
         descriptionChanged: existing.description !== description,
         ...(origin !== undefined ? { previousOrigin: existing.origin, origin } : {}),
+        ...(purchasePrice !== undefined ? { previousPurchasePrice: existing.purchasePrice, purchasePrice } : {}),
+        ...(suratPrice !== undefined ? { previousSuratPrice: existing.suratPrice ?? null, suratPrice } : {}),
+        ...(price !== undefined ? { previousPrice: existing.price, price } : {}),
+        ...(updatedVariantCount > 0 ? { updatedVariantCount } : {}),
       },
       ipAddress: req.ip || '',
     });
     invalidatePublicCache();
-    res.json({ message: 'Product details updated.', product: updated });
+    res.json({
+      message: 'Product details updated.',
+      product: updated
+        ? {
+            ...updated,
+            suratPrice: updated.suratPrice != null && Number(updated.suratPrice) > 0 ? Number(updated.suratPrice) : null,
+            profitSummary: {
+              costPrice: baseCost,
+              suratPrice: effectiveSuratPrice,
+              nonSuratPrice: effectiveNonSuratPrice,
+              suratProfitAmount: prodSuratMetrics.profitAmount,
+              suratProfitPercent: prodSuratMetrics.profitPercent,
+              nonSuratProfitAmount: prodNonSuratMetrics.profitAmount,
+              nonSuratProfitPercent: prodNonSuratMetrics.profitPercent,
+            },
+            weightVariants: enrichedVariants,
+          }
+        : updated,
+    });
   });
 
   async function recordDeletedSeedId(settingKey: string, id: string) {

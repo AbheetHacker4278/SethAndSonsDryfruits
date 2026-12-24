@@ -194,7 +194,29 @@ export default function AdminProducts() {
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [viewProduct, setViewProduct] = useState<any | null>(null);
   const [editingDetails, setEditingDetails] = useState(false);
-  const [detailDraft, setDetailDraft] = useState({ name: '', description: '', origin: '' });
+  const [detailDraft, setDetailDraft] = useState<{
+    name: string;
+    description: string;
+    origin: string;
+    purchasePrice: string;
+    suratPrice: string;
+    price: string;
+    weightVariants: Array<{
+      id?: string;
+      weightLabel: string;
+      purchasePrice: string;
+      suratPrice: string;
+      sellingPrice: string;
+    }>;
+  }>({
+    name: '',
+    description: '',
+    origin: '',
+    purchasePrice: '',
+    suratPrice: '',
+    price: '',
+    weightVariants: [],
+  });
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
@@ -636,10 +658,49 @@ export default function AdminProducts() {
   };
 
   const startEditingDetails = (p: any) => {
+    const prodWeight =
+      parseWeightGrams(p?.weightLabel || (p?.unit === 'gram' ? '1g' : '1kg')) ||
+      (p?.unit === 'gram' ? 1 : 1000);
+    const baseCost = getProductBaseCost(p);
+    const effectiveSurat =
+      p?.suratPrice != null && Number(p.suratPrice) > 0
+        ? Number(p.suratPrice)
+        : calculateDynamicSellingPrice(baseCost, 25, prodWeight);
+    const effectiveNonSurat = p?.price
+      ? Number(p.price)
+      : calculateDynamicSellingPrice(baseCost, 40, prodWeight);
+    const draftVariants = Array.isArray(p?.weightVariants)
+      ? p.weightVariants.map((v: any) => {
+          const vw = parseWeightGrams(v.weightLabel) || 1000;
+          let vc = getVariantBaseCost(v);
+          if ((!vc || vc <= 0) && baseCost > 0) {
+            vc = Number(((baseCost / prodWeight) * vw).toFixed(2));
+          }
+          const vs =
+            v.suratPrice != null && Number(v.suratPrice) > 0
+              ? Number(v.suratPrice)
+              : calculateDynamicSellingPrice(vc, 25, vw);
+          const vns = v.sellingPrice
+            ? Number(v.sellingPrice)
+            : calculateDynamicSellingPrice(vc, 40, vw);
+          return {
+            id: v.id ? String(v.id) : undefined,
+            weightLabel: String(v.weightLabel || ''),
+            purchasePrice: String(vc),
+            suratPrice: String(vs),
+            sellingPrice: String(vns),
+          };
+        })
+      : [];
+
     setDetailDraft({
       name: String(p?.name || ''),
       description: String(p?.description || ''),
       origin: String(p?.origin || ''),
+      purchasePrice: String(p?.purchasePrice ?? baseCost),
+      suratPrice: String(effectiveSurat),
+      price: String(effectiveNonSurat),
+      weightVariants: draftVariants,
     });
     setDetailError(null);
     setEditingDetails(true);
@@ -663,6 +724,57 @@ export default function AdminProducts() {
       setDetailError('Origin must be at least 2 characters.');
       return;
     }
+
+    const parsedCost = Number(detailDraft.purchasePrice);
+    const parsedSurat = detailDraft.suratPrice.trim() === '' ? null : Number(detailDraft.suratPrice);
+    const parsedNonSurat = Number(detailDraft.price);
+
+    if (!Number.isFinite(parsedCost) || parsedCost < 0) {
+      setDetailError('Cost price must be 0 or greater.');
+      return;
+    }
+    if (parsedSurat !== null && (!Number.isFinite(parsedSurat) || parsedSurat < 0)) {
+      setDetailError('Surat price must be 0 or greater.');
+      return;
+    }
+    if (!Number.isFinite(parsedNonSurat) || parsedNonSurat <= 0) {
+      setDetailError('Non-Surat price must be greater than zero.');
+      return;
+    }
+
+    const parsedVariants: Array<{
+      id?: string;
+      weightLabel: string;
+      purchasePrice: number;
+      suratPrice: number | null;
+      sellingPrice: number;
+    }> = [];
+
+    for (const v of detailDraft.weightVariants) {
+      const vc = Number(v.purchasePrice);
+      const vs = v.suratPrice.trim() === '' ? null : Number(v.suratPrice);
+      const vns = Number(v.sellingPrice);
+      if (!Number.isFinite(vc) || vc < 0) {
+        setDetailError(`Cost price for ${v.weightLabel} must be 0 or greater.`);
+        return;
+      }
+      if (vs !== null && (!Number.isFinite(vs) || vs < 0)) {
+        setDetailError(`Surat price for ${v.weightLabel} must be 0 or greater.`);
+        return;
+      }
+      if (!Number.isFinite(vns) || vns <= 0) {
+        setDetailError(`Non-Surat price for ${v.weightLabel} must be greater than zero.`);
+        return;
+      }
+      parsedVariants.push({
+        id: v.id,
+        weightLabel: v.weightLabel,
+        purchasePrice: vc,
+        suratPrice: vs,
+        sellingPrice: vns,
+      });
+    }
+
     setSavingDetails(true);
     setDetailError(null);
     try {
@@ -670,7 +782,15 @@ export default function AdminProducts() {
         `/api/admin/erp/products/${viewProduct.id}/details`,
         {
           method: 'PATCH',
-          body: { name: trimmedName, description: trimmedDesc, origin: trimmedOrigin },
+          body: {
+            name: trimmedName,
+            description: trimmedDesc,
+            origin: trimmedOrigin,
+            purchasePrice: parsedCost,
+            suratPrice: parsedSurat,
+            price: parsedNonSurat,
+            weightVariants: parsedVariants.length > 0 ? parsedVariants : undefined,
+          },
         }
       );
       setViewProduct((prev: any) =>
@@ -680,6 +800,13 @@ export default function AdminProducts() {
               name: res.product?.name ?? trimmedName,
               description: res.product?.description ?? trimmedDesc,
               origin: res.product?.origin ?? trimmedOrigin,
+              purchasePrice: res.product?.purchasePrice ?? parsedCost,
+              suratPrice: res.product?.suratPrice !== undefined ? res.product.suratPrice : parsedSurat,
+              price: res.product?.price ?? parsedNonSurat,
+              profitSummary: res.product?.profitSummary ?? prev.profitSummary,
+              weightVariants: Array.isArray(res.product?.weightVariants)
+                ? res.product.weightVariants
+                : prev.weightVariants,
               updatedAt: res.product?.updatedAt ?? prev.updatedAt,
             }
           : prev
@@ -692,6 +819,13 @@ export default function AdminProducts() {
                 name: res.product?.name ?? trimmedName,
                 description: res.product?.description ?? trimmedDesc,
                 origin: res.product?.origin ?? trimmedOrigin,
+                purchasePrice: res.product?.purchasePrice ?? parsedCost,
+                suratPrice: res.product?.suratPrice !== undefined ? res.product.suratPrice : parsedSurat,
+                price: res.product?.price ?? parsedNonSurat,
+                profitSummary: res.product?.profitSummary ?? item.profitSummary,
+                weightVariants: Array.isArray(res.product?.weightVariants)
+                  ? res.product.weightVariants
+                  : item.weightVariants,
                 updatedAt: res.product?.updatedAt ?? item.updatedAt,
               }
             : item
@@ -700,7 +834,7 @@ export default function AdminProducts() {
       setEditingDetails(false);
       setToast({
         type: 'ok',
-        text: `Updated name, origin, and description for "${res.product?.name ?? trimmedName}".`,
+        text: `Updated details and prices for "${res.product?.name ?? trimmedName}".`,
       });
       await loadData();
       await refreshProducts();
@@ -1928,17 +2062,76 @@ export default function AdminProducts() {
                         <div className="text-[#888B83]">SKU: {viewProduct.sku} • Origin: {viewProduct.origin}</div>
                       </>
                     )}
-                    <div className="flex flex-wrap items-center gap-2 py-1">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-300 font-medium">
-                        <span className="font-bold">Surat:</span> {formatINR(suratPrice)}/{unitSuffix} ({baseSuratProfit.profitPercent >= 0 ? `+${baseSuratProfit.profitPercent}%` : `${baseSuratProfit.profitPercent}%`})
-                      </span>
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300 font-medium">
-                        <span className="font-bold">Non-Surat:</span> {formatINR(nonSuratPrice)}/{unitSuffix} ({baseNonSuratProfit.profitPercent >= 0 ? `+${baseNonSuratProfit.profitPercent}%` : `${baseNonSuratProfit.profitPercent}%`})
-                      </span>
-                      <span className="text-[#5C6058] ml-1">
-                        Cost: <strong>{formatINR(viewProduct.purchasePrice || baseCost)}</strong>
-                      </span>
-                    </div>
+                    {editingDetails ? (() => {
+                      const dCost = Number(detailDraft.purchasePrice) || 0;
+                      const dSurat = Number(detailDraft.suratPrice) || 0;
+                      const dNonSurat = Number(detailDraft.price) || 0;
+                      const dSuratProfit = calculateProfitMetrics(dSurat, dCost);
+                      const dNonSuratProfit = calculateProfitMetrics(dNonSurat, dCost);
+                      return (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 py-1">
+                          <div>
+                            <label className="block text-[10px] font-semibold uppercase tracking-wide text-amber-900 mb-0.5">
+                              Surat (₹/{unitSuffix})
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={detailDraft.suratPrice}
+                              onChange={e => setDetailDraft(d => ({ ...d, suratPrice: e.target.value }))}
+                              className="w-full px-2.5 py-1 rounded-lg bg-amber-50/60 border border-amber-300 text-xs font-bold text-amber-900 focus:outline-none focus:ring-2 focus:ring-amber-400/40"
+                            />
+                            <div className="text-[10px] text-amber-900/80 mt-0.5">
+                              Profit: {dSuratProfit.profitPercent >= 0 ? `+${dSuratProfit.profitPercent}%` : `${dSuratProfit.profitPercent}%`}
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold uppercase tracking-wide text-emerald-800 mb-0.5">
+                              Non-Surat (₹/{unitSuffix}) *
+                            </label>
+                            <input
+                              type="number"
+                              min={0.01}
+                              step="any"
+                              required
+                              value={detailDraft.price}
+                              onChange={e => setDetailDraft(d => ({ ...d, price: e.target.value }))}
+                              className="w-full px-2.5 py-1 rounded-lg bg-emerald-50/60 border border-emerald-300 text-xs font-bold text-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-400/40"
+                            />
+                            <div className="text-[10px] text-emerald-800/80 mt-0.5">
+                              Profit: {dNonSuratProfit.profitPercent >= 0 ? `+${dNonSuratProfit.profitPercent}%` : `${dNonSuratProfit.profitPercent}%`}
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold uppercase tracking-wide text-[#5C6058] mb-0.5">
+                              Cost (₹/{unitSuffix})
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={detailDraft.purchasePrice}
+                              onChange={e => setDetailDraft(d => ({ ...d, purchasePrice: e.target.value }))}
+                              className="w-full px-2.5 py-1 rounded-lg bg-white border border-[#C8A96B] text-xs font-semibold text-[#2B2E28] focus:outline-none focus:ring-2 focus:ring-[#183D32]/20"
+                            />
+                            <div className="text-[10px] text-[#888B83] mt-0.5">Base cost</div>
+                          </div>
+                        </div>
+                      );
+                    })() : (
+                      <div className="flex flex-wrap items-center gap-2 py-1">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-300 font-medium">
+                          <span className="font-bold">Surat:</span> {formatINR(suratPrice)}/{unitSuffix} ({baseSuratProfit.profitPercent >= 0 ? `+${baseSuratProfit.profitPercent}%` : `${baseSuratProfit.profitPercent}%`})
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300 font-medium">
+                          <span className="font-bold">Non-Surat:</span> {formatINR(nonSuratPrice)}/{unitSuffix} ({baseNonSuratProfit.profitPercent >= 0 ? `+${baseNonSuratProfit.profitPercent}%` : `${baseNonSuratProfit.profitPercent}%`})
+                        </span>
+                        <span className="text-[#5C6058] ml-1">
+                          Cost: <strong>{formatINR(viewProduct.purchasePrice || baseCost)}</strong>
+                        </span>
+                      </div>
+                    )}
                     <div>Stock: <strong>{viewProduct.stock} {viewProduct.unit}</strong> (Min alert: {viewProduct.minStockAlert})</div>
                   </div>
                 </div>
@@ -1995,7 +2188,9 @@ export default function AdminProducts() {
                   <div className="mt-3 p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
                     <div className="font-semibold text-[#183D32] mb-2 flex items-center justify-between">
                       <span>Weight Variations &amp; Profit Percentages</span>
-                      <span className="text-[10px] text-[#70746B]">{viewProduct.weightVariants.length} variants configured</span>
+                      <span className="text-[10px] text-[#70746B]">
+                        {editingDetails ? 'Edit prices below & click Save Changes' : `${viewProduct.weightVariants.length} variants configured`}
+                      </span>
                     </div>
                     <div className="grid grid-cols-5 gap-2 text-[11px] font-bold text-[#5C6058] border-b border-[#E9E4D9] pb-1">
                       <div>Weight</div>
@@ -2004,33 +2199,106 @@ export default function AdminProducts() {
                       <div>Non-Surat Price</div>
                       <div>Profit (Surat / Non-Surat)</div>
                     </div>
-                    {viewProduct.weightVariants.map((v: any, idx: number) => {
-                      const vWeight = parseWeightGrams(v.weightLabel) || 1000;
-                      let vCost = getVariantBaseCost(v);
-                      if ((!vCost || vCost <= 0) && baseCost > 0) {
-                        vCost = Number(((baseCost / prodWeight) * vWeight).toFixed(2));
-                      }
-                      const vSurat =
-                        v.suratPrice != null && Number(v.suratPrice) > 0
-                          ? Number(v.suratPrice)
-                          : calculateDynamicSellingPrice(vCost, 25, vWeight);
-                      const vNonSurat = v.sellingPrice
-                        ? Number(v.sellingPrice)
-                        : calculateDynamicSellingPrice(vCost, 40, vWeight);
-                      const vsMetrics = calculateProfitMetrics(vSurat, vCost);
-                      const vnsMetrics = calculateProfitMetrics(vNonSurat, vCost);
-                      return (
-                        <div key={idx} className="grid grid-cols-5 gap-2 text-[11px] py-1.5 border-b border-[#E9E4D9]/40 items-center">
-                          <div className="font-semibold text-[#183D32]">{v.weightLabel}</div>
-                          <div className="text-[#5C6058]">{formatINR(vCost)}</div>
-                          <div className="font-bold text-amber-900">{formatINR(vSurat)}</div>
-                          <div className="font-bold text-emerald-800">{formatINR(vNonSurat)}</div>
-                          <div className="text-[#245746] font-semibold text-[10px]">
-                            +{formatINR(vsMetrics.profitAmount)} ({vsMetrics.profitPercent}%) / +{formatINR(vnsMetrics.profitAmount)} ({vnsMetrics.profitPercent}%)
+                    {editingDetails ? (
+                      detailDraft.weightVariants.map((dv, idx) => {
+                        const vc = Number(dv.purchasePrice) || 0;
+                        const vs = Number(dv.suratPrice) || 0;
+                        const vns = Number(dv.sellingPrice) || 0;
+                        const vsMetrics = calculateProfitMetrics(vs, vc);
+                        const vnsMetrics = calculateProfitMetrics(vns, vc);
+                        return (
+                          <div key={dv.id || idx} className="grid grid-cols-5 gap-2 text-[11px] py-1.5 border-b border-[#E9E4D9]/40 items-center">
+                            <div className="font-semibold text-[#183D32]">{dv.weightLabel}</div>
+                            <div>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={dv.purchasePrice}
+                                onChange={e =>
+                                  setDetailDraft(d => ({
+                                    ...d,
+                                    weightVariants: d.weightVariants.map((item, i) =>
+                                      i === idx ? { ...item, purchasePrice: e.target.value } : item
+                                    ),
+                                  }))
+                                }
+                                className="w-full px-2 py-1 rounded-md bg-white border border-[#C8A96B] text-[11px] text-[#2B2E28] focus:outline-none focus:ring-2 focus:ring-[#183D32]/20"
+                                aria-label={`${dv.weightLabel} cost price`}
+                              />
+                            </div>
+                            <div>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={dv.suratPrice}
+                                onChange={e =>
+                                  setDetailDraft(d => ({
+                                    ...d,
+                                    weightVariants: d.weightVariants.map((item, i) =>
+                                      i === idx ? { ...item, suratPrice: e.target.value } : item
+                                    ),
+                                  }))
+                                }
+                                className="w-full px-2 py-1 rounded-md bg-amber-50/70 border border-amber-300 text-[11px] font-bold text-amber-900 focus:outline-none focus:ring-2 focus:ring-amber-400/40"
+                                aria-label={`${dv.weightLabel} Surat price`}
+                              />
+                            </div>
+                            <div>
+                              <input
+                                type="number"
+                                min={0.01}
+                                step="any"
+                                required
+                                value={dv.sellingPrice}
+                                onChange={e =>
+                                  setDetailDraft(d => ({
+                                    ...d,
+                                    weightVariants: d.weightVariants.map((item, i) =>
+                                      i === idx ? { ...item, sellingPrice: e.target.value } : item
+                                    ),
+                                  }))
+                                }
+                                className="w-full px-2 py-1 rounded-md bg-emerald-50/70 border border-emerald-300 text-[11px] font-bold text-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-400/40"
+                                aria-label={`${dv.weightLabel} Non-Surat price`}
+                              />
+                            </div>
+                            <div className="text-[#245746] font-semibold text-[10px]">
+                              {vsMetrics.profitAmount >= 0 ? '+' : ''}{formatINR(vsMetrics.profitAmount)} ({vsMetrics.profitPercent}%) / {vnsMetrics.profitAmount >= 0 ? '+' : ''}{formatINR(vnsMetrics.profitAmount)} ({vnsMetrics.profitPercent}%)
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })
+                    ) : (
+                      viewProduct.weightVariants.map((v: any, idx: number) => {
+                        const vWeight = parseWeightGrams(v.weightLabel) || 1000;
+                        let vCost = getVariantBaseCost(v);
+                        if ((!vCost || vCost <= 0) && baseCost > 0) {
+                          vCost = Number(((baseCost / prodWeight) * vWeight).toFixed(2));
+                        }
+                        const vSurat =
+                          v.suratPrice != null && Number(v.suratPrice) > 0
+                            ? Number(v.suratPrice)
+                            : calculateDynamicSellingPrice(vCost, 25, vWeight);
+                        const vNonSurat = v.sellingPrice
+                          ? Number(v.sellingPrice)
+                          : calculateDynamicSellingPrice(vCost, 40, vWeight);
+                        const vsMetrics = calculateProfitMetrics(vSurat, vCost);
+                        const vnsMetrics = calculateProfitMetrics(vNonSurat, vCost);
+                        return (
+                          <div key={idx} className="grid grid-cols-5 gap-2 text-[11px] py-1.5 border-b border-[#E9E4D9]/40 items-center">
+                            <div className="font-semibold text-[#183D32]">{v.weightLabel}</div>
+                            <div className="text-[#5C6058]">{formatINR(vCost)}</div>
+                            <div className="font-bold text-amber-900">{formatINR(vSurat)}</div>
+                            <div className="font-bold text-emerald-800">{formatINR(vNonSurat)}</div>
+                            <div className="text-[#245746] font-semibold text-[10px]">
+                              +{formatINR(vsMetrics.profitAmount)} ({vsMetrics.profitPercent}%) / +{formatINR(vnsMetrics.profitAmount)} ({vnsMetrics.profitPercent}%)
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 )}
               </form>
