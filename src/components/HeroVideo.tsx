@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import type { CatalogProduct } from '../data/products';
 import { HeroChristmasDecor, HeroChristmasHeadline } from './HeroChristmasDecor';
+import { HeroNewYearAccent, HeroNewYearBadge } from './HeroNewYearAccent';
 import { NewlyAddedProductsStrip } from './NewlyAddedProductsStrip';
 import './HeroVideo.css';
 
@@ -114,6 +115,7 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
 
   const website = publicSettings?.website;
   const isChristmasTheme = website?.seasonalTheme === 'christmas';
+  const isNewYear2027Theme = website?.seasonalTheme === 'new_year_2027';
   const eyebrowText = (website?.welcomeEyebrow || '').trim() || 'NEW LAUNCH • ROYAL HARVEST RESERVE';
   const headlineText = (website?.welcomeTitle || '').trim() || 'Welcome to Seth And Sons DryFruits';
   const subtitleText =
@@ -261,6 +263,9 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
       {isChristmasTheme && (
         <HeroChristmasDecor isDark={isDark} shouldReduceMotion={Boolean(shouldReduceMotion)} />
       )}
+      {isNewYear2027Theme && (
+        <HeroNewYearAccent isDark={isDark} shouldReduceMotion={Boolean(shouldReduceMotion)} />
+      )}
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-24 sm:pt-28 pb-7 sm:pb-9">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-8 items-center">
           {/* LEFT EDITORIAL COLUMN (Infused smoothly beside serene mountain slopes) */}
@@ -271,14 +276,17 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
             className="lg:col-span-6 lg:pl-16 xl:pl-24 space-y-5"
           >
             {/* Eyebrow Reserve Pill */}
-            <div
-              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-[10px] sm:text-[11px] font-semibold tracking-[0.14em] uppercase shadow-xs ${isDark
-                ? 'bg-[#1D1B17]/90 border-[#C6A15B]/40 text-[#DFC471]'
-                : 'bg-[#FFFDF8]/95 border-[#D8C59B] text-[#8E6A29]'
-                }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>{eyebrowText}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-[10px] sm:text-[11px] font-semibold tracking-[0.14em] uppercase shadow-xs ${isDark
+                  ? 'bg-[#1D1B17]/90 border-[#C6A15B]/40 text-[#DFC471]'
+                  : 'bg-[#FFFDF8]/95 border-[#D8C59B] text-[#8E6A29]'
+                  }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>{eyebrowText}</span>
+              </div>
+              {isNewYear2027Theme && <HeroNewYearBadge isDark={isDark} />}
             </div>
 
             {/* Editorial Serif Headline */}
@@ -291,11 +299,37 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
                 shouldReduceMotion={Boolean(shouldReduceMotion)}
               />
             ) : (
-              <h1 className="font-serif font-medium tracking-[-0.02em] leading-[1.06] text-4xl sm:text-5xl xl:text-[3.5rem]">
-                <span className="block">{titleParts.lead}</span>
-                {titleParts.brand && <span className="block">{titleParts.brand}</span>}
+              <h1
+                className={`font-serif tracking-[-0.025em] leading-[1.04] text-4xl sm:text-5xl xl:text-[3.65rem] ${
+                  isDark
+                    ? '[text-shadow:0_2px_18px_rgba(0,0,0,0.45)]'
+                    : '[text-shadow:0_1px_14px_rgba(250,247,240,0.92)]'
+                }`}
+              >
+                <span
+                  className={`block italic font-normal text-[0.62em] tracking-[0.015em] leading-[1.2] mb-0.5 ${
+                    isDark ? 'text-[#DFC471]' : 'text-[#7A591D]'
+                  }`}
+                >
+                  {titleParts.lead}
+                </span>
+                {titleParts.brand && (
+                  <span
+                    className={`block font-semibold ${
+                      isDark ? 'text-[#FAF6EE]' : 'text-[#151513]'
+                    }`}
+                  >
+                    {titleParts.brand}
+                  </span>
+                )}
                 {titleParts.accent && (
-                  <span className={isDark ? 'block text-[#DFC471]' : 'block text-[#203B25]'}>
+                  <span
+                    className={`inline-block font-semibold bg-clip-text text-transparent ${
+                      isDark
+                        ? 'bg-gradient-to-r from-[#DFC471] via-[#FCE59A] to-[#C6A15B] drop-shadow-[0_2px_14px_rgba(223,196,113,0.22)]'
+                        : 'bg-gradient-to-r from-[#8A6117] via-[#C89B3C] to-[#744F11] drop-shadow-[0_1px_10px_rgba(200,155,60,0.16)]'
+                    }`}
+                  >
                     {titleParts.accent}
                   </span>
                 )}
@@ -350,13 +384,10 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
               <button
                 type="button"
                 onClick={handleOpenInCatalog}
-                className={`inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-full text-xs sm:text-[13px] font-semibold uppercase tracking-[0.09em] whitespace-nowrap transition-all cursor-pointer shadow-sm ${isDark
-                  ? 'bg-[#C6A15B] text-[#14130F] hover:bg-[#D5B26E]'
-                  : 'bg-[#203B25] text-white hover:bg-[#172B1B]'
-                  }`}
+                className="group inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-full text-xs sm:text-[13px] font-semibold uppercase tracking-[0.09em] whitespace-nowrap transition-all duration-200 cursor-pointer bg-white text-[#151513] border-[1.5px] border-[#C8A24A] shadow-[0_6px_18px_-6px_rgba(184,142,48,0.3)] hover:bg-[#FFFBF0] hover:border-[#A87F24] hover:shadow-[0_10px_24px_-6px_rgba(184,142,48,0.42)] focus:outline-none focus:ring-2 focus:ring-[#C8A24A]/40"
               >
                 <span>View Launch in Catalog</span>
-                <ArrowRight className="w-4 h-4 shrink-0" />
+                <ArrowRight className="w-4 h-4 shrink-0 text-[#9A7120] transition-transform duration-200 group-hover:translate-x-0.5" />
               </button>
             </div>
 
@@ -553,13 +584,10 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
                       <button
                         type="button"
                         onClick={handleOpenInCatalog}
-                        className={`w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold uppercase tracking-[0.09em] whitespace-nowrap transition-colors cursor-pointer shadow-xs ${isDark
-                          ? 'bg-[#C6A15B] text-[#14130F] hover:bg-[#D5B26E]'
-                          : 'bg-[#183321] text-white hover:bg-[#122619]'
-                          }`}
+                        className="group w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold uppercase tracking-[0.09em] whitespace-nowrap transition-all duration-200 cursor-pointer bg-white text-[#151513] border-[1.5px] border-[#C8A24A] shadow-[0_6px_18px_-6px_rgba(184,142,48,0.28)] hover:bg-[#FFFBF0] hover:border-[#A87F24] hover:shadow-[0_10px_24px_-6px_rgba(184,142,48,0.4)] focus:outline-none focus:ring-2 focus:ring-[#C8A24A]/40"
                       >
                         <span>Open in Catalog</span>
-                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0 text-[#9A7120] transition-transform duration-200 group-hover:translate-x-0.5" />
                       </button>
                     </div>
                   </div>

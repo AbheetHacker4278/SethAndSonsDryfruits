@@ -8870,7 +8870,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     newlyAddedSectionEnabled: z.boolean().optional(),
     newlyAddedSectionTitle: z.string().trim().max(80).optional(),
     newlyAddedProductIds: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
-    seasonalTheme: z.enum(['normal', 'christmas']).optional(),
+    seasonalTheme: z.enum(['normal', 'christmas', 'new_year_2027']).optional(),
     navbarItems: z
       .array(
         z.object({
@@ -8988,8 +8988,10 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         input.seasonalTheme !== undefined
           ? input.seasonalTheme
           : current.seasonalTheme === 'christmas'
-          ? 'christmas'
-          : 'normal',
+            ? 'christmas'
+            : current.seasonalTheme === 'new_year_2027'
+              ? 'new_year_2027'
+              : 'normal',
       navbarItems:
         input.navbarItems !== undefined
           ? normalizeNavbarItems(input.navbarItems)

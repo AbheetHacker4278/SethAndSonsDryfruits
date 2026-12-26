@@ -127,7 +127,7 @@ export const DEFAULT_WEBSITE_SETTINGS = {
   newlyAddedSectionEnabled: true,
   newlyAddedSectionTitle: 'Newly Added Products',
   newlyAddedProductIds: [] as string[],
-  seasonalTheme: 'normal' as 'normal' | 'christmas',
+  seasonalTheme: 'normal' as 'normal' | 'christmas' | 'new_year_2027',
   navbarItems: DEFAULT_NAVBAR_ITEMS,
   promotionalSections: [
     {
@@ -1719,7 +1719,12 @@ function normalizeWebsiteSettings(raw?: Record<string, any>): typeof DEFAULT_WEB
     newlyAddedProductIds: Array.isArray(src.newlyAddedProductIds)
       ? src.newlyAddedProductIds.map(String).filter(Boolean)
       : [...DEFAULT_WEBSITE_SETTINGS.newlyAddedProductIds],
-    seasonalTheme: src.seasonalTheme === 'christmas' ? 'christmas' : 'normal',
+    seasonalTheme:
+      src.seasonalTheme === 'christmas'
+        ? 'christmas'
+        : src.seasonalTheme === 'new_year_2027'
+          ? 'new_year_2027'
+          : 'normal',
     navbarItems: Array.isArray(src.navbarItems)
       ? normalizeNavbarItems(src.navbarItems)
       : DEFAULT_WEBSITE_SETTINGS.navbarItems.map(item => ({ ...item })),

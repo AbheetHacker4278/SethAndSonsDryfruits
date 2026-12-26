@@ -44,7 +44,7 @@ interface WebsiteSettings {
   newlyAddedSectionEnabled: boolean;
   newlyAddedSectionTitle: string;
   newlyAddedProductIds: string[];
-  seasonalTheme: 'normal' | 'christmas';
+  seasonalTheme: 'normal' | 'christmas' | 'new_year_2027';
   navbarItems: NavbarItemConfig[];
   promotionalSections: Array<{ title: string; subtitle: string; active: boolean }>;
   footerAbout: string;
@@ -108,7 +108,12 @@ export default function AdminWebsiteSettings() {
         newlyAddedProductIds: Array.isArray(ws.newlyAddedProductIds)
           ? ws.newlyAddedProductIds
           : [],
-        seasonalTheme: ws.seasonalTheme === 'christmas' ? 'christmas' : 'normal',
+        seasonalTheme:
+          ws.seasonalTheme === 'christmas'
+            ? 'christmas'
+            : ws.seasonalTheme === 'new_year_2027'
+              ? 'new_year_2027'
+              : 'normal',
         navbarItems: Array.isArray(ws.navbarItems)
           ? ws.navbarItems
           : DEFAULT_NAVBAR_ITEMS.map(item => ({ ...item })),
@@ -164,7 +169,11 @@ export default function AdminWebsiteSettings() {
           ? res.settings.newlyAddedProductIds
           : nextSettings.newlyAddedProductIds,
         seasonalTheme:
-          res.settings.seasonalTheme === 'christmas' ? 'christmas' : 'normal',
+          res.settings.seasonalTheme === 'christmas'
+            ? 'christmas'
+            : res.settings.seasonalTheme === 'new_year_2027'
+              ? 'new_year_2027'
+              : 'normal',
         navbarItems: Array.isArray(res.settings.navbarItems)
           ? res.settings.navbarItems
           : nextSettings.navbarItems,
@@ -292,11 +301,15 @@ export default function AdminWebsiteSettings() {
                     className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
                       settings.seasonalTheme === 'christmas'
                         ? 'bg-[#183D32] border-[#C8A96B] text-[#F5D384]'
-                        : 'bg-[#FAF3E3] border-[#E8D5A7] text-[#8F6C2B]'
+                        : settings.seasonalTheme === 'new_year_2027'
+                          ? 'bg-[#203B25] border-[#DFC471] text-[#FCE59A]'
+                          : 'bg-[#FAF3E3] border-[#E8D5A7] text-[#8F6C2B]'
                     }`}
                   >
                     {settings.seasonalTheme === 'christmas' ? (
                       <Snowflake className="w-4 h-4" />
+                    ) : settings.seasonalTheme === 'new_year_2027' ? (
+                      <Sparkles className="w-4 h-4" />
                     ) : (
                       <Sun className="w-4 h-4" />
                     )}
@@ -306,7 +319,7 @@ export default function AdminWebsiteSettings() {
                       Storefront Seasonal Theme
                     </h2>
                     <p className="text-[11px] text-[#5C6058]">
-                      Switch the Customer Home Page hero between the classic Normal theme and the festive Christmas theme with one click.
+                      Switch the Customer Home Page hero between Normal, Christmas, and minimal New Year 2027 sparkles.
                     </p>
                   </div>
                 </div>
@@ -314,13 +327,20 @@ export default function AdminWebsiteSettings() {
                   className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border ${
                     settings.seasonalTheme === 'christmas'
                       ? 'bg-[#183D32] text-[#FCE8B2] border-[#C8A96B]'
-                      : 'bg-[#FAF8F5] text-[#5C6058] border-[#E9E4D9]'
+                      : settings.seasonalTheme === 'new_year_2027'
+                        ? 'bg-[#203B25] text-[#FCE59A] border-[#DFC471]'
+                        : 'bg-[#FAF8F5] text-[#5C6058] border-[#E9E4D9]'
                   }`}
                 >
                   {settings.seasonalTheme === 'christmas' ? (
                     <>
                       <Snowflake className="w-3 h-3 text-[#F3CE7A]" />
                       <span>Christmas Theme Active</span>
+                    </>
+                  ) : settings.seasonalTheme === 'new_year_2027' ? (
+                    <>
+                      <Sparkles className="w-3 h-3 text-[#F5D384]" />
+                      <span>New Year 2027 Active</span>
                     </>
                   ) : (
                     <>
@@ -331,7 +351,7 @@ export default function AdminWebsiteSettings() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <button
                   type="button"
                   disabled={saving}
@@ -419,6 +439,65 @@ export default function AdminWebsiteSettings() {
                     }`}
                   >
                     {settings.seasonalTheme === 'christmas' ? 'Active' : 'Switch'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    const nextTheme =
+                      settings.seasonalTheme === 'new_year_2027' ? 'normal' : 'new_year_2027';
+                    const next = { ...settings, seasonalTheme: nextTheme as WebsiteSettings['seasonalTheme'] };
+                    setSettings(next);
+                    void persistWebsiteSettings(
+                      next,
+                      nextTheme === 'new_year_2027'
+                        ? 'Minimal New Year 2027 sparkles are now live!'
+                        : 'Switched storefront back to Normal Theme.'
+                    );
+                  }}
+                  className={`flex items-center justify-between gap-3 p-4 rounded-2xl border text-left transition cursor-pointer disabled:opacity-60 ${
+                    settings.seasonalTheme === 'new_year_2027'
+                      ? 'bg-[#203B25] border-2 border-[#DFC471] text-white shadow-sm'
+                      : 'bg-[#F8F6F0] border-[#E9E4D9] hover:border-[#C8A96B]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+                        settings.seasonalTheme === 'new_year_2027'
+                          ? 'bg-[#DFC471]/20 border-[#DFC471]/70 text-[#FCE59A]'
+                          : 'bg-[#8F6C2B] border-[#8F6C2B] text-[#FFF4D2]'
+                      }`}
+                    >
+                      <Sparkles className="w-5 h-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div
+                        className={`font-semibold text-sm ${
+                          settings.seasonalTheme === 'new_year_2027' ? 'text-[#FCE59A]' : 'text-[#183D32]'
+                        }`}
+                      >
+                        New Year 2027
+                      </div>
+                      <div
+                        className={`text-[11px] ${
+                          settings.seasonalTheme === 'new_year_2027' ? 'text-white/80' : 'text-[#5C6058]'
+                        }`}
+                      >
+                        Subtle gold sparkle accents &amp; minimal greeting pill
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                      settings.seasonalTheme === 'new_year_2027'
+                        ? 'bg-[#DFC471] text-[#183D32]'
+                        : 'bg-[#8F6C2B] text-white'
+                    }`}
+                  >
+                    {settings.seasonalTheme === 'new_year_2027' ? 'Active' : 'Switch'}
                   </span>
                 </button>
               </div>

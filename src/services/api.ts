@@ -693,7 +693,7 @@ export interface PublicWebsiteSettings {
   newlyAddedSectionEnabled?: boolean;
   newlyAddedSectionTitle?: string;
   newlyAddedProductIds?: string[];
-  seasonalTheme?: 'normal' | 'christmas';
+  seasonalTheme?: 'normal' | 'christmas' | 'new_year_2027';
   navbarItems?: NavbarItemConfig[];
   promotionalSections: Array<{ title: string; subtitle: string; active: boolean }>;
   footerAbout: string;
