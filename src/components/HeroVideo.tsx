@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import type { CatalogProduct } from '../data/products';
 import { HeroChristmasDecor, HeroChristmasHeadline } from './HeroChristmasDecor';
+import { NewlyAddedProductsStrip } from './NewlyAddedProductsStrip';
 import './HeroVideo.css';
 
 const HERO_SPOTLIGHT_COUNT = 5;
@@ -615,6 +616,16 @@ export function HeroVideo({ onExplore: _onExplore, onRequestOrder }: HeroVideoPr
             </div>
           </motion.div>
         </div>
+
+        {/* Admin-Controlled Newly Added Products Horizontal Carousel */}
+        <NewlyAddedProductsStrip
+          products={products}
+          selectedIds={website?.newlyAddedProductIds}
+          fallbackSelectedIds={website?.newlyLaunchedProductIds}
+          title={website?.newlyAddedSectionTitle}
+          enabled={website?.newlyAddedSectionEnabled !== false}
+          isDark={isDark}
+        />
 
         {/* Centered Elevated Cream Assurance Pill Card bridging smoothly over the Provenance Band */}
         <div

@@ -124,6 +124,9 @@ export const DEFAULT_WEBSITE_SETTINGS = {
   welcomeSubtitle: 'Discover our latest hand-graded Jammu & Kashmir harvest, curated fresh for discerning tables.',
   welcomeCtaLabel: 'Enter Website',
   newlyLaunchedProductIds: [] as string[],
+  newlyAddedSectionEnabled: true,
+  newlyAddedSectionTitle: 'Newly Added Products',
+  newlyAddedProductIds: [] as string[],
   seasonalTheme: 'normal' as 'normal' | 'christmas',
   navbarItems: DEFAULT_NAVBAR_ITEMS,
   promotionalSections: [
@@ -1705,6 +1708,17 @@ function normalizeWebsiteSettings(raw?: Record<string, any>): typeof DEFAULT_WEB
     newlyLaunchedProductIds: Array.isArray(src.newlyLaunchedProductIds)
       ? src.newlyLaunchedProductIds.map(String).filter(Boolean)
       : [...DEFAULT_WEBSITE_SETTINGS.newlyLaunchedProductIds],
+    newlyAddedSectionEnabled:
+      typeof src.newlyAddedSectionEnabled === 'boolean'
+        ? src.newlyAddedSectionEnabled
+        : DEFAULT_WEBSITE_SETTINGS.newlyAddedSectionEnabled,
+    newlyAddedSectionTitle:
+      typeof src.newlyAddedSectionTitle === 'string' && src.newlyAddedSectionTitle.trim()
+        ? src.newlyAddedSectionTitle.trim()
+        : DEFAULT_WEBSITE_SETTINGS.newlyAddedSectionTitle,
+    newlyAddedProductIds: Array.isArray(src.newlyAddedProductIds)
+      ? src.newlyAddedProductIds.map(String).filter(Boolean)
+      : [...DEFAULT_WEBSITE_SETTINGS.newlyAddedProductIds],
     seasonalTheme: src.seasonalTheme === 'christmas' ? 'christmas' : 'normal',
     navbarItems: Array.isArray(src.navbarItems)
       ? normalizeNavbarItems(src.navbarItems)

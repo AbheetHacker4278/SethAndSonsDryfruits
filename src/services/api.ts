@@ -690,6 +690,9 @@ export interface PublicWebsiteSettings {
   welcomeSubtitle?: string;
   welcomeCtaLabel?: string;
   newlyLaunchedProductIds?: string[];
+  newlyAddedSectionEnabled?: boolean;
+  newlyAddedSectionTitle?: string;
+  newlyAddedProductIds?: string[];
   seasonalTheme?: 'normal' | 'christmas';
   navbarItems?: NavbarItemConfig[];
   promotionalSections: Array<{ title: string; subtitle: string; active: boolean }>;

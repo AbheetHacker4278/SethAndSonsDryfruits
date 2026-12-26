@@ -41,6 +41,9 @@ interface WebsiteSettings {
   welcomeSubtitle: string;
   welcomeCtaLabel: string;
   newlyLaunchedProductIds: string[];
+  newlyAddedSectionEnabled: boolean;
+  newlyAddedSectionTitle: string;
+  newlyAddedProductIds: string[];
   seasonalTheme: 'normal' | 'christmas';
   navbarItems: NavbarItemConfig[];
   promotionalSections: Array<{ title: string; subtitle: string; active: boolean }>;
@@ -73,6 +76,7 @@ export default function AdminWebsiteSettings() {
   const [newNavIcon, setNewNavIcon] = useState<NavbarIconKey>('link');
   const [newNavNewTab, setNewNavNewTab] = useState(false);
   const [launchSearch, setLaunchSearch] = useState('');
+  const [newlyAddedSearch, setNewlyAddedSearch] = useState('');
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const loadSettings = async () => {
@@ -97,6 +101,12 @@ export default function AdminWebsiteSettings() {
         welcomeCtaLabel: ws.welcomeCtaLabel || 'Enter Website',
         newlyLaunchedProductIds: Array.isArray(ws.newlyLaunchedProductIds)
           ? ws.newlyLaunchedProductIds
+          : [],
+        newlyAddedSectionEnabled:
+          typeof ws.newlyAddedSectionEnabled === 'boolean' ? ws.newlyAddedSectionEnabled : true,
+        newlyAddedSectionTitle: ws.newlyAddedSectionTitle || 'Newly Added Products',
+        newlyAddedProductIds: Array.isArray(ws.newlyAddedProductIds)
+          ? ws.newlyAddedProductIds
           : [],
         seasonalTheme: ws.seasonalTheme === 'christmas' ? 'christmas' : 'normal',
         navbarItems: Array.isArray(ws.navbarItems)
@@ -144,6 +154,15 @@ export default function AdminWebsiteSettings() {
         newlyLaunchedProductIds: Array.isArray(res.settings.newlyLaunchedProductIds)
           ? res.settings.newlyLaunchedProductIds
           : nextSettings.newlyLaunchedProductIds,
+        newlyAddedSectionEnabled:
+          typeof res.settings.newlyAddedSectionEnabled === 'boolean'
+            ? res.settings.newlyAddedSectionEnabled
+            : nextSettings.newlyAddedSectionEnabled,
+        newlyAddedSectionTitle:
+          res.settings.newlyAddedSectionTitle ?? nextSettings.newlyAddedSectionTitle,
+        newlyAddedProductIds: Array.isArray(res.settings.newlyAddedProductIds)
+          ? res.settings.newlyAddedProductIds
+          : nextSettings.newlyAddedProductIds,
         seasonalTheme:
           res.settings.seasonalTheme === 'christmas' ? 'christmas' : 'normal',
         navbarItems: Array.isArray(res.settings.navbarItems)
@@ -1001,6 +1020,219 @@ export default function AdminWebsiteSettings() {
                             <div className="text-[10px] text-[#7B7E76]">
                               {p.sku || p.id} • 40%: ₹{p.price}
                             </div>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            </AdminCard>
+
+            {/* Newly Added Products Carousel Strip (Below Hero Grid) */}
+            <AdminCard className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-[#183D32]">
+                  <Sparkles className="w-5 h-5 text-[#C8A96B]" />
+                  <div>
+                    <h2 className="font-admin-serif text-xl font-semibold">
+                      Newly Added Products Carousel
+                    </h2>
+                    <p className="text-[11px] text-[#7B7E76]">
+                      Controls the horizontal product strip shown directly beneath the Home Hero section (desktop 6-card carousel, mobile swipe strip).
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] cursor-pointer font-semibold text-[#183D32]">
+                    <input
+                      type="checkbox"
+                      checked={settings.newlyAddedSectionEnabled}
+                      onChange={e =>
+                        setSettings({ ...settings, newlyAddedSectionEnabled: e.target.checked })
+                      }
+                      className="accent-[#183D32] rounded"
+                    />
+                    <span>Show Carousel on Home</span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      void persistWebsiteSettings(
+                        settings,
+                        'Newly Added Products carousel updated live on the Home page.'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold disabled:opacity-60 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5 text-[#C8A96B]" />
+                    <span>{saving ? 'Saving...' : 'Save Section'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-medium text-[#252923] mb-1">Section Title</label>
+                  <input
+                    value={settings.newlyAddedSectionTitle}
+                    onChange={e =>
+                      setSettings({ ...settings, newlyAddedSectionTitle: e.target.value })
+                    }
+                    placeholder="Newly Added Products"
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#E9E4D9] bg-[#F8F6F0]"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <div className="text-[11px] text-[#5C6058] bg-[#FAF3E3] border border-[#E8D5A7] rounded-xl px-3.5 py-2.5 w-full">
+                    Leave empty to auto-display your Hero Spotlight / latest published products. Select up to <strong>12 products</strong> to control the exact carousel order.
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-[#183D32]">
+                    Select &amp; Order Carousel Products ({settings.newlyAddedProductIds.length}/12 selected)
+                  </div>
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    {settings.newlyAddedProductIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSettings({ ...settings, newlyAddedProductIds: [] })}
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-[#C65B50] hover:bg-[#FCECEB] border border-[#F2C3BE] bg-white cursor-pointer shrink-0"
+                      >
+                        Clear All
+                      </button>
+                    )}
+                    <div className="relative flex-1 sm:w-64">
+                      <Search className="w-3.5 h-3.5 text-[#888B83] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="search"
+                        value={newlyAddedSearch}
+                        onChange={e => setNewlyAddedSearch(e.target.value)}
+                        placeholder="Search published products..."
+                        className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-white border border-[#E9E4D9] text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto pr-1">
+                  {products
+                    .filter(p => p.status === 'published')
+                    .filter(p => {
+                      const q = newlyAddedSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return `${p.name} ${p.sku || ''}`.toLowerCase().includes(q);
+                    })
+                    .map(p => {
+                      const selectedIdx = settings.newlyAddedProductIds.indexOf(p.id);
+                      const checked = selectedIdx >= 0;
+                      const limitReached = !checked && settings.newlyAddedProductIds.length >= 12;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          disabled={limitReached}
+                          onClick={() =>
+                            setSettings({
+                              ...settings,
+                              newlyAddedProductIds: checked
+                                ? settings.newlyAddedProductIds.filter(x => x !== p.id)
+                                : [...settings.newlyAddedProductIds, p.id].slice(0, 12),
+                            })
+                          }
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-medium transition-colors ${
+                            checked
+                              ? 'bg-[#183D32] text-white border-[#183D32] cursor-pointer'
+                              : limitReached
+                                ? 'bg-[#EFECE4] text-[#9A9E96] border-[#E9E4D9] cursor-not-allowed'
+                                : 'bg-white text-[#5C6058] border-[#E9E4D9] hover:border-[#C8A96B] cursor-pointer'
+                          }`}
+                        >
+                          {p.image && (
+                            <img
+                              src={p.image}
+                              alt=""
+                              className="w-4 h-4 rounded-full object-cover shrink-0"
+                            />
+                          )}
+                          <span>{p.name}</span>
+                          {checked && (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-[#C8A96B] text-[#150d09] font-bold">
+                              #{selectedIdx + 1}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                </div>
+
+                {settings.newlyAddedProductIds.length > 0 && (
+                  <div className="pt-2.5 border-t border-[#E9E4D9] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {settings.newlyAddedProductIds
+                      .map((id, idx) => ({ id, idx, product: products.find(p => p.id === id) }))
+                      .filter(entry => Boolean(entry.product))
+                      .map(({ id, idx, product: p }) => (
+                        <div
+                          key={id}
+                          className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-[#DFC996]"
+                        >
+                          <span className="text-[10px] font-bold text-[#8F6C2B] tabular-nums w-5 shrink-0">
+                            {idx + 1}.
+                          </span>
+                          <img
+                            src={p.image}
+                            alt={p.name}
+                            className="w-9 h-9 rounded-lg object-cover border border-[#E9E4D9] shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-[#183D32] truncate text-[11.5px]">{p.name}</div>
+                            <div className="text-[10px] text-[#7B7E76] truncate">
+                              {p.sku || p.id} • ₹{p.price}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              aria-label={`Move ${p.name} earlier`}
+                              onClick={() => {
+                                const next = [...settings.newlyAddedProductIds];
+                                [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                setSettings({ ...settings, newlyAddedProductIds: next });
+                              }}
+                              className="p-1 rounded-md hover:bg-[#F8F6F0] text-[#5C6058] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === settings.newlyAddedProductIds.length - 1}
+                              aria-label={`Move ${p.name} later`}
+                              onClick={() => {
+                                const next = [...settings.newlyAddedProductIds];
+                                [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                                setSettings({ ...settings, newlyAddedProductIds: next });
+                              }}
+                              className="p-1 rounded-md hover:bg-[#F8F6F0] text-[#5C6058] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Remove ${p.name} from carousel`}
+                              onClick={() =>
+                                setSettings({
+                                  ...settings,
+                                  newlyAddedProductIds: settings.newlyAddedProductIds.filter(x => x !== id),
+                                })
+                              }
+                              className="p-1 rounded-md hover:bg-[#FCECEB] text-[#C65B50] cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
                       ))}

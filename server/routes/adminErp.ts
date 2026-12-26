@@ -8746,6 +8746,9 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     welcomeSubtitle: z.string().trim().max(400).optional(),
     welcomeCtaLabel: z.string().trim().max(60).optional(),
     newlyLaunchedProductIds: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+    newlyAddedSectionEnabled: z.boolean().optional(),
+    newlyAddedSectionTitle: z.string().trim().max(80).optional(),
+    newlyAddedProductIds: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
     seasonalTheme: z.enum(['normal', 'christmas']).optional(),
     navbarItems: z
       .array(
@@ -8854,6 +8857,12 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
           ? input.welcomeCtaLabel.trim()
           : current.welcomeCtaLabel,
       newlyLaunchedProductIds: input.newlyLaunchedProductIds ?? current.newlyLaunchedProductIds,
+      newlyAddedSectionEnabled: input.newlyAddedSectionEnabled ?? current.newlyAddedSectionEnabled,
+      newlyAddedSectionTitle:
+        typeof input.newlyAddedSectionTitle === 'string' && input.newlyAddedSectionTitle.trim()
+          ? input.newlyAddedSectionTitle.trim()
+          : current.newlyAddedSectionTitle,
+      newlyAddedProductIds: input.newlyAddedProductIds ?? current.newlyAddedProductIds,
       seasonalTheme:
         input.seasonalTheme !== undefined
           ? input.seasonalTheme
