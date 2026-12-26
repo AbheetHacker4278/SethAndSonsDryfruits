@@ -120,6 +120,7 @@ import {
   compareTwoDatesPnl,
   getDailyPnlReport,
   getHistoricalPnlReport,
+  resolveOrderItemCost,
 } from '../utils/salesPnlAnalytics.ts';
 import {
   buildProductPerformanceExport,
@@ -6041,6 +6042,116 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     res.send(csv);
   });
 
+  async function enrichCustomerOrdersWithCogs(hydratedOrders: any[]) {
+    if (!hydratedOrders.length) {
+      return {
+        orders: [] as any[],
+        totalCogs: 0,
+        totalGrossProfit: 0,
+        hasMissingCogs: false,
+      };
+    }
+
+    const productIds = new Set<string>();
+    const variantIds = new Set<string>();
+    for (const o of hydratedOrders) {
+      for (const it of o.items || []) {
+        if (it.productId) productIds.add(String(it.productId));
+        if (it.variantId) variantIds.add(String(it.variantId));
+      }
+    }
+
+    const [prodRows, varRows] = await Promise.all([
+      productIds.size > 0
+        ? db.models.Product.find(
+            { id: { $in: Array.from(productIds) } },
+            { id: 1, purchasePrice: 1, unit: 1, _id: 0 }
+          ).lean()
+        : Promise.resolve([]),
+      variantIds.size > 0
+        ? db.models.ProductVariant.find(
+            { id: { $in: Array.from(variantIds) } },
+            { id: 1, purchasePrice: 1, _id: 0 }
+          ).lean()
+        : Promise.resolve([]),
+    ]);
+
+    const prodMap = new Map(prodRows.map((p: any) => [String(p.id), p]));
+    const varMap = new Map(varRows.map((v: any) => [String(v.id), v]));
+
+    let totalCogs = 0;
+    let totalGrossProfit = 0;
+    let hasMissingCogs = false;
+
+    const ordersWithCogs = hydratedOrders.map(o => {
+      const st = String(o.status || '');
+      const isCancelledOrReturned = st === 'cancelled' || st === 'returned';
+      const items = Array.isArray(o.items) ? o.items : [];
+
+      let derivedCogs = 0;
+      let orderHasMissingItemCost = false;
+
+      const enrichedItems = items.map((it: any) => {
+        const prod = it.productId ? prodMap.get(String(it.productId)) : null;
+        const variant = it.variantId ? varMap.get(String(it.variantId)) : null;
+        const cRes = resolveOrderItemCost(it, prod, variant);
+        derivedCogs += cRes.cost;
+        if (cRes.missing) orderHasMissingItemCost = true;
+        return {
+          ...it,
+          itemCogs: isCancelledOrReturned ? 0 : Math.round(cRes.cost),
+          cogsMissing: !isCancelledOrReturned && cRes.missing,
+        };
+      });
+
+      const storedOrderCogs = Number(o.costOfGoods || 0);
+      const orderCogs = isCancelledOrReturned
+        ? 0
+        : storedOrderCogs > 0
+          ? Math.round(storedOrderCogs)
+          : Math.round(derivedCogs);
+
+      const cogsMissing =
+        !isCancelledOrReturned &&
+        storedOrderCogs <= 0 &&
+        (orderHasMissingItemCost || (items.length === 0 && orderCogs <= 0));
+
+      const grossSales = isCancelledOrReturned
+        ? 0
+        : Number(o.subtotal || 0) + Number(o.shippingCharge || 0);
+      const discounts = isCancelledOrReturned ? 0 : Number(o.discountAmount || 0);
+      const refunds = Number(o.refundAmount || 0);
+      const netSales = Math.max(0, grossSales - discounts - refunds);
+      const grossProfit = isCancelledOrReturned ? 0 : Math.round(netSales - orderCogs);
+      const profitMarginPercent =
+        !isCancelledOrReturned && netSales > 0
+          ? Number(((grossProfit / netSales) * 100).toFixed(1))
+          : 0;
+
+      if (!isCancelledOrReturned) {
+        totalCogs += orderCogs;
+        totalGrossProfit += grossProfit;
+        if (cogsMissing) hasMissingCogs = true;
+      }
+
+      return {
+        ...o,
+        items: enrichedItems,
+        cogs: orderCogs,
+        cogsMissing,
+        grossProfit,
+        profitMarginPercent,
+      };
+    });
+
+    return {
+      orders: ordersWithCogs,
+      totalCogs: Math.round(totalCogs),
+      totalGrossProfit: Math.round(totalGrossProfit),
+      hasMissingCogs,
+    };
+  }
+
   router.get('/customers/:id', requirePermission('customers'), async (req, res) => {
     const cust = await db.models.Customer.findOne({ id: req.params.id, role: 'customer' }, { _id: 0 }).lean();
     if (!cust) {
@@ -6057,6 +6168,12 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       .reduce((s, o) => s + Number(o.totalAmount || 0), 0);
 
     const hydratedOrders = await Promise.all(orders.map(o => hydrateOrder(db, o)));
+    const {
+      orders: enrichedOrders,
+      totalCogs,
+      totalGrossProfit,
+      hasMissingCogs,
+    } = await enrichCustomerOrdersWithCogs(hydratedOrders);
 
     res.json({
       customer: {
@@ -6086,8 +6203,11 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         createdAt: cust.createdAt,
         daysSinceCreated: computeDaysSinceCreated(cust.createdAt),
         lifetimeSpending,
+        totalCogs,
+        totalGrossProfit,
+        hasMissingCogs,
       },
-      orders: hydratedOrders,
+      orders: enrichedOrders,
       addresses,
     });
   });
@@ -6119,7 +6239,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       .sort({ createdAt: -1 })
       .lean();
     const hydrated = await Promise.all(orders.map(o => hydrateOrder(db, o)));
-    res.json({ orders: hydrated });
+    const { orders: enrichedOrders } = await enrichCustomerOrdersWithCogs(hydrated);
+    res.json({ orders: enrichedOrders });
   });
 
   router.delete('/customers/:id', requirePermission('customers'), async (req, res) => {

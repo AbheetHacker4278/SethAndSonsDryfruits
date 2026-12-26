@@ -240,7 +240,7 @@ interface OrderComputedInfo {
   subsequentRefundDate: string | null;
 }
 
-function resolveOrderItemCost(
+export function resolveOrderItemCost(
   item: Record<string, any>,
   product?: Record<string, any> | null,
   variant?: Record<string, any> | null

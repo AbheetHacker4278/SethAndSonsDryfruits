@@ -1490,7 +1490,7 @@ export default function AdminCustomers() {
           onClose={() => setDetail(null)}
           title={detail?.customer?.name || 'Customer Profile'}
           subtitle={detail?.customer?.email}
-          maxWidth="max-w-2xl"
+          maxWidth="max-w-3xl"
         >
           {detail && (
             <div className="space-y-4 text-xs">
@@ -1605,16 +1605,27 @@ export default function AdminCustomers() {
               </div>
 
               {/* Stats Summary */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
                   <div className="text-[#888B83]">Lifetime Spending</div>
-                  <div className="text-lg font-bold text-[#183D32]">
+                  <div className="text-lg font-bold text-[#183D32] tabular-nums">
                     {formatINR(detail.customer.lifetimeSpending)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-[#FAF3E3] border border-[#E8D5A7]">
+                  <div className="text-[#8F6C2B] font-medium">Total COGS</div>
+                  <div className="text-lg font-bold text-[#6B4E1B] tabular-nums">
+                    {formatINR(Number(detail.customer.totalCogs || 0))}
+                  </div>
+                  <div className="text-[10px] text-[#7A6232] mt-0.5 tabular-nums">
+                    {detail.customer.hasMissingCogs
+                      ? 'Some items missing cost'
+                      : `Profit: ${formatINR(Number(detail.customer.totalGrossProfit || 0))}`}
                   </div>
                 </div>
                 <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
                   <div className="text-[#888B83]">Total Orders</div>
-                  <div className="text-lg font-bold text-[#183D32]">{detail.orders.length}</div>
+                  <div className="text-lg font-bold text-[#183D32] tabular-nums">{detail.orders.length}</div>
                 </div>
                 <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
                   <div className="text-[#888B83]">Account Age</div>
@@ -1628,7 +1639,7 @@ export default function AdminCustomers() {
                 </div>
                 <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9]">
                   <div className="text-[#888B83]">Loyalty Points</div>
-                  <div className="text-lg font-bold text-[#8F6C2B]">{detail.customer.loyaltyPoints}</div>
+                  <div className="text-lg font-bold text-[#8F6C2B] tabular-nums">{detail.customer.loyaltyPoints}</div>
                 </div>
               </div>
 
@@ -1661,23 +1672,47 @@ export default function AdminCustomers() {
                     {detail.orders.map((o: any) => {
                       const isExpanded = Boolean(expandedOrders[o.id]);
                       const items = o.items || [];
+                      const isExcluded = o.status === 'cancelled' || o.status === 'returned';
+                      const orderCogs = Number(o.cogs ?? o.costOfGoods ?? 0);
+                      const orderGrossProfit = Number(o.grossProfit ?? 0);
+                      const orderMargin = Number(o.profitMarginPercent ?? 0);
                       return (
                         <div key={o.id} className="rounded-xl border border-[#E9E4D9] bg-white overflow-hidden">
                           <button
                             type="button"
                             onClick={() => toggleOrderExpand(o.id)}
-                            className="w-full p-3 flex items-center justify-between text-left hover:bg-[#F8F6F0]/60 transition cursor-pointer"
+                            className="w-full p-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-[#F8F6F0]/60 transition cursor-pointer"
                           >
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="font-bold text-[#183D32]">#{o.orderNumber}</span>
                               <span className="text-[#888B83]">
                                 {new Date(o.createdAt).toLocaleDateString('en-IN')}
                               </span>
                               <StatusBadge status={o.status} />
+                              {o.cogsMissing && !isExcluded && (
+                                <span className="px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold bg-amber-50 text-amber-800 border border-amber-300">
+                                  Cost missing
+                                </span>
+                              )}
                             </div>
 
-                            <div className="flex items-center gap-3">
-                              <span className="font-bold text-[#245746]">{formatINR(o.totalAmount)}</span>
+                            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold tabular-nums ${
+                                  isExcluded
+                                    ? 'bg-[#F8F6F0] border-[#E9E4D9] text-[#888B83]'
+                                    : 'bg-[#FAF3E3] border-[#E8D5A7] text-[#6B4E1B]'
+                                }`}
+                                title={
+                                  isExcluded
+                                    ? 'Excluded from COGS (order cancelled/returned)'
+                                    : `Cost of Goods Sold for #${o.orderNumber}`
+                                }
+                              >
+                                <span className="font-medium opacity-80">COGS:</span>
+                                <span>{formatINR(orderCogs)}</span>
+                              </span>
+                              <span className="font-bold text-[#245746] tabular-nums">{formatINR(o.totalAmount)}</span>
                               <span className="text-[#888B83] text-[11px] flex items-center gap-1">
                                 <span>{items.length} item{items.length === 1 ? '' : 's'}</span>
                                 {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -1687,45 +1722,71 @@ export default function AdminCustomers() {
 
                           {/* Itemized Order Breakdown */}
                           {isExpanded && (
-                            <div className="p-3 bg-[#F8F6F0]/50 border-t border-[#E9E4D9]">
+                            <div className="p-3 bg-[#F8F6F0]/50 border-t border-[#E9E4D9] space-y-2.5">
                               {items.length === 0 ? (
                                 <p className="text-[#888B83] italic text-[11px]">No item breakdown available.</p>
                               ) : (
                                 <div className="space-y-2">
                                   {items.map((it: any, iIdx: number) => (
-                                    <div key={iIdx} className="flex items-center justify-between text-xs py-1.5 border-b border-[#E9E4D9]/60 last:border-none">
-                                      <div className="flex items-center gap-2.5">
+                                    <div key={iIdx} className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-[#E9E4D9]/60 last:border-none">
+                                      <div className="flex items-center gap-2.5 min-w-0">
                                         {it.productImage ? (
                                           <img
                                             src={it.productImage}
                                             alt={it.productName}
-                                            className="w-9 h-9 object-cover rounded-lg border border-[#E9E4D9]"
+                                            className="w-9 h-9 object-cover rounded-lg border border-[#E9E4D9] shrink-0"
                                           />
                                         ) : (
-                                          <div className="w-9 h-9 rounded-lg bg-[#E9E4D9] flex items-center justify-center text-[#888B83]">
+                                          <div className="w-9 h-9 rounded-lg bg-[#E9E4D9] flex items-center justify-center text-[#888B83] shrink-0">
                                             <ShoppingBag className="w-4 h-4" />
                                           </div>
                                         )}
-                                        <div>
-                                          <div className="font-semibold text-[#183D32]">{it.productName}</div>
+                                        <div className="min-w-0">
+                                          <div className="font-semibold text-[#183D32] truncate">{it.productName}</div>
                                           <div className="text-[11px] text-[#888B83]">
                                             Pack: {it.weightLabel || '1 Unit'} • {it.category}
                                           </div>
                                         </div>
                                       </div>
 
-                                      <div className="text-right">
+                                      <div className="text-right shrink-0 tabular-nums">
                                         <div className="font-bold text-[#183D32]">
                                           {formatINR(it.subtotal || it.unitPrice * it.quantity)}
                                         </div>
                                         <div className="text-[11px] text-[#888B83]">
                                           Qty: {it.quantity} × {formatINR(it.unitPrice)}
                                         </div>
+                                        {!isExcluded && (
+                                          <div className="text-[10.5px] font-medium text-[#6B4E1B]">
+                                            {it.cogsMissing
+                                              ? 'COGS: Missing cost'
+                                              : `COGS: ${formatINR(Number(it.itemCogs ?? 0))}`}
+                                          </div>
+                                        )}
                                       </div>
                                     </div>
                                   ))}
                                 </div>
                               )}
+
+                              {/* Order COGS & Profit Summary Footer */}
+                              <div className="pt-2 border-t border-[#E9E4D9] flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
+                                <span className="text-[#5C6058]">
+                                  Order Total: <strong className="text-[#183D32]">{formatINR(o.totalAmount)}</strong>
+                                </span>
+                                <span className="text-[#6B4E1B]">
+                                  Order COGS: <strong>{formatINR(orderCogs)}</strong>
+                                  {isExcluded && <span className="text-[#888B83] font-normal ml-1">(Excluded)</span>}
+                                </span>
+                                {!isExcluded && (
+                                  <span className={orderGrossProfit >= 0 ? 'text-emerald-800' : 'text-[#B34338]'}>
+                                    Gross Profit:{' '}
+                                    <strong>
+                                      {formatINR(orderGrossProfit)} ({orderMargin}%)
+                                    </strong>
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           )}
                         </div>
