@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   CatalogProduct,
   BRAND_CONFIG,
@@ -77,6 +78,9 @@ import {
   Maximize2,
   Leaf,
   ShieldCheck,
+  Zap,
+  Dumbbell,
+  Droplet,
 } from 'lucide-react';
 
 interface CatalogProps {
@@ -97,6 +101,17 @@ const PRICE_PRESETS = [
   { id: '1000-1500', label: '₹1,000 – ₹1,500', min: 1000, max: 1500 },
   { id: '1500-plus', label: '₹1,500+', min: 1500, max: null },
 ] as const;
+
+function splitLuxuryProductTitle(name: string): { main: string; paren: string | null } {
+  const match = String(name || '').match(/^(.+?)\s*(\([^()]+\))\s*(.*)$/);
+  if (match && match[1].trim() && match[2]) {
+    return {
+      main: `${match[1].trim()}${match[3] ? ` ${match[3].trim()}` : ''}`,
+      paren: match[2].trim(),
+    };
+  }
+  return { main: String(name || ''), paren: null };
+}
 
 const GRADE_FILTERS = [
   { id: 'in-shell', label: 'In-Shell Walnuts' },
@@ -219,7 +234,12 @@ export default function Catalog({
   const [detailMediaTab, setDetailMediaTab] = useState<'photos' | 'video'>('photos');
   const [isDetailVideoMuted, setIsDetailVideoMuted] = useState<boolean>(true);
   const [isDetailZoomed, setIsDetailZoomed] = useState<boolean>(false);
+  const [mobileNutritionOpen, setMobileNutritionOpen] = useState<boolean>(false);
   const detailVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    setMobileNutritionOpen(false);
+  }, [detailProduct?.id]);
   const catalogResultsRef = useRef<HTMLElement | null>(null);
 
   const scrollToCatalogResults = () => {
@@ -299,13 +319,14 @@ export default function Catalog({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (detailProduct) setDetailProduct(null);
+        if (mobileNutritionOpen) setMobileNutritionOpen(false);
+        else if (detailProduct) setDetailProduct(null);
         else if (mobileFiltersOpen) setMobileFiltersOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [detailProduct, mobileFiltersOpen]);
+  }, [mobileNutritionOpen, detailProduct, mobileFiltersOpen]);
 
   useEffect(() => {
     if (!user) {
@@ -1435,18 +1456,36 @@ export default function Catalog({
                     <ScrollReveal key={product.id} delay={(idx % 3) * 0.05}>
                       <article
                         aria-label={product.name}
-                        className={`h-full flex ${
+                        className={`relative h-full flex ${
                           viewMode === 'list'
                             ? 'flex-col sm:flex-row'
                             : 'flex-col justify-between'
-                        } bg-[#150d09] border border-[#38281d] hover:border-[#dfc471]/60 rounded-2xl overflow-hidden transition-all duration-300 shadow-xl`}
+                        } bg-[#f4efe4] border border-[#d9c8a9]/90 hover:border-[#b89246] rounded-2xl overflow-hidden transition-all duration-300 shadow-[0_14px_34px_-16px_rgba(32,24,14,0.22)] hover:shadow-[0_20px_42px_-16px_rgba(32,24,14,0.32)]`}
                       >
-                        {/* Image Container */}
+                        {/* Outer Himalayan Daylight Backdrop (strictly behind card content — never inside product photo) */}
+                        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden select-none z-0">
+                          <img
+                            src="/assets/product-modal/himalayan-valley-bg.webp"
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover object-bottom opacity-80"
+                          />
+                          <div
+                            className="absolute inset-0"
+                            style={{
+                              background:
+                                'linear-gradient(180deg, rgba(247,244,237,0.82) 0%, rgba(247,244,237,0.72) 55%, rgba(236,243,242,0.58) 100%)',
+                            }}
+                          />
+                        </div>
+
+                        {/* Image Container — Original Product Photography 100% Untouched */}
                         <div
-                          className={`relative overflow-hidden bg-[#1c120c] shrink-0 group/img ${
+                          className={`relative z-10 overflow-hidden bg-white shrink-0 group/img ${
                             viewMode === 'list'
-                              ? 'sm:w-64 md:w-72 aspect-[4/3] sm:aspect-auto sm:min-h-[270px]'
-                              : 'aspect-square w-full'
+                              ? 'sm:w-64 md:w-72 aspect-[4/3] sm:aspect-auto sm:min-h-[270px] border-b sm:border-b-0 sm:border-r border-[#e2d6be]'
+                              : 'aspect-square w-full border-b border-[#e2d6be]'
                           }`}
                         >
                           <img
@@ -1465,15 +1504,15 @@ export default function Catalog({
 
                           {/* Out of Stock Overlay */}
                           {isCardOutOfStock && (
-                            <div className="absolute inset-0 z-20 flex items-center justify-center p-3 bg-black/45 backdrop-blur-[2px] pointer-events-none">
-                              <div className="px-4 py-3 sm:px-5 sm:py-3.5 rounded-2xl bg-[#0d0805]/90 border border-[#dfc471]/60 shadow-[0_8px_30px_rgba(0,0,0,0.9),0_0_20px_rgba(223,196,113,0.18)] backdrop-blur-md text-center max-w-[210px] w-full flex flex-col items-center">
+                            <div className="absolute inset-0 z-20 flex items-center justify-center p-3 bg-black/48 backdrop-blur-[2px] pointer-events-none">
+                              <div className="px-4 py-3 sm:px-5 sm:py-3.5 rounded-2xl bg-[#1a120b]/92 border border-[#dfc471]/60 shadow-[0_8px_30px_rgba(0,0,0,0.6)] backdrop-blur-md text-center max-w-[210px] w-full flex flex-col items-center">
                                 <div className="relative inline-flex items-center justify-center mb-1">
                                   <svg className="w-8 h-8 text-[#dfc471]" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                                     <path d="M24 7 L40 15 L24 23 L8 15 Z" />
                                     <path d="M8 15 L8 33 L24 41 L24 23" />
                                     <path d="M40 15 L40 33 L24 41" />
                                     <path d="M24 15 L24 23" />
-                                    <circle cx="34" cy="34" r="8.5" className="fill-[#150d09] stroke-[#dfc471]" strokeWidth="2.5" />
+                                    <circle cx="34" cy="34" r="8.5" className="fill-[#1a120b] stroke-[#dfc471]" strokeWidth="2.5" />
                                     <line x1="28" y1="28" x2="40" y2="40" className="stroke-[#dfc471]" strokeWidth="2.5" />
                                   </svg>
                                 </div>
@@ -1490,7 +1529,7 @@ export default function Catalog({
                           <div className="absolute top-3 left-3 right-12 z-20 pointer-events-none flex items-center">
                             <span
                               title={product.origin}
-                              className="rh-media-pill inline-block max-w-full truncate text-[10px] tracking-wider uppercase font-medium bg-[#0d0805]/90 backdrop-blur-md text-[#dfc471] px-2.5 py-1 rounded-full border border-[#38281d]"
+                              className="inline-block max-w-full truncate text-[10px] tracking-wider uppercase font-medium bg-[#241910]/88 backdrop-blur-md text-[#faf6ee] px-2.5 py-1 rounded-full border border-[#d8b976]/45 shadow-sm"
                             >
                               {product.origin}
                             </span>
@@ -1505,10 +1544,10 @@ export default function Catalog({
                                 : `Save ${product.name} to wishlist`
                             }
                             aria-pressed={isWishlisted}
-                            className={`absolute top-3 right-3 z-20 w-8 h-8 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471] ${
+                            className={`absolute top-3 right-3 z-20 w-8 h-8 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer shadow-sm focus-visible:outline-2 focus-visible:outline-[#9a732a] ${
                               isWishlisted
-                                ? 'bg-red-950/90 border-red-400/60 text-red-400'
-                                : 'rh-media-pill bg-[#0d0805]/85 border-[#38281d] text-[#e5d8cc] hover:text-[#dfc471]'
+                                ? 'bg-[#7d2621]/92 border-[#e4b3ae]/80 text-white'
+                                : 'bg-[#241910]/82 border-[#d8b976]/45 text-[#faf6ee] hover:bg-[#4b3117] hover:border-[#f0d89a]'
                             }`}
                           >
                             <Heart className={`w-4 h-4 ${isWishlisted ? 'fill-current' : ''}`} />
@@ -1518,19 +1557,19 @@ export default function Catalog({
                             type="button"
                             onClick={openDetails}
                             aria-label={`View full details for ${product.name}`}
-                            className="rh-media-pill absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0d0805]/90 hover:bg-[#dfc471] text-[#f9f6f2] hover:text-[#0d0805] border border-[#38281d] text-[11px] font-medium backdrop-blur-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471]"
+                            className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#241910]/86 hover:bg-[#4b3117] text-[#faf6ee] border border-[#d8b976]/45 text-[11px] font-medium backdrop-blur-md transition-colors cursor-pointer shadow-sm focus-visible:outline-2 focus-visible:outline-[#9a732a]"
                           >
-                            <Eye className="w-3.5 h-3.5" />
+                            <Eye className="w-3.5 h-3.5 text-[#e2c276]" />
                             <span>Details</span>
                           </button>
                         </div>
 
                         {/* Product Content */}
-                        <div className={`flex-1 flex flex-col justify-between min-w-0 ${viewMode === 'list' ? 'p-5 sm:p-6' : 'p-5'}`}>
+                        <div className={`relative z-10 flex-1 flex flex-col justify-between min-w-0 ${viewMode === 'list' ? 'p-5 sm:p-6' : 'p-4 sm:p-5'}`}>
                           <div>
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-[11px] font-sans text-[#d4af37] uppercase tracking-wider font-semibold">
+                                <span className="text-[10.5px] font-sans text-[#6b5122] uppercase tracking-[0.07em] font-semibold">
                                   {product.grade}
                                 </span>
                                 {product.videoUrl && (
@@ -1541,7 +1580,7 @@ export default function Catalog({
                                       setDetailActiveImgIndex(0);
                                       setDetailMediaTab('video');
                                     }}
-                                    className="inline-flex items-center gap-1 text-[10px] text-[#dfc471] bg-[#251a13] px-2 py-0.5 rounded-full border border-[#dfc471]/30 cursor-pointer"
+                                    className="inline-flex items-center gap-1 text-[10px] text-[#4b3117] bg-[#f3e1ac]/90 px-2 py-0.5 rounded-full border border-[#d9b86c] cursor-pointer font-semibold"
                                   >
                                     <Film className="w-2.5 h-2.5" />
                                     <span>1080p Reel</span>
@@ -1549,46 +1588,59 @@ export default function Catalog({
                                 )}
                               </div>
                               {product.hindiName && (
-                                <span className="text-xs font-serif text-[#dfc471]/90 shrink-0">
+                                <span className="text-xs font-serif text-[#5c4629] shrink-0">
                                   {product.hindiName}
                                 </span>
                               )}
                             </div>
 
-                            <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#f9f6f2] mt-1 leading-snug">
+                            <h3 className="font-serif text-[1.28rem] sm:text-[1.42rem] font-semibold text-[#23160b] mt-1 leading-[1.18] tracking-[-0.015em]">
                               <button
                                 type="button"
                                 onClick={openDetails}
-                                className="text-left hover:text-[#dfc471] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471] rounded"
+                                className="text-left hover:text-[#7a541a] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#9a732a] rounded"
                               >
-                                {product.name}
+                                {(() => {
+                                  const parts = splitLuxuryProductTitle(product.name);
+                                  return (
+                                    <>
+                                      <span>{parts.main}</span>
+                                      {parts.paren && (
+                                        <span className="italic font-medium text-[#8a6117] ml-1.5 text-[0.88em]">
+                                          {parts.paren}
+                                        </span>
+                                      )}
+                                    </>
+                                  );
+                                })()}
                               </button>
                             </h3>
-                            <p className={`mt-1.5 text-xs sm:text-sm text-[#d5c4b4]/90 line-clamp-2 ${viewMode === 'list' ? 'max-w-2xl leading-relaxed' : ''}`}>
+                            <p className={`hidden sm:line-clamp-2 mt-1.5 font-serif text-[13px] sm:text-[13.5px] text-[#453425]/92 ${viewMode === 'list' ? 'max-w-2xl leading-relaxed' : 'leading-[1.45]'}`}>
                               {product.description}
                             </p>
 
-                            {/* Price & Stock */}
-                            <div className="mt-3.5 rounded-xl px-3.5 py-2.5 bg-[#1c120c]/70 border border-[#38281d] flex flex-wrap items-center justify-between gap-3">
+                            {/* Price & Stock (Translucent Ivory Card) */}
+                            <div className="mt-3.5 rounded-2xl px-3.5 py-2.5 bg-[#faf6ee]/90 backdrop-blur-sm border border-[#e0d3ba]/95 shadow-[0_6px_16px_-10px_rgba(32,24,14,0.2)] flex flex-wrap items-center justify-between gap-2.5">
                               <div>
-                                <div className="text-[10px] uppercase tracking-wider text-[#d5c4b4]/75">
+                                <div className="text-[9.5px] uppercase tracking-[0.14em] text-[#8a6117] font-semibold">
                                   {selectedPack.weightLabel} Pack Price
                                 </div>
-                                <div className="flex items-baseline flex-wrap gap-2 mt-0.5">
-                                  <span className="font-sans font-bold text-xl text-[#dfc471] tabular-nums">
+                                <div className="flex items-baseline flex-wrap gap-1.5 mt-0.5">
+                                  <span className="font-serif lining-nums font-bold text-[1.45rem] leading-none text-[#28190d] tabular-nums tracking-[-0.015em]">
                                     {formatINR(packPrice)}
                                   </span>
                                   {cardHasValidDiscount && (
                                     <>
-                                      <span className="text-xs line-through text-[#d5c4b4]/60 tabular-nums font-normal">
-                                        {formatINR(cardUnitMrp)}
+                                      <span className="relative inline-block font-sans lining-nums text-[12px] text-[#7a6858] tabular-nums font-medium">
+                                        <span>{formatINR(cardUnitMrp)}</span>
+                                        <span aria-hidden="true" className="absolute inset-x-[-2px] top-[50%] h-[1.25px] bg-[#8e6d52]/80 -translate-y-1/2 rounded-full pointer-events-none" />
                                       </span>
-                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#dfc471]/15 text-[#dfc471] border border-[#dfc471]/30">
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9.5px] font-bold uppercase tracking-[0.09em] bg-[#f3e1ac] text-[#4b3117] border border-[#dfc378]">
                                         {cardDiscountPercent}% OFF
                                       </span>
                                     </>
                                   )}
-                                  <span className="text-xs font-normal text-[#d5c4b4]/80">
+                                  <span className="font-serif italic text-[11.5px] text-[#6d5946]">
                                     / {selectedPack.weightLabel}
                                   </span>
                                 </div>
@@ -1597,10 +1649,10 @@ export default function Catalog({
                                 <span
                                   className={`block text-[11px] font-semibold ${
                                     isCardOutOfStock
-                                      ? 'text-rose-400'
+                                      ? 'text-[#9e2f28]'
                                       : hasInventoryAvailable
-                                      ? 'text-emerald-400'
-                                      : 'text-amber-300'
+                                      ? 'text-[#286636]'
+                                      : 'text-[#8c6419]'
                                   }`}
                                 >
                                   {isCardOutOfStock
@@ -1611,23 +1663,12 @@ export default function Catalog({
                                     ? '• Available On Demand'
                                     : '• Fresh Dispatch'}
                                 </span>
-                                {inventoryQty !== null && (
-                                  <span
-                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums border ${
-                                      hasInventoryAvailable
-                                        ? 'bg-emerald-950/50 border-emerald-500/35 text-emerald-300'
-                                        : 'bg-[#251a13] border-[#38281d] text-[#d5c4b4]'
-                                    }`}
-                                  >
-                                    Qty: {formatInventoryQty(inventoryQty, product.unit)}
-                                  </span>
-                                )}
                               </div>
                             </div>
 
                             {/* Pack Size Selector Pills (250g, 500g, 1kg, or Admin-created packs) */}
                             <div className="mt-3.5">
-                              <span className="block text-[11px] uppercase tracking-wider text-[#d5c4b4]/80 mb-1.5">
+                              <span className="block text-[10.5px] uppercase tracking-[0.07em] text-[#3a2614] font-bold mb-1.5">
                                 Select Pack Size
                               </span>
                               <div
@@ -1652,19 +1693,24 @@ export default function Catalog({
                                         }))
                                       }
                                       aria-pressed={isSelected}
-                                      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471] ${
+                                      className={`px-2.5 py-1.5 rounded-xl text-xs font-medium border transition-all cursor-pointer inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-[#9a732a] ${
                                         isSelected
-                                          ? 'bg-[#dfc471] text-[#0d0805] border-[#dfc471] font-semibold shadow-sm'
-                                          : 'bg-[#1c120c] text-[#e5d8cc] border-[#38281d] hover:border-[#dfc471]/60'
+                                          ? 'bg-[#4b3117] text-white border-[#4b3117] font-semibold shadow-sm'
+                                          : 'bg-[#faf6ee]/92 text-[#2c1d12] border-[#d8c7a8] hover:border-[#9a732a] hover:bg-white'
                                       } ${isPackUnavailable && !isSelected ? 'opacity-60' : ''}`}
                                     >
                                       <span>{pack.weightLabel}</span>
-                                      <span className="ml-1 opacity-80 tabular-nums">
+                                      <span className={`tabular-nums ${isSelected ? 'text-[#f4e5bd]' : 'text-[#6a4e21]'}`}>
                                         ({formatINR(pPrice)})
                                       </span>
                                       {isPackUnavailable && (
-                                        <span className="ml-1 text-[10px] text-rose-400 font-semibold">
+                                        <span className={`text-[10px] font-semibold ${isSelected ? 'text-rose-200' : 'text-[#9e2f28]'}`}>
                                           (Out)
+                                        </span>
+                                      )}
+                                      {isSelected && !isPackUnavailable && (
+                                        <span className="w-3.5 h-3.5 rounded-full bg-[#e5cb85] text-[#3a2614] flex items-center justify-center shrink-0 ml-0.5">
+                                          <Check className="w-2.5 h-2.5 stroke-[3]" />
                                         </span>
                                       )}
                                     </button>
@@ -1675,31 +1721,31 @@ export default function Catalog({
                           </div>
 
                           {/* Pack Quantity Stepper & Add CTA */}
-                          <div className="pt-3.5 mt-3.5 border-t border-[#251a13] space-y-2.5">
+                          <div className="pt-3.5 mt-3.5 border-t border-[#d8c7a8]/65 space-y-2.5">
                             {/* Stock Limit Notice for Surat Patrons */}
                             {isPackAtMax && maxAvailablePacks > 0 && maxAvailablePacks < 999 && (
-                              <div className="flex items-center justify-between px-2.5 py-1 rounded-md bg-amber-950/40 border border-amber-500/30 text-[11px] text-amber-300 font-medium">
+                              <div className="flex items-center justify-between px-2.5 py-1 rounded-xl bg-[#fcf3dc]/95 border border-[#e0c170] text-[11px] text-[#6b4d18] font-medium">
                                 <span>Max {maxAvailablePacks} {maxAvailablePacks === 1 ? 'pack' : 'packs'} available in stock</span>
-                                <span className="text-[10px] text-amber-400/80 uppercase font-semibold">Limit reached</span>
+                                <span className="text-[10px] uppercase font-bold">Limit reached</span>
                               </div>
                             )}
 
                             <div className={`flex flex-col gap-3 ${viewMode === 'list' ? 'sm:flex-row sm:items-center sm:justify-between' : ''}`}>
-                              <div className={`flex items-center justify-between gap-3 ${viewMode === 'list' ? 'sm:justify-start' : ''}`}>
+                              <div className={`flex items-center justify-between gap-2 ${viewMode === 'list' ? 'sm:justify-start' : ''}`}>
                                 <div className="flex items-center gap-1.5 min-w-0">
-                                  <span className="text-xs text-[#d5c4b4] shrink-0">Packs:</span>
-                                  <div className="inline-flex items-center bg-[#251a13] border border-[#38281d] rounded-lg p-0.5 shrink-0">
+                                  <span className="text-xs font-medium text-[#3d2e22] shrink-0">Packs:</span>
+                                  <div className="inline-flex items-center bg-[#faf6ee]/92 border border-[#d8c7a8] rounded-full px-1 py-0.5 shrink-0 shadow-2xs">
                                     <button
                                       type="button"
                                       aria-label={`Decrease packs of ${product.name} (${selectedPack.weightLabel})`}
                                       onClick={() =>
                                         handleDraftPackCountChange(product.id, selectedPack.id, -1)
                                       }
-                                      className="w-7 h-7 flex items-center justify-center text-[#d5c4b4] hover:text-white cursor-pointer"
+                                      className="w-6.5 h-6.5 rounded-full flex items-center justify-center text-[#3a2614] hover:bg-[#ebe1cd] cursor-pointer transition-colors"
                                     >
                                       <Minus className="w-3 h-3" />
                                     </button>
-                                    <span className="w-14 sm:w-16 text-center text-xs font-semibold text-[#f9f6f2] tabular-nums px-0.5">
+                                    <span className="w-14 sm:w-16 text-center text-xs font-semibold text-[#2c1d12] tabular-nums px-0.5">
                                       {draftQty} × {selectedPack.weightLabel}
                                     </span>
                                     <button
@@ -1713,10 +1759,10 @@ export default function Catalog({
                                         }
                                         handleDraftPackCountChange(product.id, selectedPack.id, 1);
                                       }}
-                                      className={`w-7 h-7 flex items-center justify-center ${
+                                      className={`w-6.5 h-6.5 rounded-full flex items-center justify-center transition-colors ${
                                         isCardOutOfStock || isPackAtMax
-                                          ? 'text-[#dfc471]/30 cursor-not-allowed'
-                                          : 'text-[#dfc471] hover:text-white cursor-pointer'
+                                          ? 'text-[#3a2614]/30 cursor-not-allowed'
+                                          : 'text-[#3a2614] hover:bg-[#ebe1cd] cursor-pointer'
                                       }`}
                                     >
                                       <Plus className="w-3 h-3" />
@@ -1726,11 +1772,12 @@ export default function Catalog({
 
                                 <div className="flex items-baseline gap-1.5 shrink-0 text-right">
                                   {cardHasValidDiscount && (
-                                    <span className="text-[11px] line-through text-[#d5c4b4]/60 tabular-nums font-normal">
-                                      {formatINR(Math.round(cardUnitMrp * draftQty))}
+                                    <span className="relative inline-block font-sans lining-nums text-[11px] text-[#7a6858] tabular-nums font-medium">
+                                      <span>{formatINR(Math.round(cardUnitMrp * draftQty))}</span>
+                                      <span aria-hidden="true" className="absolute inset-x-[-2px] top-[50%] h-[1.25px] bg-[#8e6d52]/80 -translate-y-1/2 rounded-full pointer-events-none" />
                                     </span>
                                   )}
-                                  <span className="text-xs sm:text-sm font-bold text-[#dfc471] tabular-nums">
+                                  <span className="text-xs sm:text-sm font-bold text-[#2c1d12] tabular-nums">
                                     = {formatINR(Math.round(packPrice * draftQty))}
                                   </span>
                                 </div>
@@ -1740,11 +1787,11 @@ export default function Catalog({
                                 <button
                                   type="button"
                                   disabled
-                                  className={`py-3 rounded-full text-xs font-semibold tracking-wider uppercase bg-[#18120d] text-[#888B83] border border-[#38281d] flex items-center justify-center gap-2 cursor-not-allowed shadow-none ${
+                                  className={`py-3 rounded-full text-xs font-semibold tracking-[0.07em] uppercase bg-[#e9e3d7]/90 text-[#7d7468] border border-[#cfc5b3] flex items-center justify-center gap-2 cursor-not-allowed ${
                                     viewMode === 'list' ? 'w-full sm:w-auto sm:min-w-[210px] sm:px-6 shrink-0' : 'w-full'
                                   }`}
                                 >
-                                  <Ban className="w-3.5 h-3.5 text-[#888B83]" />
+                                  <Ban className="w-3.5 h-3.5 text-[#7d7468]" />
                                   <span>{isNonSuratUnavailable ? 'Unavailable' : 'Out of Stock'}</span>
                                 </button>
                               ) : (
@@ -1753,20 +1800,18 @@ export default function Catalog({
                                   onClick={() => {
                                     handleAddPackToCart(product, selectedPack);
                                   }}
-                                  className={`py-3 rounded-full text-xs font-semibold tracking-wider uppercase transition-all flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-white ${
+                                  className={`py-3 rounded-full text-xs font-semibold tracking-[0.08em] uppercase transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C8A24A] ${
                                     viewMode === 'list' ? 'w-full sm:w-auto sm:min-w-[230px] sm:px-6 shrink-0' : 'w-full'
                                   } ${
                                     isJustAdded
-                                      ? 'bg-emerald-600 text-white'
-                                      : inCartQty > 0
-                                      ? 'bg-[#251a13] text-[#dfc471] border border-[#dfc471]/60 hover:bg-[#dfc471] hover:text-[#0d0805]'
-                                      : 'bg-gradient-to-r from-[#b99225] via-[#dfc471] to-[#b99225] text-[#0d0805] hover:brightness-110 shadow-lg'
+                                      ? 'bg-[#286636] text-white border-[1.5px] border-[#286636]'
+                                      : 'bg-white text-[#151513] border-[1.5px] border-[#C8A24A] shadow-[0_6px_18px_-6px_rgba(184,142,48,0.28)] hover:bg-[#FFFBF0] hover:border-[#A87F24] hover:shadow-[0_10px_24px_-6px_rgba(184,142,48,0.4)]'
                                   }`}
                                 >
                                   {isJustAdded ? (
                                     <Check className="w-4 h-4" />
                                   ) : (
-                                    <ShoppingBag className="w-4 h-4" />
+                                    <ShoppingBag className="w-4 h-4 text-[#9A7120]" />
                                   )}
                                   <span>
                                     {inCartQty > 0
@@ -1833,40 +1878,74 @@ export default function Catalog({
         </div>
       )}
 
-      {/* Product Detail Modal with Pack Size & Quantity Selector */}
+      {/* Product Detail Modal with Pack Size & Quantity Selector (Himalayan Daylight Environment) */}
       {detailProduct && detailSelectedPack && (
         <div
-          className="fixed inset-0 z-50 overflow-y-auto bg-[#0d0805]/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-6"
+          className="fixed inset-0 z-50 overflow-y-auto bg-[#1b1611]/72 backdrop-blur-md flex items-center justify-center p-2 sm:p-6"
           role="dialog"
           aria-modal="true"
           aria-labelledby="detail-modal-title"
           onClick={() => setDetailProduct(null)}
         >
           <div
-            className="relative w-full max-w-4xl bg-[#150d09] border border-[#dfc471]/40 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl max-h-[96vh] sm:max-h-[92vh] flex flex-col my-auto"
+            className="rh-himalayan-modal relative w-full max-w-[920px] rounded-2xl sm:rounded-[28px] overflow-hidden border border-[#d9c8a9]/85 shadow-[0_28px_72px_-16px_rgba(20,16,10,0.48)] max-h-[96vh] sm:max-h-[92vh] flex flex-col my-auto bg-[#f4efe4]"
             onClick={e => e.stopPropagation()}
           >
+            {/* Scenic Himalayan Landscape Layer (strictly behind card content — never inside product photo) */}
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden select-none z-0">
+              <img
+                src="/assets/product-modal/himalayan-valley-bg.webp"
+                alt=""
+                decoding="async"
+                className="w-full h-full object-cover object-center opacity-95 scale-[1.02]"
+              />
+              {/* Balanced natural daylight mist & sky veil for effortless dark-brown typography readability */}
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(125deg, rgba(247,244,237,0.38) 0%, rgba(247,244,237,0.58) 44%, rgba(235,243,247,0.68) 72%, rgba(244,240,231,0.55) 100%)',
+                }}
+              />
+              {/* Top-left crisp natural-green leafy botanical corner branch */}
+              <img
+                src="/assets/product-modal/corner-leaf-branch.webp"
+                alt=""
+                decoding="async"
+                className="absolute -top-2 -left-3 w-[135px] sm:w-[195px] h-auto object-contain object-left-top opacity-92 drop-shadow-[0_6px_14px_rgba(26,48,26,0.18)]"
+              />
+              {/* Subtle mirrored lower-right leafy depth accent */}
+              <img
+                src="/assets/product-modal/corner-leaf-branch.webp"
+                alt=""
+                decoding="async"
+                className="hidden sm:block absolute -bottom-8 -right-6 w-[150px] h-auto object-contain -scale-x-100 -scale-y-100 opacity-68 blur-[0.8px]"
+              />
+            </div>
+
+            {/* Crisp Circular Close Button */}
             <button
               type="button"
               aria-label="Close product details"
               onClick={() => setDetailProduct(null)}
-              className="absolute top-4 right-4 z-30 p-2.5 rounded-full bg-[#0d0805]/85 text-[#d5c4b4] hover:text-[#dfc471] border border-[#38281d] cursor-pointer"
+              className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 z-30 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#faf6ee]/92 hover:bg-white text-[#2c1d12] border border-[#d6c5a7] flex items-center justify-center shadow-md transition-all cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4.5 h-4.5 sm:w-5 sm:h-5" />
             </button>
 
-            <div className="overflow-y-auto p-4 sm:p-8 space-y-4 sm:space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-                <div className="space-y-3">
+            <div className="relative z-10 overflow-y-auto p-4 sm:p-7 md:p-8 space-y-5 sm:space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-7 items-start">
+                {/* LEFT COLUMN: Original Untouched Product Photography + Trust Strip */}
+                <div className="md:col-span-6 space-y-3">
                   {detailProduct.videoUrl && (
-                    <div className="flex items-center gap-1.5 p-1 bg-[#1c120c] rounded-xl border border-[#38281d] w-fit">
+                    <div className="flex items-center gap-1.5 p-1 bg-[#faf6ee]/92 rounded-xl border border-[#d8c7a8] w-fit shadow-xs">
                       <button
                         type="button"
                         onClick={() => setDetailMediaTab('photos')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                           detailMediaTab === 'photos'
-                            ? 'bg-[#dfc471] text-[#0d0805]'
-                            : 'text-[#d5c4b4]/75'
+                            ? 'bg-[#4b3117] text-white'
+                            : 'text-[#5b4634] hover:text-[#2c1d12]'
                         }`}
                       >
                         Photos
@@ -1874,10 +1953,10 @@ export default function Catalog({
                       <button
                         type="button"
                         onClick={() => setDetailMediaTab('video')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                           detailMediaTab === 'video'
-                            ? 'bg-[#dfc471] text-[#0d0805]'
-                            : 'text-[#d5c4b4]/75'
+                            ? 'bg-[#4b3117] text-white'
+                            : 'text-[#5b4634] hover:text-[#2c1d12]'
                         }`}
                       >
                         Harvest Reel
@@ -1887,7 +1966,8 @@ export default function Catalog({
 
                   {detailMediaTab === 'photos' || !detailProduct.videoUrl ? (
                     <div className="space-y-3">
-                      <div className="relative aspect-square rounded-2xl overflow-hidden bg-[#1c120c] border border-[#38281d] group/modalImg">
+                      {/* STRICT: Original uploaded product image & internal background preserved untouched */}
+                      <div className="relative aspect-square rounded-2xl overflow-hidden bg-white border-2 border-[#f4eee2] shadow-[0_18px_38px_-14px_rgba(32,24,14,0.34)] group/modalImg">
                         <img
                           src={
                             detailProduct.image ||
@@ -1906,8 +1986,8 @@ export default function Catalog({
                         />
 
                         {/* Premium Quality Badge */}
-                        <div className="rh-media-pill absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0d0805]/85 backdrop-blur-md border border-[#dfc471]/40 text-[#dfc471] text-xs font-medium shadow-lg pointer-events-none">
-                          <Crown className="w-3.5 h-3.5 text-[#C6A15B]" />
+                        <div className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#241910]/88 backdrop-blur-md border border-[#d8b976]/55 text-[#faf6ee] text-xs font-medium shadow-md pointer-events-none">
+                          <Crown className="w-3.5 h-3.5 text-[#e2c276]" />
                           <span>Premium Quality</span>
                         </div>
 
@@ -1916,22 +1996,22 @@ export default function Catalog({
                           type="button"
                           onClick={e => handleToggleWishlist(detailProduct.id, e)}
                           aria-label={wishlistIds.has(detailProduct.id) ? `Remove ${detailProduct.name} from wishlist` : `Save ${detailProduct.name} to wishlist`}
-                          className="rh-media-pill absolute top-3 right-3 z-20 w-9 h-9 rounded-full bg-[#0d0805]/85 backdrop-blur-md border border-[#dfc471]/40 flex items-center justify-center text-[#dfc471] hover:bg-[#dfc471] hover:text-[#0d0805] transition-all cursor-pointer shadow-lg"
+                          className="absolute top-3 right-3 z-20 w-9 h-9 rounded-full bg-[#241910]/82 backdrop-blur-md border border-[#d8b976]/55 flex items-center justify-center text-[#faf6ee] hover:bg-[#4b3117] hover:border-[#f0d89a] transition-all cursor-pointer shadow-md"
                         >
-                          <Heart className={`w-4 h-4 ${wishlistIds.has(detailProduct.id) ? 'fill-current' : ''}`} />
+                          <Heart className={`w-4 h-4 ${wishlistIds.has(detailProduct.id) ? 'fill-[#e2c276] text-[#e2c276]' : ''}`} />
                         </button>
 
                         {/* Out of Stock Luxury Glass Overlay */}
                         {isDetailOutOfStock && (
                           <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-black/55 backdrop-blur-[2px] pointer-events-none">
-                            <div className="px-6 py-5 rounded-2xl bg-[#0d0805]/92 border border-[#dfc471]/60 shadow-[0_12px_40px_rgba(0,0,0,0.95),0_0_25px_rgba(223,196,113,0.25)] backdrop-blur-md text-center max-w-[260px] w-full flex flex-col items-center">
+                            <div className="px-6 py-5 rounded-2xl bg-[#1a120b]/92 border border-[#dfc471]/60 shadow-[0_12px_40px_rgba(0,0,0,0.65)] backdrop-blur-md text-center max-w-[260px] w-full flex flex-col items-center">
                               <div className="relative inline-flex items-center justify-center mb-2">
-                                <svg className="w-12 h-12 text-[#dfc471] drop-shadow-[0_2px_10px_rgba(223,196,113,0.3)]" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                <svg className="w-12 h-12 text-[#dfc471]" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                                   <path d="M24 7 L40 15 L24 23 L8 15 Z" />
                                   <path d="M8 15 L8 33 L24 41 L24 23" />
                                   <path d="M40 15 L40 33 L24 41" />
                                   <path d="M24 15 L24 23" />
-                                  <circle cx="34" cy="34" r="8.5" className="fill-[#150d09] stroke-[#dfc471]" strokeWidth="2.5" />
+                                  <circle cx="34" cy="34" r="8.5" className="fill-[#1a120b] stroke-[#dfc471]" strokeWidth="2.5" />
                                   <line x1="28" y1="28" x2="40" y2="40" className="stroke-[#dfc471]" strokeWidth="2.5" />
                                 </svg>
                               </div>
@@ -1950,37 +2030,37 @@ export default function Catalog({
                           type="button"
                           onClick={() => setIsDetailZoomed(true)}
                           aria-label="Zoom product image"
-                          className="rh-media-pill absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0d0805]/85 backdrop-blur-md border border-[#38281d] hover:border-[#dfc471]/60 text-xs text-[#ede4dc] transition-all cursor-pointer shadow-lg"
+                          className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#241910]/86 backdrop-blur-md border border-[#d8b976]/45 hover:bg-[#4b3117] text-xs text-[#faf6ee] transition-all cursor-pointer shadow-md"
                         >
-                          <Maximize2 className="w-3.5 h-3.5 text-[#C6A15B]" />
+                          <Maximize2 className="w-3.5 h-3.5 text-[#e2c276]" />
                           <span>+ Zoom</span>
                         </button>
                       </div>
 
-                      {/* Trust Features Strip below Image */}
-                      <div className="grid grid-cols-3 gap-2 py-3 px-2 border border-[#38281d] bg-[#120a07] rounded-xl">
-                        <div className="flex items-center gap-1.5 text-center justify-center text-[#dfc471]/90">
-                          <Leaf className="w-4 h-4 text-[#dfc471] shrink-0" />
-                          <span className="text-[11px] leading-tight font-medium text-[#ede4dc]/90">
-                            100% Natural & Pure
+                      {/* Trust Features Strip below Image (Translucent Ivory) */}
+                      <div className="grid grid-cols-3 gap-1 py-2.5 px-2.5 rounded-2xl border border-[#dfd2b8]/90 bg-[#faf6ee]/88 backdrop-blur-sm shadow-[0_8px_22px_-12px_rgba(32,24,14,0.25)]">
+                        <div className="flex items-center gap-1.5 justify-center text-[#5c4623]">
+                          <Leaf className="w-4 h-4 text-[#4c7246] shrink-0" />
+                          <span className="text-[10.5px] sm:text-[11px] leading-tight font-medium text-[#2c1d12]">
+                            100% Natural &amp; Pure
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 text-center justify-center text-[#dfc471]/90 border-x border-[#38281d] px-1">
-                          <ShieldCheck className="w-4 h-4 text-[#dfc471] shrink-0" />
-                          <span className="text-[11px] leading-tight font-medium text-[#ede4dc]/90">
+                        <div className="flex items-center gap-1.5 justify-center text-[#5c4623] border-x border-[#dfd2b8] px-1.5">
+                          <ShieldCheck className="w-4 h-4 text-[#4c7246] shrink-0" />
+                          <span className="text-[10.5px] sm:text-[11px] leading-tight font-medium text-[#2c1d12]">
                             No Preservatives
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 text-center justify-center text-[#dfc471]/90">
-                          <Sparkles className="w-4 h-4 text-[#dfc471] shrink-0" />
-                          <span className="text-[11px] leading-tight font-medium text-[#ede4dc]/90">
+                        <div className="flex items-center gap-1.5 justify-center text-[#5c4623]">
+                          <Sparkles className="w-4 h-4 text-[#9a732a] shrink-0" />
+                          <span className="text-[10.5px] sm:text-[11px] leading-tight font-medium text-[#2c1d12]">
                             Rich in Nutrition
                           </span>
                         </div>
                       </div>
                     </div>
                   ) : (
-                    <div className="relative aspect-square rounded-2xl overflow-hidden bg-black border border-[#dfc471]/40">
+                    <div className="relative aspect-square rounded-2xl overflow-hidden bg-black border-2 border-[#f4eee2] shadow-[0_18px_38px_-14px_rgba(32,24,14,0.34)]">
                       <video
                         ref={detailVideoRef}
                         src={detailProduct.videoUrl}
@@ -1994,7 +2074,7 @@ export default function Catalog({
                         type="button"
                         aria-label={isDetailVideoMuted ? 'Unmute video' : 'Mute video'}
                         onClick={() => setIsDetailVideoMuted(m => !m)}
-                        className="absolute bottom-3 right-3 p-2.5 rounded-full bg-[#0d0805]/85 text-[#ede4dc] cursor-pointer"
+                        className="absolute bottom-3 right-3 p-2.5 rounded-full bg-[#241910]/85 text-[#faf6ee] cursor-pointer"
                       >
                         {isDetailVideoMuted ? (
                           <VolumeX className="w-4 h-4" />
@@ -2006,14 +2086,45 @@ export default function Catalog({
                   )}
                 </div>
 
-                <div className="space-y-4">
-                  <div className="text-xs uppercase tracking-wider text-[#dfc471] font-semibold">
-                    {detailProduct.grade} • {detailProduct.origin}
+                {/* RIGHT COLUMN: Product Identity, Price, Variants, Quantity, CTA */}
+                <div className="md:col-span-6 space-y-4 sm:pr-6">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="inline-flex items-center gap-1.5 text-[10.5px] sm:text-[11px] uppercase tracking-[0.14em] text-[#8a6117] font-semibold">
+                        <span aria-hidden="true" className="text-[#c8a24a] text-[9px]">✦</span>
+                        <span>{detailProduct.grade} • {detailProduct.origin}</span>
+                      </div>
+                      {detailProduct.hindiName && (
+                        <span className="font-serif text-sm text-[#8a6117]/90 font-medium shrink-0">
+                          {detailProduct.hindiName}
+                        </span>
+                      )}
+                    </div>
+                    <div className="h-px w-full bg-gradient-to-r from-[#c8a24a]/80 via-[#dfc378]/45 to-transparent mt-2" />
                   </div>
-                  <h2 id="detail-modal-title" className="font-serif text-2xl sm:text-3xl text-[#f9f6f2] font-semibold">
-                    {detailProduct.name}
+
+                  <h2
+                    id="detail-modal-title"
+                    className="font-serif text-[2.1rem] sm:text-[2.55rem] text-[#22150b] font-semibold leading-[1.08] tracking-[-0.02em] [text-shadow:0_1px_12px_rgba(255,252,245,0.85)]"
+                  >
+                    {(() => {
+                      const parts = splitLuxuryProductTitle(detailProduct.name);
+                      return (
+                        <>
+                          <span>{parts.main}</span>
+                          {parts.paren && (
+                            <span className="italic font-medium text-[#8e6518] ml-2 text-[0.82em]">
+                              {parts.paren}
+                            </span>
+                          )}
+                        </>
+                      );
+                    })()}
                   </h2>
-                  <p className="text-sm text-[#d5c4b4]/90 leading-relaxed">{detailProduct.description}</p>
+
+                  <p className="hidden sm:block font-serif text-[14.5px] sm:text-[15.5px] text-[#3d2d20] leading-[1.68] font-normal max-w-prose">
+                    {detailProduct.description}
+                  </p>
 
                   {/* Active Pack Price + Discount + Stock Status + Stepper */}
                   {(() => {
@@ -2052,71 +2163,38 @@ export default function Catalog({
 
                     return (
                       <div className="space-y-4">
-                        {/* Price & Stock Row */}
-                        <div className="flex items-baseline flex-wrap gap-2.5 pt-1">
-                          <span className="font-bold text-2xl sm:text-3xl text-[#dfc471] tabular-nums">
-                            {formatINR(effectiveUnitSellingPrice)}
-                          </span>
-                          {hasValidDiscount && (
-                            <>
-                              <span className="text-sm sm:text-base text-[#d5c4b4]/60 line-through tabular-nums font-normal">
-                                {formatINR(unitMrp)}
-                              </span>
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] sm:text-xs font-bold uppercase tracking-wider bg-[#dfc471]/15 text-[#dfc471] border border-[#dfc471]/30">
-                                {discountPercent}% OFF
-                              </span>
-                            </>
-                          )}
-                          <span className="text-[#888B83]/60 px-0.5">|</span>
-                          <span
-                            className={`text-xs font-semibold flex items-center gap-1.5 flex-wrap ${
-                              isDetailOutOfStock ? 'text-rose-400' : 'text-emerald-400'
-                            }`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${isDetailOutOfStock ? 'bg-rose-400' : 'bg-emerald-400'}`} />
-                            {isDetailOutOfStock ? '• Out of Stock' : '• In Stock'}
-                            {(() => {
-                              const detailQty = getProductInventoryQty(detailProduct);
-                              if (detailQty === null) return null;
-                              return (
-                                <span className="ml-1 px-2 py-0.5 rounded-full text-[10px] bg-emerald-950/60 border border-emerald-500/35 text-emerald-300 tabular-nums">
-                                  Inventory: {formatInventoryQty(detailQty, detailProduct.unit)}
+                        {/* Price & Discount Row */}
+                        <div className="space-y-2.5 pt-0.5">
+                          <div className="flex items-baseline flex-wrap gap-3">
+                            <span className="font-serif lining-nums font-bold text-[2.15rem] sm:text-[2.45rem] text-[#2a1a0d] tabular-nums leading-none tracking-[-0.02em]">
+                              {formatINR(effectiveUnitSellingPrice)}
+                            </span>
+                            {hasValidDiscount && (
+                              <>
+                                <span className="relative inline-block font-sans lining-nums text-[15px] sm:text-base text-[#7a6858] tabular-nums font-medium">
+                                  <span>{formatINR(unitMrp)}</span>
+                                  <span aria-hidden="true" className="absolute inset-x-[-2px] top-[50%] h-[1.5px] bg-[#8e6d52]/85 -translate-y-1/2 rounded-full pointer-events-none" />
                                 </span>
-                              );
-                            })()}
-                          </span>
+                                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[10.5px] font-bold uppercase tracking-[0.12em] bg-[#f4e2b0] text-[#4b3117] border border-[#d9b86c] shadow-2xs self-center">
+                                  {discountPercent}% OFF
+                                </span>
+                              </>
+                            )}
+                          </div>
                         </div>
 
-                        {detailBreakdown.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5" aria-label={`Available packet breakdown for ${detailProduct.name}`}>
-                            {detailBreakdown.map(pb => (
-                              <span
-                                key={pb.weightLabel}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono leading-none border ${
-                                  pb.available
-                                    ? 'bg-emerald-950/50 border-emerald-500/35 text-emerald-300'
-                                    : 'bg-red-950/40 border-red-500/35 text-rose-400'
-                                }`}
-                              >
-                                <span className="font-semibold">{pb.weightLabel}:</span>
-                                <span>{pb.count} pk</span>
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
                         {/* SELECT VARIANT */}
-                        <div className="space-y-2 pt-1">
+                        <div className="space-y-2 pt-0.5">
                           <div className="flex items-center justify-between text-xs">
-                            <span className="uppercase tracking-wider text-[#dfc471] font-semibold text-xs">
+                            <span className="uppercase tracking-[0.14em] text-[#6e4d19] font-semibold text-[10.5px]">
                               Select Variant
                             </span>
-                            <span className="text-[11px] text-[#d5c4b4]/75">
+                            <span className="text-[10.5px] text-[#6b5946] font-mono tracking-[0.04em]">
                               SKU: {detailSelectedPack.sku}
                             </span>
                           </div>
                           <div
-                            className="grid grid-cols-3 gap-2"
+                            className="flex flex-wrap gap-2"
                             role="group"
                             aria-label={`Select pack weight for ${detailProduct.name}`}
                           >
@@ -2138,110 +2216,121 @@ export default function Catalog({
                                     }))
                                   }
                                   aria-pressed={isSelected}
-                                  className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-[#dfc471] ${
+                                  className={`min-w-[104px] px-3.5 py-2 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-[#9a732a] ${
                                     isSelected
-                                      ? 'bg-[#dfc471] text-[#0d0805] border-[#dfc471] shadow-md font-bold'
-                                      : 'bg-[#1c120c] text-[#ede4dc] border-[#38281d] hover:border-[#dfc471]/60'
+                                      ? 'bg-[#4b3117] text-white border-[#4b3117] shadow-md'
+                                      : 'bg-[#faf6ee]/90 text-[#2c1d12] border-[#d8c7a8] hover:border-[#9a732a] hover:bg-white'
                                   } ${isPackOut ? 'opacity-65' : ''}`}
                                 >
-                                  <div className="text-xs font-bold flex items-center justify-center gap-1">
-                                    <span>{pack.weightLabel}</span>
-                                    {isPackOut && (
-                                      <span className="text-[9px] text-rose-400 font-normal">(Out)</span>
-                                    )}
+                                  <div>
+                                    <div className="text-xs font-bold leading-tight flex items-center gap-1">
+                                      <span>{pack.weightLabel}</span>
+                                      {isPackOut && (
+                                        <span className={`text-[9px] font-normal ${isSelected ? 'text-rose-200' : 'text-[#9e2f28]'}`}>
+                                          (Out)
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div
+                                      className={`text-[11px] tabular-nums leading-tight mt-0.5 ${
+                                        isSelected ? 'text-[#f4e5bd]' : 'text-[#6a4e21]'
+                                      }`}
+                                    >
+                                      {formatINR(pPrice)}
+                                    </div>
                                   </div>
-                                  <div
-                                    className={`text-[11px] tabular-nums ${
-                                      isSelected ? 'text-[#0d0805]/90' : 'text-[#dfc471]'
-                                    }`}
-                                  >
-                                    {formatINR(pPrice)}
-                                  </div>
+                                  {isSelected && (
+                                    <span className="w-4.5 h-4.5 rounded-full bg-[#e5cb85] text-[#3a2614] flex items-center justify-center shrink-0">
+                                      <Check className="w-3 h-3 stroke-[3]" />
+                                    </span>
+                                  )}
                                 </button>
                               );
                             })}
                           </div>
                         </div>
 
-                        {/* QUANTITY */}
-                        <div className="space-y-2 pt-1">
-                          <span className="uppercase tracking-wider text-[#dfc471] font-semibold text-xs block">
+                        {/* QUANTITY + Dynamic Total */}
+                        <div className="space-y-2 pt-0.5">
+                          <span className="uppercase tracking-[0.14em] text-[#6e4d19] font-semibold text-[10.5px] block">
                             Quantity
                           </span>
-                          <div className="p-3 sm:p-4 rounded-2xl bg-[#1c120c] border border-[#38281d] space-y-2.5">
-                            <div className="flex items-center justify-between gap-3">
-                              <div className={`inline-flex items-center bg-[#251a13] border border-[#38281d] rounded-xl p-1 shrink-0 ${isDetailOutOfStock ? 'opacity-50' : ''}`}>
-                                <button
-                                  type="button"
-                                  disabled={isDetailOutOfStock}
-                                  aria-label="Decrease pack quantity"
-                                  onClick={() =>
-                                    !isDetailOutOfStock &&
-                                    handleDraftPackCountChange(
-                                      detailProduct.id,
-                                      detailSelectedPack.id,
-                                      -1
-                                    )
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div
+                              className={`inline-flex items-center bg-[#faf6ee]/92 border border-[#d8c7a8] rounded-full px-1.5 py-1 shadow-xs shrink-0 ${
+                                isDetailOutOfStock ? 'opacity-55' : ''
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                disabled={isDetailOutOfStock}
+                                aria-label="Decrease pack quantity"
+                                onClick={() =>
+                                  !isDetailOutOfStock &&
+                                  handleDraftPackCountChange(
+                                    detailProduct.id,
+                                    detailSelectedPack.id,
+                                    -1
+                                  )
+                                }
+                                className="w-8 h-8 rounded-full flex items-center justify-center text-[#3a2614] hover:bg-[#ebe1cd] disabled:cursor-not-allowed cursor-pointer transition-colors"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="min-w-[76px] text-center font-serif text-[13px] font-semibold text-[#23160b] tabular-nums">
+                                {draftQty} pack{draftQty > 1 ? 's' : ''}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isDetailOutOfStock || isDetailPackAtMax}
+                                aria-label="Increase pack quantity"
+                                onClick={() => {
+                                  if (isDetailPackAtMax) {
+                                    setStockLimitAlert(`Only ${maxDetailStock} packet${maxDetailStock === 1 ? '' : 's'} of ${detailSelectedPack.weightLabel} available in stock.`);
+                                    return;
                                   }
-                                  className="w-8 h-8 flex items-center justify-center text-[#d5c4b4] hover:text-white disabled:cursor-not-allowed cursor-pointer"
-                                >
-                                  <Minus className="w-3.5 h-3.5" />
-                                </button>
-                                <span className="w-16 text-center text-xs font-semibold text-[#f9f6f2] tabular-nums">
-                                  {draftQty} pack{draftQty > 1 ? 's' : ''}
-                                </span>
-                                <button
-                                  type="button"
-                                  disabled={isDetailOutOfStock || isDetailPackAtMax}
-                                  aria-label="Increase pack quantity"
-                                  onClick={() => {
-                                    if (isDetailPackAtMax) {
-                                      setStockLimitAlert(`Only ${maxDetailStock} packet${maxDetailStock === 1 ? '' : 's'} of ${detailSelectedPack.weightLabel} available in stock.`);
-                                      return;
-                                    }
-                                    !isDetailOutOfStock &&
-                                    handleDraftPackCountChange(
-                                      detailProduct.id,
-                                      detailSelectedPack.id,
-                                      1
-                                    );
-                                  }}
-                                  className={`w-8 h-8 flex items-center justify-center ${
-                                    isDetailOutOfStock || isDetailPackAtMax
-                                      ? 'text-[#dfc471]/30 cursor-not-allowed'
-                                      : 'text-[#dfc471] hover:text-white cursor-pointer'
-                                  }`}
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-
-                              <div className="text-right shrink-0">
-                                <span className="text-xs text-[#d5c4b4]/75 mr-1.5">Total :</span>
-                                <span className="font-bold text-lg sm:text-xl text-[#dfc471] tabular-nums">
-                                  {formatINR(currentTotal)}
-                                </span>
-                              </div>
+                                  !isDetailOutOfStock &&
+                                  handleDraftPackCountChange(
+                                    detailProduct.id,
+                                    detailSelectedPack.id,
+                                    1
+                                  );
+                                }}
+                                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+                                  isDetailOutOfStock || isDetailPackAtMax
+                                    ? 'text-[#3a2614]/30 cursor-not-allowed'
+                                    : 'text-[#3a2614] hover:bg-[#ebe1cd] cursor-pointer'
+                                }`}
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
                             </div>
 
-                            {/* Stock Limit Notice for Surat Patrons */}
-                            {isDetailPackAtMax && typeof detailSelectedPack.stock === 'number' && detailSelectedPack.stock > 0 && (
-                              <div className="flex items-center justify-between px-2.5 py-1 rounded-md bg-amber-950/40 border border-amber-500/30 text-[11px] text-amber-300 font-medium">
-                                <span>Max {detailSelectedPack.stock} {detailSelectedPack.stock === 1 ? 'pack' : 'packs'} available in stock</span>
-                                <span className="text-[10px] text-amber-400/80 uppercase font-semibold">Limit reached</span>
-                              </div>
-                            )}
+                            <div className="inline-flex items-baseline gap-2 px-3.5 py-1.5 rounded-full bg-[#faf6ee]/88 border border-[#dfd1b5]/95 shadow-2xs">
+                              <span className="font-serif italic text-[13px] text-[#6e5638]">Total :</span>
+                              <span className="font-serif lining-nums font-bold text-xl sm:text-[1.35rem] text-[#22150b] tabular-nums leading-none">
+                                {formatINR(currentTotal)}
+                              </span>
+                            </div>
                           </div>
+
+                          {/* Stock Limit Notice for Surat Patrons */}
+                          {isDetailPackAtMax && typeof detailSelectedPack.stock === 'number' && detailSelectedPack.stock > 0 && (
+                            <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-[#fcf3dc]/95 border border-[#e0c170] text-[11px] text-[#6b4d18] font-medium">
+                              <span>Max {detailSelectedPack.stock} {detailSelectedPack.stock === 1 ? 'pack' : 'packs'} available in stock</span>
+                              <span className="text-[10px] uppercase font-bold">Limit reached</span>
+                            </div>
+                          )}
                         </div>
 
-                        {/* Action CTA */}
+                        {/* Action CTA: Rich Dark Brown Pill Button */}
                         {isDetailOutOfStock ? (
                           <button
                             type="button"
                             disabled
-                            className="w-full py-3.5 sm:py-4 rounded-full text-xs sm:text-sm font-semibold uppercase tracking-wider bg-[#18120d] text-[#888B83] border border-[#38281d] flex items-center justify-center gap-2 cursor-not-allowed shadow-none"
+                            className="w-full py-3.5 sm:py-4 rounded-full text-xs sm:text-sm font-semibold uppercase tracking-[0.09em] bg-[#e9e3d7]/90 text-[#7d7468] border border-[#cfc5b3] flex items-center justify-center gap-2 cursor-not-allowed"
                           >
-                            <Ban className="w-4 h-4 text-[#888B83]" />
+                            <Ban className="w-4 h-4 text-[#7d7468]" />
                             <span>Out of Stock</span>
                           </button>
                         ) : (
@@ -2251,9 +2340,10 @@ export default function Catalog({
                               handleAddPackToCart(detailProduct, detailSelectedPack);
                               setDetailProduct(null);
                             }}
-                            className="w-full py-3.5 sm:py-4 rounded-full text-xs sm:text-sm font-semibold uppercase tracking-wider bg-gradient-to-r from-[#b99225] via-[#dfc471] to-[#b99225] text-[#0d0805] hover:brightness-110 cursor-pointer shadow-lg transition-all"
+                            className="w-full py-3.5 sm:py-4 rounded-full text-xs sm:text-sm font-semibold uppercase tracking-[0.09em] bg-white text-[#151513] border-[1.5px] border-[#C8A24A] shadow-[0_6px_18px_-6px_rgba(184,142,48,0.28)] hover:bg-[#FFFBF0] hover:border-[#A87F24] hover:shadow-[0_10px_24px_-6px_rgba(184,142,48,0.4)] active:scale-[0.99] cursor-pointer transition-all inline-flex items-center justify-center gap-2.5 focus-visible:outline-2 focus-visible:outline-[#C8A24A]"
                           >
-                            Add {detailSelectedPack.weightLabel} Pack to Bag
+                            <ShoppingBag className="w-4 h-4 text-[#9A7120]" />
+                            <span>Add {detailSelectedPack.weightLabel} Pack to Bag</span>
                           </button>
                         )}
                       </div>
@@ -2262,37 +2352,169 @@ export default function Catalog({
                 </div>
               </div>
 
-              <div className="p-5 rounded-2xl bg-[#1c120c] border border-[#38281d] space-y-2 text-xs">
-                <div className="flex items-center gap-2 text-[#dfc471] font-semibold uppercase">
-                  <MapPin className="w-4 h-4" />
-                  <span>Jammu Provenance Story</span>
-                </div>
-                <p className="text-[#ede4dc]/90 leading-relaxed">{detailProduct.jammuStory}</p>
-              </div>
-
+              {/* Bottom Nutrition Cards: Desktop/Tablet 3-column grid; Mobile compact trigger opening smooth popped sheet */}
               {detailProduct.nutrition?.calories && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div className="p-3 rounded-xl bg-[#1c120c] border border-[#38281d]">
-                    <span className="text-[#d5c4b4]/70 block">Energy</span>
-                    <span className="font-bold text-[#f9f6f2]">
-                      {detailProduct.nutrition.calories}
-                    </span>
+                <>
+                  {/* Mobile Compact Trigger Button (< sm) */}
+                  <div className="sm:hidden pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setMobileNutritionOpen(true)}
+                      aria-haspopup="dialog"
+                      aria-expanded={mobileNutritionOpen}
+                      className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#faf6ee]/94 backdrop-blur-sm border border-[#dfd1b5] shadow-[0_8px_20px_-12px_rgba(32,24,14,0.28)] active:scale-[0.99] transition-all cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-8 h-8 rounded-xl bg-[#f2e8d2] border border-[#dfd0ad] flex items-center justify-center text-[#8a6117] shrink-0">
+                          <Zap className="w-4 h-4" />
+                        </span>
+                        <span className="text-left min-w-0">
+                          <span className="text-[9.5px] uppercase tracking-[0.14em] font-semibold text-[#8a6117] block leading-tight">
+                            Nutrition &amp; Bioactives
+                          </span>
+                          <span className="font-serif text-[13px] font-semibold text-[#23160b] block leading-tight mt-0.5 truncate">
+                            Energy • Protein • Key Bioactive
+                          </span>
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-[#C8A24A] text-[10px] font-semibold uppercase tracking-[0.08em] text-[#151513] shrink-0">
+                        <span>View</span>
+                        <ChevronDown className="w-3 h-3 text-[#9A7120]" />
+                      </span>
+                    </button>
                   </div>
-                  <div className="p-3 rounded-xl bg-[#1c120c] border border-[#38281d]">
-                    <span className="text-[#d5c4b4]/70 block">Protein</span>
-                    <span className="font-bold text-[#f9f6f2]">
-                      {detailProduct.nutrition.protein}
-                    </span>
+
+                  {/* Desktop & Tablet Full 3-Card Nutrition Row (sm+) */}
+                  <div className="hidden sm:grid sm:grid-cols-3 gap-3 pt-1">
+                    <div className="flex items-start gap-3 px-4 py-3 rounded-2xl bg-[#faf6ee]/92 backdrop-blur-sm border border-[#e0d3ba]/95 shadow-[0_8px_20px_-12px_rgba(32,24,14,0.28)]">
+                      <span className="w-9 h-9 rounded-xl bg-[#f2e8d2] border border-[#dfd0ad] flex items-center justify-center text-[#8a6117] shrink-0 mt-0.5">
+                        <Zap className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <span className="text-[9.5px] uppercase tracking-[0.14em] font-semibold text-[#8a6117] block leading-tight">Energy</span>
+                        <span className="font-serif text-[13.5px] font-semibold text-[#23160b] leading-snug block mt-0.5">
+                          {detailProduct.nutrition.calories}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-3 px-4 py-3 rounded-2xl bg-[#faf6ee]/92 backdrop-blur-sm border border-[#e0d3ba]/95 shadow-[0_8px_20px_-12px_rgba(32,24,14,0.28)]">
+                      <span className="w-9 h-9 rounded-xl bg-[#f2e8d2] border border-[#dfd0ad] flex items-center justify-center text-[#8a6117] shrink-0 mt-0.5">
+                        <Dumbbell className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <span className="text-[9.5px] uppercase tracking-[0.14em] font-semibold text-[#8a6117] block leading-tight">Protein</span>
+                        <span className="font-serif text-[13.5px] font-semibold text-[#23160b] leading-snug block mt-0.5">
+                          {detailProduct.nutrition.protein}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-3 px-4 py-3 rounded-2xl bg-[#faf6ee]/92 backdrop-blur-sm border border-[#e0d3ba]/95 shadow-[0_8px_20px_-12px_rgba(32,24,14,0.28)]">
+                      <span className="w-9 h-9 rounded-xl bg-[#f2e8d2] border border-[#dfd0ad] flex items-center justify-center text-[#8a6117] shrink-0 mt-0.5">
+                        <Droplet className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <span className="text-[9.5px] uppercase tracking-[0.14em] font-semibold text-[#8a6117] block leading-tight">Key Bioactive</span>
+                        <span className="font-serif text-[13.5px] font-semibold text-[#23160b] leading-snug block mt-0.5">
+                          {detailProduct.nutrition.keyNutrient}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="p-3 rounded-xl bg-[#1c120c] border border-[#38281d] col-span-2">
-                    <span className="text-[#d5c4b4]/70 block">Key Bioactive</span>
-                    <span className="font-semibold text-[#dfc471]">
-                      {detailProduct.nutrition.keyNutrient}
-                    </span>
-                  </div>
-                </div>
+                </>
               )}
             </div>
+
+            {/* Smooth Mobile Popped Nutrition Sheet Overlay (< sm) */}
+            <AnimatePresence>
+              {mobileNutritionOpen && detailProduct.nutrition?.calories && (
+                <motion.div
+                  key="mobile-nutrition-backdrop"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                  onClick={() => setMobileNutritionOpen(false)}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={`Nutrition profile for ${detailProduct.name}`}
+                  className="sm:hidden fixed inset-0 z-[58] bg-[#1a130d]/55 backdrop-blur-xs flex items-end justify-center p-3"
+                >
+                  <motion.div
+                    key="mobile-nutrition-sheet"
+                    initial={{ opacity: 0, y: 42, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 36, scale: 0.97 }}
+                    transition={{ type: 'spring', stiffness: 360, damping: 32, mass: 0.85 }}
+                    onClick={e => e.stopPropagation()}
+                    className="w-full max-w-md rounded-3xl bg-[#faf6ee] border border-[#d8c7a8] shadow-[0_24px_60px_-14px_rgba(20,14,8,0.5)] p-5 space-y-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-3 pb-2.5 border-b border-[#e5d9c3]">
+                      <div className="min-w-0">
+                        <div className="text-[10px] uppercase tracking-[0.14em] font-semibold text-[#8a6117] flex items-center gap-1.5">
+                          <span aria-hidden="true" className="text-[#c8a24a]">✦</span>
+                          <span>Nutrition Profile</span>
+                        </div>
+                        <h3 className="font-serif text-lg font-semibold text-[#22150b] truncate mt-0.5">
+                          {detailProduct.name}
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Close nutrition profile"
+                        onClick={() => setMobileNutritionOpen(false)}
+                        className="w-8 h-8 rounded-full bg-white border border-[#d6c5a7] text-[#2c1d12] flex items-center justify-center shrink-0 shadow-xs cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <div className="flex items-start gap-3 px-4 py-3 rounded-2xl bg-white border border-[#e3d7c0] shadow-2xs">
+                        <span className="w-9 h-9 rounded-xl bg-[#f2e8d2] border border-[#dfd0ad] flex items-center justify-center text-[#8a6117] shrink-0 mt-0.5">
+                          <Zap className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <span className="text-[9.5px] uppercase tracking-[0.14em] font-semibold text-[#8a6117] block leading-tight">Energy</span>
+                          <span className="font-serif text-[14px] font-semibold text-[#23160b] leading-snug block mt-0.5">
+                            {detailProduct.nutrition.calories}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-start gap-3 px-4 py-3 rounded-2xl bg-white border border-[#e3d7c0] shadow-2xs">
+                        <span className="w-9 h-9 rounded-xl bg-[#f2e8d2] border border-[#dfd0ad] flex items-center justify-center text-[#8a6117] shrink-0 mt-0.5">
+                          <Dumbbell className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <span className="text-[9.5px] uppercase tracking-[0.14em] font-semibold text-[#8a6117] block leading-tight">Protein</span>
+                          <span className="font-serif text-[14px] font-semibold text-[#23160b] leading-snug block mt-0.5">
+                            {detailProduct.nutrition.protein}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-start gap-3 px-4 py-3 rounded-2xl bg-white border border-[#e3d7c0] shadow-2xs">
+                        <span className="w-9 h-9 rounded-xl bg-[#f2e8d2] border border-[#dfd0ad] flex items-center justify-center text-[#8a6117] shrink-0 mt-0.5">
+                          <Droplet className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <span className="text-[9.5px] uppercase tracking-[0.14em] font-semibold text-[#8a6117] block leading-tight">Key Bioactive</span>
+                          <span className="font-serif text-[14px] font-semibold text-[#23160b] leading-snug block mt-0.5">
+                            {detailProduct.nutrition.keyNutrient}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setMobileNutritionOpen(false)}
+                      className="w-full py-2.5 rounded-full bg-white text-[#151513] border-[1.5px] border-[#C8A24A] text-xs font-semibold uppercase tracking-[0.09em] shadow-xs cursor-pointer hover:bg-[#FFFBF0]"
+                    >
+                      Close
+                    </button>
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* High-res Image Zoom Modal */}
             {isDetailZoomed && (
