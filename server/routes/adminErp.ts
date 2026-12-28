@@ -627,7 +627,7 @@ export function createAdminErpRouter(
       }
 
       const prevStock = Number(prod.stock || 0);
-      const nextStock = Number((prevStock + it.quantity).toFixed(2));
+      const nextStock = Number((prevStock + it.quantity).toFixed(3));
       const batchId = `batch_${crypto.randomUUID()}`;
 
       await db.models.InventoryBatch.create({
@@ -721,7 +721,7 @@ export function createAdminErpRouter(
       }
 
       const prevStock = Number(prod.stock || 0);
-      const nextStock = Math.max(0, Number((prevStock - Number(it.quantity || 0)).toFixed(2)));
+      const nextStock = Math.max(0, Number((prevStock - Number(it.quantity || 0)).toFixed(3)));
       await db.models.Product.updateOne(
         { id: it.productId },
         { $set: { stock: nextStock, inStock: nextStock > 0, updatedAt: now } }

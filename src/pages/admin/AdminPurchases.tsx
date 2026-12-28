@@ -1136,6 +1136,7 @@ export default function AdminPurchases() {
                   id="po-freight"
                   type="number"
                   min={0}
+                  step="any"
                   value={additionalExpenses}
                   onChange={e => setAdditionalExpenses(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-xl bg-[#F8F6F0] border border-[#D8D1C3] text-[#252923] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#183D32]"
@@ -1236,8 +1237,8 @@ export default function AdminPurchases() {
                             id={`li-qty-${i}`}
                             type="number"
                             required
-                            min={unitName === 'kg' ? 0.25 : 1}
-                            step={unitName === 'kg' ? '0.25' : '1'}
+                            min={unitName === 'piece' ? 1 : 0.001}
+                            step="any"
                             value={li.quantity}
                             onChange={e =>
                               setLineItems(arr =>
@@ -1258,7 +1259,8 @@ export default function AdminPurchases() {
                             id={`li-rate-${i}`}
                             type="number"
                             required
-                            min={1}
+                            min={0.01}
+                            step="any"
                             value={li.purchasePrice}
                             onChange={e =>
                               setLineItems(arr =>
@@ -1280,6 +1282,7 @@ export default function AdminPurchases() {
                             type="number"
                             min={0}
                             max={28}
+                            step="any"
                             value={li.gstRate}
                             onChange={e =>
                               setLineItems(arr =>
@@ -1403,6 +1406,7 @@ export default function AdminPurchases() {
                     id="po-paid-amount"
                     type="number"
                     min={0}
+                    step="any"
                     max={formTotals.grandTotal}
                     value={paidAmount}
                     onChange={e => setPaidAmount(e.target.value)}
