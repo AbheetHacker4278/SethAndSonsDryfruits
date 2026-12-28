@@ -330,24 +330,30 @@ function generateEmailAttachmentsHtml(
 }
 
 const erpProductSchema = z.object({
-  name: z.string().trim().min(2, 'Product name is required'),
+  name: z.string().trim().min(2, 'Product name must be at least 2 characters'),
   hindiName: z.string().trim().optional().nullable(),
   subtitle: z.string().trim().optional().default('Jammu Heritage Reserve'),
   sku: z.string().trim().optional().default(''),
   barcode: z.string().trim().optional().nullable(),
-  purchasePrice: z.number().min(0).default(0),
-  suratPrice: z.number().nonnegative().optional().nullable(),
-  price: z.number().positive('Non-Surat selling price must be positive'),
-  discountPrice: z.number().min(0).optional().nullable(),
-  gstRate: z.number().min(0).max(28).default(0),
-  stock: z.number().min(0).default(0),
-  minStockAlert: z.number().min(0).default(5),
+  purchasePrice: z.coerce.number().finite('Purchase cost must be a valid number').min(0, 'Purchase cost cannot be negative').default(0),
+  suratPrice: z.preprocess(
+    v => (v === '' || v === undefined || v === null ? null : Number(v)),
+    z.number().finite('Surat price must be a valid number').nonnegative('Surat price cannot be negative').nullable()
+  ).optional(),
+  price: z.coerce.number().finite('Non-Surat selling price must be a valid number').positive('Non-Surat selling price must be greater than 0'),
+  discountPrice: z.preprocess(
+    v => (v === '' || v === undefined || v === null ? null : Number(v)),
+    z.number().finite('Discount price must be a valid number').min(0, 'Discount price cannot be negative').nullable()
+  ).optional(),
+  gstRate: z.coerce.number().finite('GST rate must be a valid number').min(0, 'GST rate cannot be negative').max(28, 'GST rate cannot exceed 28%').default(0),
+  stock: z.coerce.number().finite('Stock must be a valid number').min(0, 'Stock cannot be negative').default(0),
+  minStockAlert: z.coerce.number().finite('Min stock alert must be a valid number').min(0, 'Min stock alert cannot be negative').default(5),
   unit: z.enum(['kg', 'gram', 'ml', 'piece']).default('kg'),
   weightLabel: z.string().trim().optional().default('1kg'),
-  categoryId: z.string().trim().min(1),
+  categoryId: z.string().trim().min(1, 'Please select a product category'),
   image: z.string().trim().optional(),
   images: z.array(z.string().trim()).optional(),
-  description: z.string().trim().min(3),
+  description: z.string().trim().min(3, 'Product description must be at least 3 characters'),
   origin: z.string().trim().optional().default('Jammu & Kashmir Orchards'),
   grade: z.string().trim().optional().default('Royal Grade A++'),
   expiryDate: z.string().trim().optional().nullable(),
@@ -357,20 +363,40 @@ const erpProductSchema = z.object({
   weightVariants: z
     .array(
       z.object({
-        id: z.string().optional(),
-        weightLabel: z.string().trim().min(1),
-        sku: z.string().trim().min(1),
-        purchasePrice: z.number().min(0),
-        suratPrice: z.number().nonnegative().optional().nullable(),
-        sellingPrice: z.number().positive(),
-        discountPrice: z.number().min(0).optional().nullable(),
-        stock: z.number().min(0),
+        id: z.string().trim().optional().nullable(),
+        weightLabel: z.string().trim().min(1, 'Variant weight label is required'),
+        sku: z.string().trim().optional().default(''),
+        purchasePrice: z.coerce.number().finite('Variant cost must be a valid number').min(0, 'Variant cost cannot be negative').default(0),
+        suratPrice: z.preprocess(
+          v => (v === '' || v === undefined || v === null ? null : Number(v)),
+          z.number().finite('Variant Surat price must be a valid number').nonnegative('Variant Surat price cannot be negative').nullable()
+        ).optional(),
+        sellingPrice: z.coerce.number().finite('Variant Non-Surat price must be a valid number').positive('Variant Non-Surat selling price must be greater than 0'),
+        discountPrice: z.preprocess(
+          v => (v === '' || v === undefined || v === null ? null : Number(v)),
+          z.number().finite('Variant discount price must be a valid number').min(0, 'Variant discount price cannot be negative').nullable()
+        ).optional(),
+        stock: z.coerce.number().finite('Variant stock must be a valid number').min(0, 'Variant stock cannot be negative').default(0),
         active: z.boolean().optional().default(true),
       })
     )
     .optional()
     .default([]),
 });
+
+function formatProductZodError(err: z.ZodError): string {
+  const issue = err.issues[0];
+  if (!issue) return 'Invalid product data.';
+  const pathParts = issue.path || [];
+  if (pathParts[0] === 'weightVariants' && typeof pathParts[1] === 'number') {
+    const field = String(pathParts[2] || 'value');
+    return `Variant #${pathParts[1] + 1} (${field}): ${issue.message}`;
+  }
+  const fieldName = pathParts.length > 0 ? pathParts.join('.') : '';
+  return fieldName && !issue.message.toLowerCase().includes(fieldName.toLowerCase())
+    ? `${fieldName}: ${issue.message}`
+    : issue.message;
+}
 
 function inferStateFromCity(city: string): string {
   const c = city.trim().toLowerCase();
@@ -543,25 +569,31 @@ export function createAdminErpRouter(
   async function syncVariants(
     productId: string,
     variants: z.infer<typeof erpProductSchema>['weightVariants'],
-    now: string
+    now: string,
+    fallbackSkuPrefix?: string
   ) {
     await db.models.ProductVariant.deleteMany({ productId });
     if (variants.length > 0) {
+      const basePrefix = (fallbackSkuPrefix || 'AS-PROD').trim().toUpperCase();
       await db.models.ProductVariant.insertMany(
-        variants.map(v => ({
-          id: v.id && v.id.startsWith('var_') ? v.id : `var_${crypto.randomUUID()}`,
-          productId,
-          weightLabel: v.weightLabel,
-          sku: v.sku,
-          purchasePrice: v.purchasePrice,
-          suratPrice: typeof v.suratPrice === 'number' && v.suratPrice > 0 ? v.suratPrice : null,
-          sellingPrice: v.sellingPrice,
-          discountPrice: v.discountPrice ?? null,
-          stock: v.stock,
-          active: Boolean(v.active),
-          createdAt: now,
-          updatedAt: now,
-        }))
+        variants.map(v => {
+          const cleanWeight = String(v.weightLabel || '1KG').replace(/[^a-zA-Z0-9]+/g, '').toUpperCase() || 'UNIT';
+          const resolvedSku = v.sku && v.sku.trim() ? v.sku.trim() : `${basePrefix}-${cleanWeight}`;
+          return {
+            id: v.id && v.id.startsWith('var_') ? v.id : `var_${crypto.randomUUID()}`,
+            productId,
+            weightLabel: v.weightLabel,
+            sku: resolvedSku,
+            purchasePrice: v.purchasePrice,
+            suratPrice: typeof v.suratPrice === 'number' && v.suratPrice > 0 ? v.suratPrice : null,
+            sellingPrice: v.sellingPrice,
+            discountPrice: v.discountPrice ?? null,
+            stock: v.stock,
+            active: Boolean(v.active),
+            createdAt: now,
+            updatedAt: now,
+          };
+        })
       );
     }
   }
@@ -2063,14 +2095,28 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
   router.post('/erp/products', requirePermission('products'), async (req, res) => {
     const parsed = erpProductSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid product data' });
+      res.status(400).json({ error: formatProductZodError(parsed.error) });
       return;
     }
     const d = parsed.data;
     const cat = await db.models.Category.findOne({ id: d.categoryId }).lean();
-    const storefrontCat = cat?.storefrontGroup || 'nuts';
-    const id = `${d.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${crypto.randomInt(100, 999)}`;
-    const sku = d.sku || `AS-${id.slice(0, 6).toUpperCase()}`;
+    if (!cat) {
+      res.status(400).json({ error: 'Selected category was not found. Please refresh and choose a valid category.' });
+      return;
+    }
+    const storefrontCat = cat.storefrontGroup || 'nuts';
+    const baseSlug = d.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'product';
+    let id = `${baseSlug}-${crypto.randomInt(100, 999)}`;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const exists = await db.models.Product.exists({ id });
+      if (!exists) break;
+      id = `${baseSlug}-${crypto.randomInt(1000, 9999)}`;
+    }
+    const sku = d.sku?.trim() || `AS-${baseSlug.slice(0, 6).toUpperCase().replace(/-/g, '') || 'PROD'}-${crypto.randomInt(10, 99)}`;
+    const subtitle = d.subtitle?.trim() || 'Jammu Heritage Reserve';
+    const origin = d.origin?.trim() || 'Jammu & Kashmir Orchards';
+    const grade = d.grade?.trim() || 'Royal Grade A++';
+    const storageInstructions = d.storageInstructions?.trim() || 'Store in a cool, dry airtight container.';
     const img = d.image || '/assets/aistudio/00c7c9248fdf2e9e3c775c5368483218_ceac05b8.jpg';
     const imgs = d.images?.length ? d.images : [img];
     const now = new Date().toISOString();
@@ -2079,7 +2125,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       id,
       name: d.name,
       hindiName: d.hindiName || null,
-      subtitle: d.subtitle,
+      subtitle,
       sku,
       barcode: d.barcode || null,
       purchasePrice: d.purchasePrice,
@@ -2090,7 +2136,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       stock: d.stock,
       minStockAlert: d.minStockAlert,
       unit: d.unit,
-      weightLabel: d.weightLabel,
+      weightLabel: d.weightLabel || '1kg',
       step: d.unit === 'gram' || d.unit === 'piece' ? 1 : d.unit === 'ml' ? 100 : 0.5,
       minQty: d.unit === 'gram' || d.unit === 'piece' ? 1 : d.unit === 'ml' ? 100 : 0.5,
       category: storefrontCat,
@@ -2099,10 +2145,10 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       images: imgs,
       gallery: imgs,
       description: d.description,
-      origin: d.origin,
-      grade: d.grade,
+      origin,
+      grade,
       expiryDate: d.expiryDate || null,
-      storageInstructions: d.storageInstructions,
+      storageInstructions,
       featured: Boolean(d.featured),
       features: ['Direct Jammu Provenance', 'Zero Preservatives'],
       variants: d.weightVariants.map(v => v.weightLabel),
@@ -2119,7 +2165,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     await syncInventoryRecord(db, id);
     await ensureNonSuratInventoryRecord(db, id);
     if (d.weightVariants.length > 0) {
-      await syncVariants(id, d.weightVariants, now);
+      await syncVariants(id, d.weightVariants, now, sku);
     }
 
     if (d.stock > 0) {
@@ -2161,7 +2207,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
 
     const parsed = erpProductSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid product data' });
+      res.status(400).json({ error: formatProductZodError(parsed.error) });
       return;
     }
     const d = parsed.data;
@@ -2170,6 +2216,10 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     const now = new Date().toISOString();
     const img = d.image || String(existing.image);
     const imgs = d.images?.length ? d.images : [img];
+    const resolvedSubtitle = d.subtitle?.trim() || String(existing.subtitle || 'Jammu Heritage Reserve');
+    const resolvedOrigin = d.origin?.trim() || String(existing.origin || 'Jammu & Kashmir Orchards');
+    const resolvedGrade = d.grade?.trim() || String(existing.grade || 'Royal Grade A++');
+    const resolvedStorage = d.storageInstructions?.trim() || String(existing.storageInstructions || 'Store in a cool, dry airtight container.');
 
     await db.models.Product.updateOne(
       { id: req.params.id },
@@ -2177,8 +2227,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         $set: {
           name: d.name,
           hindiName: d.hindiName || null,
-          subtitle: d.subtitle,
-          sku: d.sku || existing.sku || null,
+          subtitle: resolvedSubtitle,
+          sku: d.sku?.trim() || existing.sku || null,
           barcode: d.barcode || null,
           purchasePrice: d.purchasePrice,
           suratPrice: typeof d.suratPrice === 'number' && d.suratPrice > 0 ? d.suratPrice : null,
@@ -2195,10 +2245,10 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
           images: imgs,
           gallery: imgs,
           description: d.description,
-          origin: d.origin,
-          grade: d.grade,
+          origin: resolvedOrigin,
+          grade: resolvedGrade,
           expiryDate: d.expiryDate || null,
-          storageInstructions: d.storageInstructions,
+          storageInstructions: resolvedStorage,
           featured: Boolean(d.featured),
           variants: d.weightVariants.map(v => v.weightLabel),
           inStock: d.stock > 0,
@@ -2216,7 +2266,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       allowCostOverrideOnZeroStock: true,
       fallbackPurchaseCost: Number(existing.purchasePrice || 0),
     });
-    await syncVariants(req.params.id, d.weightVariants, now);
+    await syncVariants(req.params.id, d.weightVariants, now, String(d.sku?.trim() || existing.sku || 'AS-PROD'));
 
     if (d.stock !== prevStock) {
       await db.models.InventoryTransaction.create({

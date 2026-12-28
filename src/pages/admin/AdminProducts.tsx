@@ -229,6 +229,8 @@ export default function AdminProducts() {
 
   // Add/Edit Modal
   const [formOpen, setFormOpen] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [savingProduct, setSavingProduct] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [autoCalcMargin, setAutoCalcMargin] = useState(true);
   const [marginPercent] = useState(40);
@@ -491,7 +493,12 @@ export default function AdminProducts() {
   const openCreate = () => {
     const initialCost = 600;
     const initialVariants = calculateKgMarginTiers(initialCost, marginPercent, 'AS-NEW');
+    const defaultCategoryId =
+      categoryFilter && categoryFilter !== 'all' && categories.some(c => c.id === categoryFilter)
+        ? categoryFilter
+        : categories[0]?.id || 'cat_almonds';
     setEditingId(null);
+    setFormError(null);
     setForm({
       name: '',
       hindiName: '',
@@ -507,7 +514,7 @@ export default function AdminProducts() {
       minStockAlert: '5',
       unit: 'kg',
       weightLabel: '1kg',
-      categoryId: categories[0]?.id || 'cat_almonds',
+      categoryId: defaultCategoryId,
       image: '/assets/aistudio/00c7c9248fdf2e9e3c775c5368483218_ceac05b8.jpg',
       description: '',
       origin: 'Jammu & Kashmir Orchards',
@@ -586,12 +593,28 @@ export default function AdminProducts() {
       status: p.status === 'draft' ? 'draft' : 'published',
     });
     setVariants(finalVariants);
+    setFormError(null);
     setFormOpen(true);
   };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    const allowedMimes = ['image/png', 'image/jpeg', 'image/webp'];
+    if (!allowedMimes.includes(file.type)) {
+      const msg = 'Please upload a PNG, JPEG, or WEBP product image.';
+      setFormError(msg);
+      setToast({ type: 'err', text: msg });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      const msg = 'Product image must be 5 MB or smaller.';
+      setFormError(msg);
+      setToast({ type: 'err', text: msg });
+      return;
+    }
+    setFormError(null);
     const fd = new FormData();
     fd.append('image', file);
     try {
@@ -599,29 +622,116 @@ export default function AdminProducts() {
       setForm(f => ({ ...f, image: res.imageUrl }));
       setToast({ type: 'ok', text: 'Product image uploaded.' });
     } catch (err) {
-      setToast({ type: 'err', text: err instanceof ApiError ? err.message : 'Image upload failed.' });
+      const msg = err instanceof ApiError ? err.message : 'Image upload failed.';
+      setFormError(msg);
+      setToast({ type: 'err', text: msg });
     }
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setToast(null);
+    setFormError(null);
+
+    const trimmedName = form.name.trim();
+    const trimmedDesc = form.description.trim();
+    const nonSuratNum = Number(form.price);
+    const purchaseNum = form.purchasePrice !== '' ? Number(form.purchasePrice) : 0;
+    const gstNum = form.gstRate !== '' ? Number(form.gstRate) : 5;
+    const stockNum = form.stock !== '' ? Number(form.stock) : 0;
+    const minStockNum = form.minStockAlert !== '' ? Number(form.minStockAlert) : 5;
+
+    if (trimmedName.length < 2) {
+      setFormError('Product Name must be at least 2 characters.');
+      return;
+    }
+    if (!form.categoryId) {
+      setFormError('Please select a category.');
+      return;
+    }
+    if (trimmedDesc.length < 3) {
+      setFormError('Description must be at least 3 characters.');
+      return;
+    }
+    if (!Number.isFinite(nonSuratNum) || nonSuratNum <= 0) {
+      setFormError('Non-Surat Price (₹) must be greater than 0.');
+      return;
+    }
+    if (!Number.isFinite(purchaseNum) || purchaseNum < 0) {
+      setFormError('Purchase Cost (₹) cannot be negative.');
+      return;
+    }
+    if (!Number.isFinite(gstNum) || gstNum < 0 || gstNum > 28) {
+      setFormError('GST Rate (%) must be between 0 and 28.');
+      return;
+    }
+
+    const baseSkuClean = (form.sku.trim() || `AS-${trimmedName.replace(/[^a-zA-Z0-9]+/g, '').slice(0, 6).toUpperCase() || 'PROD'}`);
+    const sanitizedVariants: Array<{
+      id?: string;
+      weightLabel: string;
+      sku: string;
+      purchasePrice: number;
+      suratPrice: number | null;
+      sellingPrice: number;
+      discountPrice: number | null;
+      stock: number;
+      active: boolean;
+    }> = [];
+
+    for (let i = 0; i < variants.length; i++) {
+      const v = variants[i];
+      const wl = String(v.weightLabel || '').trim();
+      if (!wl) {
+        setFormError(`Variant #${i + 1}: Weight label is required.`);
+        return;
+      }
+      const vSell = Number(v.sellingPrice);
+      if (!Number.isFinite(vSell) || vSell <= 0) {
+        setFormError(`Variant #${i + 1} (${wl}): Non-Surat Price (₹) must be greater than 0.`);
+        return;
+      }
+      const vCost = Number(v.purchasePrice);
+      const vSurat = v.suratPrice !== null && v.suratPrice !== undefined && Number(v.suratPrice) > 0 ? Number(v.suratPrice) : null;
+      const vDiscount =
+        v.discountPrice !== null && v.discountPrice !== undefined && Number(v.discountPrice) > 0
+          ? Number(v.discountPrice)
+          : null;
+      const vStock = Number(v.stock);
+      const cleanWeightToken = wl.replace(/[^a-zA-Z0-9]+/g, '').toUpperCase() || `V${i + 1}`;
+      sanitizedVariants.push({
+        ...(v.id ? { id: String(v.id) } : {}),
+        weightLabel: wl,
+        sku: String(v.sku || '').trim() || `${baseSkuClean}-${cleanWeightToken}`,
+        purchasePrice: Number.isFinite(vCost) && vCost >= 0 ? vCost : 0,
+        suratPrice: vSurat,
+        sellingPrice: vSell,
+        discountPrice: vDiscount,
+        stock: Number.isFinite(vStock) && vStock >= 0 ? vStock : 0,
+        active: v.active !== false,
+      });
+    }
+
     const payload = {
       ...form,
-      purchasePrice: Number(form.purchasePrice || 0),
+      name: trimmedName,
+      description: trimmedDesc,
+      subtitle: form.subtitle.trim() || 'Jammu Heritage Reserve',
+      origin: form.origin.trim() || 'Jammu & Kashmir Orchards',
+      grade: form.grade.trim() || 'Royal Grade A++',
+      storageInstructions: form.storageInstructions.trim() || 'Store in a cool, dry airtight container.',
+      purchasePrice: purchaseNum,
       suratPrice: form.suratPrice !== '' && Number(form.suratPrice) > 0 ? Number(form.suratPrice) : null,
-      price: Number(form.price || 0),
-      discountPrice: form.discountPrice ? Number(form.discountPrice) : null,
-      gstRate: Number(form.gstRate || 5),
-      stock: Number(form.stock || 0),
-      minStockAlert: Number(form.minStockAlert || 5),
+      price: nonSuratNum,
+      discountPrice: form.discountPrice !== '' && Number(form.discountPrice) > 0 ? Number(form.discountPrice) : null,
+      gstRate: gstNum,
+      stock: Number.isFinite(stockNum) && stockNum >= 0 ? stockNum : 0,
+      minStockAlert: Number.isFinite(minStockNum) && minStockNum >= 0 ? minStockNum : 5,
       expiryDate: form.expiryDate || null,
-      weightVariants: variants.map(v => ({
-        ...v,
-        suratPrice: Number(v.suratPrice) > 0 ? Number(v.suratPrice) : null,
-        sellingPrice: Number(v.sellingPrice || 0),
-      })),
+      weightVariants: sanitizedVariants,
     };
+
+    setSavingProduct(true);
     try {
       if (editingId) {
         await apiRequest(`/api/admin/erp/products/${editingId}`, { method: 'PUT', body: payload });
@@ -631,10 +741,15 @@ export default function AdminProducts() {
         setToast({ type: 'ok', text: 'Product created successfully.' });
       }
       setFormOpen(false);
+      setFormError(null);
       await loadData();
       await refreshProducts();
     } catch (err) {
-      setToast({ type: 'err', text: err instanceof ApiError ? err.message : 'Could not save product.' });
+      const msg = err instanceof ApiError ? err.message : 'Could not save product.';
+      setFormError(msg);
+      setToast({ type: 'err', text: msg });
+    } finally {
+      setSavingProduct(false);
     }
   };
 
@@ -1444,6 +1559,18 @@ export default function AdminProducts() {
           maxWidth="max-w-3xl"
         >
           <form onSubmit={handleSave} className="space-y-4 text-xs">
+            {formError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-medium flex items-start justify-between gap-2">
+                <span>{formError}</span>
+                <button
+                  type="button"
+                  onClick={() => setFormError(null)}
+                  className="text-red-500 hover:text-red-800 font-bold leading-none cursor-pointer"
+                >
+                  ×
+                </button>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-medium mb-1">Product Name *</label>
@@ -1728,7 +1855,7 @@ export default function AdminProducts() {
               <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] text-[#183D32] font-semibold cursor-pointer">
                 <Upload className="w-3.5 h-3.5" />
                 <span>Upload Image</span>
-                <input type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
+                <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleImageUpload} />
               </label>
               <button
                 type="button"
@@ -1959,9 +2086,16 @@ export default function AdminProducts() {
 
               <button
                 type="submit"
-                className="px-6 py-2.5 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer"
+                disabled={savingProduct}
+                className="px-6 py-2.5 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer disabled:opacity-50"
               >
-                {editingId ? 'Save Changes' : 'Create Product'}
+                {savingProduct
+                  ? editingId
+                    ? 'Saving Changes...'
+                    : 'Creating Product...'
+                  : editingId
+                    ? 'Save Changes'
+                    : 'Create Product'}
               </button>
             </div>
           </form>
