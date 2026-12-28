@@ -87,6 +87,7 @@ import {
   generateSecureToken,
   hashPassword,
   isValidEmail,
+  isValidMobile,
   normalizeEmail,
   normalizeMobile,
   validatePasswordStrength,
@@ -6187,6 +6188,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         tier: cust.tier,
         loyaltyPoints: cust.loyaltyPoints,
         marketingConsent: Boolean(cust.marketingConsent),
+        isOneTime: Boolean(cust.isOneTime),
         signedUpWithGoogle: Boolean(
           (cust.googleId && String(cust.googleId).trim()) || String(cust.source || '').toLowerCase() === 'google'
         ),
@@ -6223,15 +6225,514 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     const tier = typeof req.body?.tier === 'string' ? req.body.tier.trim() : 'Privileged Patron';
     const isActive = req.body?.isActive !== false;
     const internalNotes = typeof req.body?.internalNotes === 'string' ? req.body.internalNotes : '';
+    const oldEmail = normalizeEmail(String(existing.email || ''));
+    const hasEmailField = typeof req.body?.email === 'string' && req.body.email.trim().length > 0;
+    const requestedEmail = hasEmailField ? normalizeEmail(req.body.email) : oldEmail;
+    const emailChanged = hasEmailField && requestedEmail !== oldEmail;
+
     if (name.length < 2) {
       res.status(400).json({ error: 'Name is required.' });
       return;
     }
-    await db.models.Customer.updateOne(
-      { id: req.params.id },
-      { $set: { name, phone, tier, isActive, internalNotes, updatedAt: new Date().toISOString() } }
+
+    if (emailChanged) {
+      if (!existing.isOneTime) {
+        res.status(400).json({
+          error: 'Email can only be changed directly for One-Time customers.',
+        });
+        return;
+      }
+      if (!isValidEmail(requestedEmail)) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+      const conflict = await db.models.Customer.findOne(
+        { email: requestedEmail, id: { $ne: existing.id } },
+        { id: 1, name: 1, role: 1, _id: 0 }
+      ).lean();
+      if (conflict) {
+        res.status(409).json({
+          error: `Another account (${String(conflict.name || requestedEmail)}) already uses this email address.`,
+        });
+        return;
+      }
+    }
+
+    const now = new Date().toISOString();
+    const updateSet: Record<string, any> = {
+      name,
+      phone,
+      tier,
+      isActive,
+      internalNotes,
+      updatedAt: now,
+    };
+    if (emailChanged) {
+      updateSet.email = requestedEmail;
+    }
+
+    await db.models.Customer.updateOne({ id: req.params.id }, { $set: updateSet });
+
+    // For One-Time customers whose email/name/phone changed, keep order snapshots in sync (NO emails sent)
+    if (emailChanged) {
+      const custOrders = await db.models.Order.find({ customerId: existing.id }, { id: 1, customerSnapshot: 1, _id: 0 }).lean();
+      for (const ord of custOrders) {
+        const snap = parseCustomerSnapshotSafe(ord.customerSnapshot);
+        snap.id = String(existing.id);
+        snap.email = requestedEmail;
+        snap.name = name;
+        snap.phone = phone;
+        await db.models.Order.updateOne(
+          { id: ord.id },
+          { $set: { customerSnapshot: snap, updatedAt: now } }
+        );
+      }
+
+      await logAudit(db, {
+        actorId: req.user?.id || 'admin',
+        actorEmail: req.user?.email || 'admin@sethandsons.com',
+        action: 'one_time_customer_email_updated',
+        entityType: 'customer',
+        entityId: String(existing.id),
+        details: {
+          name,
+          oldEmail,
+          newEmail: requestedEmail,
+          updatedOrdersCount: custOrders.length,
+          emailsSent: false,
+        },
+        ipAddress: req.ip || '',
+      });
+    }
+
+    res.json({
+      message: emailChanged
+        ? 'One-Time customer email and record updated (no emails sent).'
+        : 'Customer record updated.',
+      emailUpdated: emailChanged,
+    });
+  });
+
+  function parseCustomerSnapshotSafe(raw: any): Record<string, any> {
+    if (!raw) return {};
+    if (typeof raw === 'string') {
+      try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+    return typeof raw === 'object' ? { ...raw } : {};
+  }
+
+  function escapeRegexLiteral(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  async function findOrdersMatchingEmail(
+    cleanEmail: string,
+    extraCustomerId?: string | null
+  ): Promise<any[]> {
+    const escaped = escapeRegexLiteral(cleanEmail);
+    const emailExactRegex = new RegExp(`^${escaped}$`, 'i');
+    const orClauses: Record<string, any>[] = [
+      { 'customerSnapshot.email': emailExactRegex },
+      { customerSnapshot: { $regex: `"email"\\s*:\\s*"${escaped}"`, $options: 'i' } },
+    ];
+    if (extraCustomerId) {
+      orClauses.push({ customerId: extraCustomerId });
+    }
+    const rows = await db.models.Order.find({ $or: orClauses }, { _id: 0 })
+      .sort({ createdAt: -1 })
+      .lean();
+    const seen = new Set<string>();
+    const deduped: any[] = [];
+    for (const row of rows) {
+      const oid = String(row.id || '');
+      if (!oid || seen.has(oid)) continue;
+      seen.add(oid);
+      deduped.push(row);
+    }
+    return deduped;
+  }
+
+  router.get('/customers/:id/separation-preview', requirePermission('customers'), async (req, res) => {
+    const source = await db.models.Customer.findOne({ id: req.params.id, role: 'customer' }, { _id: 0 }).lean();
+    if (!source) {
+      res.status(404).json({ error: 'Customer not found.' });
+      return;
+    }
+
+    const rawEmail = typeof req.query.email === 'string' ? req.query.email : '';
+    const cleanEmail = normalizeEmail(rawEmail);
+    if (!cleanEmail || !isValidEmail(cleanEmail)) {
+      res.json({
+        email: cleanEmail,
+        valid: false,
+        sameAsSource: false,
+        conflict: null,
+        existingOneTimeCustomer: null,
+        matchingOrders: [],
+        sourceMatchingOrderIds: [],
+      });
+      return;
+    }
+
+    const sourceEmail = normalizeEmail(String(source.email || ''));
+    if (cleanEmail === sourceEmail) {
+      res.json({
+        email: cleanEmail,
+        valid: true,
+        sameAsSource: true,
+        conflict: {
+          type: 'source',
+          message: 'Separate email must be different from the existing customer email.',
+        },
+        existingOneTimeCustomer: null,
+        matchingOrders: [],
+        sourceMatchingOrderIds: [],
+      });
+      return;
+    }
+
+    const existingByEmail = await db.models.Customer.findOne({ email: cleanEmail }, { _id: 0 }).lean();
+    let conflict: { type: 'registered' | 'admin' | 'source'; message: string; existingCustomerName?: string } | null = null;
+    let existingOneTimeCustomer: {
+      id: string;
+      name: string;
+      email: string;
+      phone: string;
+      orderCount: number;
+    } | null = null;
+
+    if (existingByEmail && existingByEmail.id !== source.id) {
+      if (existingByEmail.role !== 'customer') {
+        conflict = {
+          type: 'admin',
+          message: 'This email belongs to an administrator account and cannot be used.',
+        };
+      } else if (!existingByEmail.isOneTime) {
+        conflict = {
+          type: 'registered',
+          message: `A registered customer account (${String(existingByEmail.name || cleanEmail)}) already exists with this email. Please use a different email address.`,
+          existingCustomerName: String(existingByEmail.name || ''),
+        };
+      } else {
+        existingOneTimeCustomer = {
+          id: String(existingByEmail.id),
+          name: String(existingByEmail.name || ''),
+          email: String(existingByEmail.email || cleanEmail),
+          phone: String(existingByEmail.phone || ''),
+          orderCount: 0,
+        };
+      }
+    }
+
+    const allMatchedOrders = await findOrdersMatchingEmail(
+      cleanEmail,
+      existingOneTimeCustomer ? existingOneTimeCustomer.id : null
     );
-    res.json({ message: 'Customer record updated.' });
+
+    const sourceMatchingOrderIds: string[] = [];
+    const matchingOrders: any[] = [];
+
+    for (const o of allMatchedOrders) {
+      if (String(o.customerId || '') === String(source.id)) {
+        sourceMatchingOrderIds.push(String(o.id));
+        continue;
+      }
+      if (conflict && conflict.type === 'registered') {
+        continue;
+      }
+      const snap = parseCustomerSnapshotSafe(o.customerSnapshot);
+      matchingOrders.push({
+        id: String(o.id),
+        orderNumber: String(o.orderNumber || o.id),
+        status: String(o.status || 'placed'),
+        totalAmount: Number(o.totalAmount || 0),
+        createdAt: String(o.createdAt || ''),
+        customerId: String(o.customerId || ''),
+        customerName: String(snap.name || ''),
+        alreadyOwnedByOneTime: Boolean(
+          existingOneTimeCustomer && String(o.customerId || '') === existingOneTimeCustomer.id
+        ),
+      });
+    }
+
+    if (existingOneTimeCustomer) {
+      existingOneTimeCustomer.orderCount = matchingOrders.filter(o => o.alreadyOwnedByOneTime).length;
+    }
+
+    res.json({
+      email: cleanEmail,
+      valid: true,
+      sameAsSource: false,
+      conflict,
+      existingOneTimeCustomer,
+      matchingOrders,
+      sourceMatchingOrderIds,
+    });
+  });
+
+  router.post('/customers/:id/separate', requirePermission('customers'), async (req, res) => {
+    const source = await db.models.Customer.findOne({ id: req.params.id, role: 'customer' }).lean();
+    if (!source) {
+      res.status(404).json({ error: 'Source customer not found.' });
+      return;
+    }
+
+    const sourceOldName = String(source.name || '').trim();
+    const sourceName = typeof req.body?.sourceName === 'string' ? req.body.sourceName.trim() : sourceOldName;
+    const newName = typeof req.body?.newName === 'string' ? req.body.newName.trim() : '';
+    const newEmail = typeof req.body?.newEmail === 'string' ? normalizeEmail(req.body.newEmail) : '';
+    const newPhone = typeof req.body?.newPhone === 'string' ? normalizeMobile(req.body.newPhone) : '';
+    const rawTransferOrderIds: unknown[] = Array.isArray(req.body?.transferOrderIds) ? req.body.transferOrderIds : [];
+    const transferOrderIds = Array.from(
+      new Set(rawTransferOrderIds.map(v => String(v || '').trim()).filter(Boolean))
+    );
+
+    if (sourceName.length < 2) {
+      res.status(400).json({ error: 'Existing customer name must be at least 2 characters.' });
+      return;
+    }
+    if (newName.length < 2) {
+      res.status(400).json({ error: 'New user name must be at least 2 characters.' });
+      return;
+    }
+    if (!newEmail || !isValidEmail(newEmail)) {
+      res.status(400).json({ error: 'Please enter a valid separate email address for the new user.' });
+      return;
+    }
+    if (newEmail === normalizeEmail(String(source.email || ''))) {
+      res.status(400).json({ error: 'The new user email must be different from the existing customer email.' });
+      return;
+    }
+    if (!newPhone || !isValidMobile(newPhone)) {
+      res.status(400).json({ error: 'Please enter a valid separate mobile number (10-15 digits) for the new user.' });
+      return;
+    }
+
+    const existingByEmail = await db.models.Customer.findOne({ email: newEmail }).lean();
+    if (existingByEmail && existingByEmail.id === source.id) {
+      res.status(400).json({ error: 'The new user email must be different from the existing customer email.' });
+      return;
+    }
+    if (existingByEmail && existingByEmail.role !== 'customer') {
+      res.status(409).json({ error: 'This email belongs to an administrator account and cannot be used.' });
+      return;
+    }
+    if (existingByEmail && !existingByEmail.isOneTime) {
+      res.status(409).json({
+        error: `A registered customer account (${String(existingByEmail.name || newEmail)}) already exists with this email. Please use a separate email address.`,
+      });
+      return;
+    }
+
+    // Verify requested transfer orders belong to the source customer
+    const sourceOrders = await db.models.Order.find({ customerId: source.id }, { _id: 0 }).lean();
+    const sourceOrderMap = new Map(sourceOrders.map((o: any) => [String(o.id), o]));
+    for (const oid of transferOrderIds) {
+      if (!sourceOrderMap.has(oid)) {
+        res.status(400).json({ error: `Order '${oid}' does not belong to this customer.` });
+        return;
+      }
+    }
+
+    const ordersToTransfer = transferOrderIds
+      .map(oid => sourceOrderMap.get(oid))
+      .filter(Boolean);
+    const transferSet = new Set(transferOrderIds);
+
+    // Find any other orders matching the new email (or already on an existing one-time customer with this email)
+    const reusedExistingOneTime = Boolean(existingByEmail && existingByEmail.isOneTime);
+    const allEmailMatchedOrders = await findOrdersMatchingEmail(
+      newEmail,
+      reusedExistingOneTime ? String(existingByEmail!.id) : null
+    );
+    const autoMountEmailOrders = allEmailMatchedOrders.filter(
+      (o: any) => !transferSet.has(String(o.id)) && String(o.customerId || '') !== String(source.id)
+    );
+
+    if (ordersToTransfer.length === 0 && autoMountEmailOrders.length === 0) {
+      res.status(400).json({
+        error: 'Please select at least one order to transfer from the existing customer (or enter an email that matches existing orders).',
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const dateLabel = now.slice(0, 10);
+
+    // Create new one-time customer OR reuse existing one-time customer with same email.
+    // STRICTLY NO EMAILS ARE SENT (no welcome email, no verification email, no order alerts).
+    let targetCustomer: any;
+    if (reusedExistingOneTime && existingByEmail) {
+      const mergedNote = [
+        String(existingByEmail.internalNotes || '').trim(),
+        `Separation merged from ${sourceName} (${source.email}) on ${dateLabel}.`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      await db.models.Customer.updateOne(
+        { id: existingByEmail.id },
+        {
+          $set: {
+            name: newName,
+            phone: newPhone,
+            emailVerified: true,
+            isActive: true,
+            isOneTime: true,
+            marketingConsent: false,
+            internalNotes: mergedNote,
+            updatedAt: now,
+          },
+        }
+      );
+      targetCustomer = {
+        ...existingByEmail,
+        name: newName,
+        phone: newPhone,
+        email: newEmail,
+        isOneTime: true,
+      };
+    } else {
+      const newCustomerId = `cust_${crypto.randomUUID()}`;
+      const created = await db.models.Customer.create({
+        id: newCustomerId,
+        name: newName,
+        email: newEmail,
+        phone: newPhone,
+        passwordHash: '',
+        role: 'customer',
+        isActive: true,
+        emailVerified: true,
+        emailVerifiedAt: now,
+        tier: 'Privileged Patron',
+        loyaltyPoints: 0,
+        marketingConsent: false,
+        isOneTime: true,
+        source: 'separation',
+        internalNotes: `Separated from ${sourceName} (${source.email}) on ${dateLabel}.`,
+        createdAt: now,
+        updatedAt: now,
+      });
+      targetCustomer = created.toObject ? created.toObject() : created;
+    }
+
+    // Update source customer's name + brief separation note
+    const sourceNote = [
+      String(source.internalNotes || '').trim(),
+      `Separated "${newName}" (${newEmail}) on ${dateLabel} (${ordersToTransfer.length} order${ordersToTransfer.length === 1 ? '' : 's'} transferred).`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    await db.models.Customer.updateOne(
+      { id: source.id },
+      {
+        $set: {
+          name: sourceName,
+          internalNotes: sourceNote,
+          updatedAt: now,
+        },
+      }
+    );
+
+    // If source customer's name was edited, update snapshot name on their remaining orders
+    if (sourceName !== sourceOldName) {
+      const remainingOrders = sourceOrders.filter((o: any) => !transferSet.has(String(o.id)));
+      for (const rem of remainingOrders) {
+        const snap = parseCustomerSnapshotSafe(rem.customerSnapshot);
+        snap.id = String(source.id);
+        snap.name = sourceName;
+        if (!snap.email) snap.email = String(source.email || '');
+        if (!snap.phone) snap.phone = String(source.phone || '');
+        await db.models.Order.updateOne(
+          { id: rem.id },
+          { $set: { customerSnapshot: snap, updatedAt: now } }
+        );
+      }
+    }
+
+    // Mount transferred orders AND auto-matched email orders onto the one-time customer
+    const allOrdersToMount = [...ordersToTransfer, ...autoMountEmailOrders];
+    const allMountedOrderIds: string[] = [];
+
+    for (const ord of allOrdersToMount) {
+      const oid = String(ord.id);
+      allMountedOrderIds.push(oid);
+      const snap = parseCustomerSnapshotSafe(ord.customerSnapshot);
+      snap.id = String(targetCustomer.id);
+      snap.name = newName;
+      snap.email = newEmail;
+      snap.phone = newPhone;
+      await db.models.Order.updateOne(
+        { id: oid },
+        {
+          $set: {
+            customerId: String(targetCustomer.id),
+            customerSnapshot: snap,
+            updatedAt: now,
+          },
+        }
+      );
+    }
+
+    if (allMountedOrderIds.length > 0) {
+      await db.models.Payment.updateMany(
+        {
+          referenceId: { $in: allMountedOrderIds },
+          paymentType: { $in: ['order_payment', 'order_refund'] },
+        },
+        { $set: { customerId: String(targetCustomer.id) } }
+      );
+    }
+
+    await logAudit(db, {
+      actorId: req.user?.id || 'admin',
+      actorEmail: req.user?.email || 'admin@sethandsons.com',
+      action: 'customer_separation',
+      entityType: 'customer',
+      entityId: String(source.id),
+      details: {
+        sourceCustomerOldName: sourceOldName,
+        sourceCustomerNewName: sourceName,
+        newCustomerId: String(targetCustomer.id),
+        newCustomerName: newName,
+        newCustomerEmail: newEmail,
+        newCustomerPhone: newPhone,
+        reusedExistingOneTime,
+        transferredOrderIds: ordersToTransfer.map((o: any) => String(o.id)),
+        autoMountedEmailOrderIds: autoMountEmailOrders.map((o: any) => String(o.id)),
+        emailsSent: false,
+      },
+      ipAddress: req.ip || '',
+    });
+
+    res.json({
+      message: `Separation saved silently (no emails sent). "${newName}" now holds ${allOrdersToMount.length} order${allOrdersToMount.length === 1 ? '' : 's'} under One-Time Customers.`,
+      sourceCustomer: {
+        id: String(source.id),
+        previousName: sourceOldName,
+        name: sourceName,
+        email: String(source.email || ''),
+      },
+      newCustomer: {
+        id: String(targetCustomer.id),
+        name: newName,
+        email: newEmail,
+        phone: newPhone,
+        isOneTime: true,
+        reusedExistingOneTime,
+      },
+      transferredOrderCount: ordersToTransfer.length,
+      transferredOrderNumbers: ordersToTransfer.map((o: any) => String(o.orderNumber || o.id)),
+      autoMountedEmailOrderCount: autoMountEmailOrders.length,
+      autoMountedEmailOrderNumbers: autoMountEmailOrders.map((o: any) => String(o.orderNumber || o.id)),
+      emailsSent: false,
+    });
   });
 
   router.get('/customers/:id/orders', requirePermission('customers'), async (req, res) => {

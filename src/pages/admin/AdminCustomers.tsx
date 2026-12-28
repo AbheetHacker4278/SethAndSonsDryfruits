@@ -27,6 +27,8 @@ import {
   Monitor,
   Smartphone,
   Image as ImageIcon,
+  GitBranch,
+  BellOff,
 } from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
 import {
@@ -168,7 +170,7 @@ export default function AdminCustomers() {
 
   // Edit Customer
   const [editTarget, setEditTarget] = useState<any | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', phone: '', tier: '', isActive: true, internalNotes: '' });
+  const [editForm, setEditForm] = useState({ name: '', email: '', phone: '', tier: '', isActive: true, internalNotes: '' });
 
   // Delete Customer
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
@@ -251,6 +253,47 @@ export default function AdminCustomers() {
   const [noOrderModalOpen, setNoOrderModalOpen] = useState(false);
   const [noOrderMinDays, setNoOrderMinDays] = useState<number>(7);
 
+  // Create Separation (Split Orders Into New One-Time User — ZERO Emails Sent)
+  interface SeparationPreview {
+    email: string;
+    valid: boolean;
+    sameAsSource: boolean;
+    conflict: { type: 'registered' | 'admin' | 'source'; message: string; existingCustomerName?: string } | null;
+    existingOneTimeCustomer: {
+      id: string;
+      name: string;
+      email: string;
+      phone: string;
+      orderCount: number;
+    } | null;
+    matchingOrders: Array<{
+      id: string;
+      orderNumber: string;
+      status: string;
+      totalAmount: number;
+      createdAt: string;
+      customerId: string;
+      customerName: string;
+      alreadyOwnedByOneTime: boolean;
+    }>;
+    sourceMatchingOrderIds: string[];
+  }
+  const [separationOpen, setSeparationOpen] = useState(false);
+  const [separationLoadingSource, setSeparationLoadingSource] = useState(false);
+  const [separationSource, setSeparationSource] = useState<any | null>(null);
+  const [separationSourceOrders, setSeparationSourceOrders] = useState<any[]>([]);
+  const [separationForm, setSeparationForm] = useState({
+    sourceName: '',
+    newName: '',
+    newEmail: '',
+    newPhone: '',
+    transferOrderIds: [] as string[],
+  });
+  const [separationPreview, setSeparationPreview] = useState<SeparationPreview | null>(null);
+  const [separationPreviewLoading, setSeparationPreviewLoading] = useState(false);
+  const [separationSaving, setSeparationSaving] = useState(false);
+  const [separationError, setSeparationError] = useState<string | null>(null);
+
   const loadStats = async () => {
     setStatsLoading(true);
     try {
@@ -310,10 +353,178 @@ export default function AdminCustomers() {
     setExpandedOrders(prev => ({ ...prev, [orderId]: !prev[orderId] }));
   };
 
+  const openSeparationFromDetail = (sourceCustomer: any, sourceOrders: any[]) => {
+    setSeparationSource(sourceCustomer);
+    setSeparationSourceOrders(Array.isArray(sourceOrders) ? sourceOrders : []);
+    setSeparationForm({
+      sourceName: String(sourceCustomer?.name || ''),
+      newName: '',
+      newEmail: '',
+      newPhone: '',
+      transferOrderIds: [],
+    });
+    setSeparationPreview(null);
+    setSeparationError(null);
+    setSeparationOpen(true);
+  };
+
+  const openSeparationForCustomer = async (customerId: string) => {
+    setSeparationLoadingSource(true);
+    setSeparationError(null);
+    try {
+      const res = await apiRequest<any>(`/api/admin/customers/${customerId}`);
+      openSeparationFromDetail(res.customer, res.orders || []);
+    } catch (err) {
+      setToast({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Unable to load customer orders for separation.',
+      });
+    } finally {
+      setSeparationLoadingSource(false);
+    }
+  };
+
+  const toggleSeparationOrder = (orderId: string) => {
+    setSeparationForm(prev => {
+      const exists = prev.transferOrderIds.includes(orderId);
+      return {
+        ...prev,
+        transferOrderIds: exists
+          ? prev.transferOrderIds.filter(id => id !== orderId)
+          : [...prev.transferOrderIds, orderId],
+      };
+    });
+  };
+
+  // Debounced live email lookup for conflict check & auto-mounting orders matching new user email
+  useEffect(() => {
+    if (!separationOpen || !separationSource?.id) return;
+    const raw = separationForm.newEmail.trim();
+    if (!raw || !raw.includes('@') || raw.length < 5) {
+      setSeparationPreview(null);
+      setSeparationPreviewLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSeparationPreviewLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await apiRequest<SeparationPreview>(
+          `/api/admin/customers/${encodeURIComponent(separationSource.id)}/separation-preview?email=${encodeURIComponent(raw)}`
+        );
+        if (!cancelled) {
+          setSeparationPreview(res);
+          // If an existing one-time user matches and admin hasn't typed a phone/name yet, leave inputs editable
+          if (res.sourceMatchingOrderIds?.length) {
+            setSeparationForm(prev => {
+              const merged = Array.from(new Set([...prev.transferOrderIds, ...res.sourceMatchingOrderIds]));
+              return merged.length === prev.transferOrderIds.length
+                ? prev
+                : { ...prev, transferOrderIds: merged };
+            });
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setSeparationPreview(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setSeparationPreviewLoading(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [separationOpen, separationSource?.id, separationForm.newEmail]);
+
+  const handleSaveSeparation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!separationSource) return;
+    setSeparationError(null);
+
+    const sourceName = separationForm.sourceName.trim();
+    const newName = separationForm.newName.trim();
+    const newEmail = separationForm.newEmail.trim().toLowerCase();
+    const newPhoneDigits = separationForm.newPhone.replace(/\D/g, '');
+    const matchedEmailOrdersCount = separationPreview?.matchingOrders?.length || 0;
+
+    if (sourceName.length < 2) {
+      setSeparationError('Existing customer name must be at least 2 characters.');
+      return;
+    }
+    if (newName.length < 2) {
+      setSeparationError('New user name must be at least 2 characters.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(newEmail)) {
+      setSeparationError('Please enter a valid separate email address.');
+      return;
+    }
+    if (newEmail === String(separationSource.email || '').trim().toLowerCase()) {
+      setSeparationError('The new user email must be different from the existing customer email.');
+      return;
+    }
+    if (separationPreview?.conflict) {
+      setSeparationError(separationPreview.conflict.message);
+      return;
+    }
+    if (newPhoneDigits.length < 10 || newPhoneDigits.length > 15) {
+      setSeparationError('Please enter a valid separate mobile number (10–15 digits).');
+      return;
+    }
+    if (separationForm.transferOrderIds.length === 0 && matchedEmailOrdersCount === 0) {
+      setSeparationError('Select at least one order to transfer from the existing customer (or enter an email with existing orders).');
+      return;
+    }
+
+    setSeparationSaving(true);
+    try {
+      const res = await apiRequest<{
+        message: string;
+        transferredOrderCount: number;
+        autoMountedEmailOrderCount: number;
+        newCustomer: { id: string; name: string; email: string; reusedExistingOneTime: boolean };
+      }>(`/api/admin/customers/${separationSource.id}/separate`, {
+        method: 'POST',
+        body: {
+          sourceName,
+          newName,
+          newEmail,
+          newPhone: separationForm.newPhone.trim(),
+          transferOrderIds: separationForm.transferOrderIds,
+        },
+      });
+
+      const sourceId = separationSource.id;
+      setSeparationOpen(false);
+      setSeparationSource(null);
+      setSeparationPreview(null);
+      setToast({
+        type: 'ok',
+        text: res.message || `Separated "${newName}" successfully (no emails sent).`,
+      });
+
+      await Promise.all([loadCustomers(), loadStats()]);
+      if (detail?.customer?.id === sourceId) {
+        await openProfile(sourceId);
+      }
+    } catch (err) {
+      setSeparationError(err instanceof ApiError ? err.message : 'Unable to save separation.');
+    } finally {
+      setSeparationSaving(false);
+    }
+  };
+
   const openEdit = (c: any) => {
     setEditTarget(c);
     setEditForm({
       name: c.name,
+      email: c.email || '',
       phone: c.phone || '',
       tier: c.tier || 'Privileged Patron',
       isActive: Boolean(c.isActive),
@@ -326,13 +537,27 @@ export default function AdminCustomers() {
     if (!editTarget) return;
     setActionLoading(true);
     try {
-      await apiRequest(`/api/admin/customers/${editTarget.id}`, {
+      const payload: Record<string, any> = {
+        name: editForm.name,
+        phone: editForm.phone,
+        tier: editForm.tier,
+        isActive: editForm.isActive,
+        internalNotes: editForm.internalNotes,
+      };
+      if (editTarget.isOneTime) {
+        payload.email = editForm.email.trim().toLowerCase();
+      }
+      const res = await apiRequest<{ message?: string }>(`/api/admin/customers/${editTarget.id}`, {
         method: 'PUT',
-        body: editForm,
+        body: payload,
       });
+      const editedId = editTarget.id;
       setEditTarget(null);
-      setToast({ type: 'ok', text: 'Customer record updated successfully.' });
+      setToast({ type: 'ok', text: res?.message || 'Customer record updated successfully.' });
       await Promise.all([loadCustomers(), loadStats()]);
+      if (detail?.customer?.id === editedId) {
+        await openProfile(editedId);
+      }
     } catch (err) {
       setToast({ type: 'err', text: err instanceof ApiError ? err.message : 'Update failed.' });
     } finally {
@@ -1347,13 +1572,15 @@ export default function AdminCustomers() {
                             <span
                               className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-semibold ${
                                 src === 'whatsapp'
-                                  ? 'bg-[#E7F6ED] text-[#128C7E]'
-                                  : src === 'phone'
-                                  ? 'bg-[#EBF5FB] text-[#2980B9]'
-                                  : src === 'instagram'
-                                  ? 'bg-[#F4ECF7] text-[#8E44AD]'
-                                  : 'bg-[#FAF3E3] text-[#C8A96B]'
-                              }`}
+                                ? 'bg-[#E7F6ED] text-[#128C7E]'
+                                : src === 'phone'
+                                ? 'bg-[#EBF5FB] text-[#2980B9]'
+                                : src === 'instagram'
+                                ? 'bg-[#F4ECF7] text-[#8E44AD]'
+                                : src === 'separation'
+                                ? 'bg-[#F3E8FF] text-[#6D28D9]'
+                                : 'bg-[#FAF3E3] text-[#C8A96B]'
+                            }`}
                             >
                               {src === 'whatsapp' ? (
                                 <MessageCircle className="w-3 h-3" />
@@ -1361,10 +1588,14 @@ export default function AdminCustomers() {
                                 <Phone className="w-3 h-3" />
                               ) : src === 'instagram' ? (
                                 <ExternalLink className="w-3 h-3" />
+                              ) : src === 'separation' ? (
+                                <GitBranch className="w-3 h-3" />
                               ) : (
                                 <UserIcon className="w-3 h-3" />
                               )}
-                              <span className="capitalize">{src}</span>
+                              <span className="capitalize">
+                                {src === 'separation' ? 'Separated' : src}
+                              </span>
                             </span>
                           ) : c.emailVerified ? (
                             <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold text-[11px]">
@@ -1454,6 +1685,15 @@ export default function AdminCustomers() {
                             >
                               <Mail className="w-3 h-3 text-[#C8A96B]" />
                               <span>Email</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openSeparationForCustomer(c.id)}
+                              disabled={separationLoadingSource}
+                              className="p-1.5 rounded-lg hover:bg-[#183D32]/10 text-[#183D32] cursor-pointer disabled:opacity-50"
+                              title="Create Separation (Split orders to new one-time user — no emails sent)"
+                            >
+                              <GitBranch className="w-3.5 h-3.5 text-[#8F6C2B]" />
                             </button>
                             <button
                               onClick={() => openEdit(c)}
@@ -1582,6 +1822,22 @@ export default function AdminCustomers() {
                       <Sparkles className="w-3 h-3 text-[#C8A96B]" /> Why No Order?
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => openEdit(detail.customer)}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#E9E4D9] hover:bg-[#E9E4D9] text-[#183D32] font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
+                    title={detail.customer.isOneTime ? 'Edit Name, Email & Phone' : 'Edit Customer Details'}
+                  >
+                    <Edit3 className="w-3 h-3 text-[#8F6C2B]" /> Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openSeparationFromDetail(detail.customer, detail.orders)}
+                    className="px-2.5 py-1 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition shadow-2xs"
+                    title="Separate orders into a new one-time user (no emails sent)"
+                  >
+                    <GitBranch className="w-3 h-3 text-[#C8A96B]" /> Create Separation
+                  </button>
                   <button
                     onClick={() => openCouponModal(detail.customer)}
                     className="px-2.5 py-1 rounded-lg bg-white border border-[#E9E4D9] hover:bg-[#E9E4D9] text-[#8F6C2B] font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
@@ -1799,6 +2055,327 @@ export default function AdminCustomers() {
           )}
         </AdminModal>
 
+        {/* 1B. CREATE SEPARATION MODAL (Silent Split — ZERO Emails Sent) */}
+        <AdminModal
+          open={separationOpen && Boolean(separationSource)}
+          onClose={() => {
+            if (!separationSaving) {
+              setSeparationOpen(false);
+              setSeparationError(null);
+            }
+          }}
+          title="Create Separation"
+          subtitle={
+            separationSource
+              ? `Separating a new one-time user from ${separationSource.name} (${separationSource.email})`
+              : undefined
+          }
+          maxWidth="max-w-2xl"
+        >
+          {separationSource && (
+            <form onSubmit={handleSaveSeparation} className="space-y-4 text-xs">
+              {/* Zero-Email Guarantee Banner */}
+              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[#F3F8F5] border border-[#CFE2D7] text-[#183D32]">
+                <BellOff className="w-4 h-4 text-[#245746] shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <strong className="font-semibold">Silent Separation — No Emails Sent.</strong>{' '}
+                  Saving this separation will not send any email, welcome message, verification link, or order alert to the existing customer, the new user, or Admin.
+                </div>
+              </div>
+
+              {separationError && (
+                <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <span>{separationError}</span>
+                </div>
+              )}
+
+              {/* Section 1: Edit Existing Customer Name */}
+              <div className="p-3.5 rounded-2xl bg-[#F8F6F0] border border-[#E9E4D9] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-bold text-[#183D32] text-xs uppercase tracking-wide">
+                    1. Existing Customer (Separating From)
+                  </h4>
+                  <span className="text-[11px] text-[#5C6058]">
+                    {separationSource.email} • {separationSourceOrders.length} order{separationSourceOrders.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <div>
+                  <label className="block text-[#5C6058] font-semibold mb-1">
+                    Existing Customer Name (Editable)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={separationForm.sourceName}
+                    onChange={e => setSeparationForm(prev => ({ ...prev, sourceName: e.target.value }))}
+                    placeholder="Updated name for the existing customer"
+                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#E9E4D9] focus:outline-none focus:border-[#C8A96B]"
+                  />
+                  {separationForm.sourceName.trim() !== String(separationSource.name || '').trim() &&
+                    separationForm.sourceName.trim().length >= 2 && (
+                      <div className="mt-1 text-[11px] text-[#245746]">
+                        Will rename <strong>{separationSource.name}</strong> →{' '}
+                        <strong>{separationForm.sourceName.trim()}</strong> (and update remaining order snapshots).
+                      </div>
+                    )}
+                </div>
+              </div>
+
+              {/* Section 2: New Separated User Details */}
+              <div className="p-3.5 rounded-2xl bg-white border border-[#E9E4D9] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-bold text-[#183D32] text-xs uppercase tracking-wide">
+                    2. New User Details (One-Time Account)
+                  </h4>
+                  <span className="px-2 py-0.5 rounded-full bg-[#F3E8FF] text-[#6D28D9] text-[10px] font-bold">
+                    One-Time • Separated
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block text-[#5C6058] font-semibold mb-1">
+                    New User Name <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={separationForm.newName}
+                    onChange={e => setSeparationForm(prev => ({ ...prev, newName: e.target.value }))}
+                    placeholder="Enter the new separated customer's full name"
+                    className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#C8A96B]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[#5C6058] font-semibold mb-1">
+                      Separate Email <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={separationForm.newEmail}
+                      onChange={e => setSeparationForm(prev => ({ ...prev, newEmail: e.target.value }))}
+                      placeholder="newuser@example.com"
+                      className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#C8A96B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[#5C6058] font-semibold mb-1">
+                      Separate Phone Number <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="tel"
+                      required
+                      value={separationForm.newPhone}
+                      onChange={e => setSeparationForm(prev => ({ ...prev, newPhone: e.target.value }))}
+                      placeholder="10-digit mobile number"
+                      className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#C8A96B]"
+                    />
+                  </div>
+                </div>
+
+                {/* Live Preview for New Email Matching / Conflicts */}
+                {separationPreviewLoading && (
+                  <div className="flex items-center gap-2 text-[11px] text-[#5C6058] pt-0.5">
+                    <RefreshCw className="w-3 h-3 animate-spin text-[#C8A96B]" />
+                    <span>Checking existing orders & accounts for this email...</span>
+                  </div>
+                )}
+
+                {!separationPreviewLoading && separationPreview?.conflict && (
+                  <div className="flex items-start gap-2 p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-[11px]">
+                    <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                    <span>{separationPreview.conflict.message}</span>
+                  </div>
+                )}
+
+                {!separationPreviewLoading &&
+                  !separationPreview?.conflict &&
+                  separationPreview?.existingOneTimeCustomer && (
+                    <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px]">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                      <span>
+                        An existing One-Time customer (<strong>{separationPreview.existingOneTimeCustomer.name}</strong>) already uses{' '}
+                        <strong>{separationPreview.email}</strong>. On Save, it will be updated with this name/phone and all matching orders will mount to it.
+                      </span>
+                    </div>
+                  )}
+
+                {!separationPreviewLoading &&
+                  !separationPreview?.conflict &&
+                  separationPreview?.matchingOrders &&
+                  separationPreview.matchingOrders.length > 0 && (
+                    <div className="p-2.5 rounded-xl bg-[#F3F8F5] border border-[#CFE2D7] space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#183D32]">
+                        <span>
+                          Auto-Mount Orders Found for {separationPreview.email} ({separationPreview.matchingOrders.length})
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                          Auto-mounted on Save
+                        </span>
+                      </div>
+                      <div className="max-h-32 overflow-y-auto space-y-1">
+                        {separationPreview.matchingOrders.map(mo => (
+                          <div
+                            key={mo.id}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-[#CFE2D7] text-[11px]"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-bold text-[#183D32]">#{mo.orderNumber}</span>
+                              <span className="text-[#888B83]">
+                                {mo.createdAt ? new Date(mo.createdAt).toLocaleDateString('en-IN') : ''}
+                              </span>
+                              <StatusBadge status={mo.status} />
+                            </div>
+                            <span className="font-bold text-[#245746] tabular-nums shrink-0">
+                              {formatINR(mo.totalAmount)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+              </div>
+
+              {/* Section 3: Select Orders to Transfer from Existing Customer */}
+              <div className="p-3.5 rounded-2xl bg-[#F8F6F0] border border-[#E9E4D9] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-bold text-[#183D32] text-xs uppercase tracking-wide">
+                    3. Transfer Orders from {separationSource.name}
+                  </h4>
+                  {separationSourceOrders.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allIds = separationSourceOrders.map(o => String(o.id));
+                        setSeparationForm(prev => ({
+                          ...prev,
+                          transferOrderIds:
+                            prev.transferOrderIds.length === allIds.length ? [] : allIds,
+                        }));
+                      }}
+                      className="text-[11px] font-semibold text-[#183D32] hover:text-[#8F6C2B] underline cursor-pointer"
+                    >
+                      {separationForm.transferOrderIds.length === separationSourceOrders.length
+                        ? 'Clear Selection'
+                        : 'Select All'}
+                    </button>
+                  )}
+                </div>
+
+                {separationSourceOrders.length === 0 ? (
+                  <p className="text-[#888B83] italic text-[11px]">
+                    This customer currently has no orders to transfer. You can still mount orders matching the new user&rsquo;s email above.
+                  </p>
+                ) : (
+                  <div className="max-h-56 overflow-y-auto space-y-2 pr-0.5">
+                    {separationSourceOrders.map((o: any) => {
+                      const checked = separationForm.transferOrderIds.includes(String(o.id));
+                      const matchesNewEmail = Boolean(
+                        separationPreview?.sourceMatchingOrderIds?.includes(String(o.id))
+                      );
+                      const itemsCount = Array.isArray(o.items) ? o.items.length : 0;
+                      const orderCogs = Number(o.cogs ?? o.costOfGoods ?? 0);
+                      return (
+                        <label
+                          key={o.id}
+                          className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border cursor-pointer transition ${
+                            checked
+                              ? 'bg-[#FAF3E3] border-[#C8A96B] shadow-2xs'
+                              : 'bg-white border-[#E9E4D9] hover:border-[#C8A96B]/60'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleSeparationOrder(String(o.id))}
+                              className="w-4 h-4 accent-[#183D32] shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-[#183D32]">#{o.orderNumber}</span>
+                                <span className="text-[#888B83] text-[11px]">
+                                  {new Date(o.createdAt).toLocaleDateString('en-IN')}
+                                </span>
+                                <StatusBadge status={o.status} />
+                                {matchesNewEmail && (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[9.5px] font-bold">
+                                    Matches Email
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-[#5C6058] mt-0.5 tabular-nums">
+                                {itemsCount} item{itemsCount === 1 ? '' : 's'} • COGS: {formatINR(orderCogs)}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="font-bold text-[#245746] tabular-nums shrink-0">
+                            {formatINR(o.totalAmount)}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Live Summary Bar */}
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="p-2.5 rounded-xl bg-white border border-[#E9E4D9]">
+                  <div className="text-[10px] uppercase text-[#888B83]">Stays With Existing</div>
+                  <div className="text-base font-bold text-[#183D32] tabular-nums">
+                    {Math.max(0, separationSourceOrders.length - separationForm.transferOrderIds.length)}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-[#FAF3E3] border border-[#E8D5A7]">
+                  <div className="text-[10px] uppercase text-[#8F6C2B]">Transferring</div>
+                  <div className="text-base font-bold text-[#6B4E1B] tabular-nums">
+                    {separationForm.transferOrderIds.length}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-[#F3F8F5] border border-[#CFE2D7]">
+                  <div className="text-[10px] uppercase text-[#245746]">New User Total</div>
+                  <div className="text-base font-bold text-[#183D32] tabular-nums">
+                    {separationForm.transferOrderIds.length + (separationPreview?.matchingOrders?.length || 0)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E9E4D9]">
+                <button
+                  type="button"
+                  disabled={separationSaving}
+                  onClick={() => {
+                    setSeparationOpen(false);
+                    setSeparationError(null);
+                  }}
+                  className="px-4 py-2 rounded-xl border border-[#E9E4D9] hover:bg-[#F8F6F0] cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    separationSaving ||
+                    separationPreviewLoading ||
+                    Boolean(separationPreview?.conflict) ||
+                    (separationForm.transferOrderIds.length === 0 &&
+                      (separationPreview?.matchingOrders?.length || 0) === 0)
+                  }
+                  className="px-5 py-2 rounded-xl bg-[#183D32] text-white font-semibold hover:bg-[#245746] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                >
+                  <GitBranch className="w-3.5 h-3.5 text-[#C8A96B]" />
+                  <span>{separationSaving ? 'Saving Separation...' : 'Save Separation'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+        </AdminModal>
+
         {/* 2. EDIT CUSTOMER MODAL */}
         <AdminModal
           open={Boolean(editTarget)}
@@ -1817,6 +2394,34 @@ export default function AdminCustomers() {
                 placeholder="Full Name"
                 className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] focus:outline-none focus:border-[#C8A96B]"
               />
+            </div>
+            <div>
+              <label className="block text-[#5C6058] font-semibold mb-1">
+                Email Address{' '}
+                {editTarget?.isOneTime && (
+                  <span className="ml-1 px-1.5 py-0.5 rounded-full bg-[#F3E8FF] text-[#6D28D9] text-[10px] font-bold">
+                    Editable (One-Time)
+                  </span>
+                )}
+              </label>
+              <input
+                type="email"
+                required={Boolean(editTarget?.isOneTime)}
+                disabled={!editTarget?.isOneTime}
+                value={editForm.email}
+                onChange={e => setEditForm({ ...editForm, email: e.target.value })}
+                placeholder="customer@example.com"
+                className={`w-full px-3 py-2 rounded-xl border focus:outline-none ${
+                  editTarget?.isOneTime
+                    ? 'bg-[#F8F6F0] border-[#E9E4D9] focus:border-[#C8A96B]'
+                    : 'bg-[#F1EFE9] border-[#E4DFD5] text-[#888B83] cursor-not-allowed'
+                }`}
+              />
+              <p className="text-[10.5px] text-[#888B83] mt-1">
+                {editTarget?.isOneTime
+                  ? 'Updating this changes the customer email and all linked order snapshots. No emails are sent.'
+                  : 'Registered login account emails cannot be changed directly from here.'}
+              </p>
             </div>
             <div>
               <label className="block text-[#5C6058] font-semibold mb-1">Phone Number</label>
