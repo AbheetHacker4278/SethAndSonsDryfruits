@@ -471,11 +471,19 @@ export default function AdminProcurement() {
                 </thead>
                 <tbody className="divide-y divide-[#E9E4D9]">
                   {procurements.map(p => {
+                    const isMerged = Boolean(p.mergedIntoPurchaseId);
                     const remaining = Math.max(0, Number(p.purchaseQuantity) - Number(p.receivedQuantity || 0));
-                    const canReceive = !['RECEIVED', 'CANCELLED'].includes(p.status) && remaining > 0;
+                    const canReceive = !isMerged && !['RECEIVED', 'CANCELLED'].includes(p.status) && remaining > 0;
                     return (
-                      <tr key={p.id} className="hover:bg-[#F8F6F0]/70">
-                        <td className="py-3 pr-3 font-bold text-[#183D32]">{p.procurementNumber}</td>
+                      <tr key={p.id} className={isMerged ? 'bg-[#FAF3E3]/40' : 'hover:bg-[#F8F6F0]/70'}>
+                        <td className="py-3 pr-3 font-bold text-[#183D32]">
+                          <div>{p.procurementNumber}</div>
+                          {isMerged && (
+                            <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-[#E7F3EE] text-[#183D32] border border-[#B7DEC9] text-[9px] font-bold">
+                              Merged → #{p.mergedIntoPurchaseNumber || p.mergedIntoPurchaseId}
+                            </span>
+                          )}
+                        </td>
                         <td className="py-3 pr-3 font-mono text-[11px] text-[#8F6C2B]">
                           {p.relatedRequestNumber || '—'}
                         </td>
@@ -532,6 +540,11 @@ export default function AdminProcurement() {
                           />
                         </td>
                         <td className="py-3">
+                          {isMerged ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F8F6F0] border border-[#D8D1C3] text-[#5C6058] text-[11px] font-medium">
+                              Managed in PO #{p.mergedIntoPurchaseNumber || p.mergedIntoPurchaseId}
+                            </span>
+                          ) : (
                           <div className="flex items-center gap-1.5">
                             {p.status !== 'CANCELLED' && (
                               <button
@@ -571,6 +584,7 @@ export default function AdminProcurement() {
                               </button>
                             )}
                           </div>
+                          )}
                         </td>
                       </tr>
                     );

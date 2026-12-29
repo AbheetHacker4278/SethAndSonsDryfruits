@@ -609,8 +609,9 @@ export function createAdminErpRouter(
     for (const it of items) {
       const prod = await db.models.Product.findOne({ id: it.productId }).lean();
       if (!prod) continue;
+      const itemPool = normalizeInventoryType((it as any).inventoryType, targetPool);
 
-      if (targetPool === 'NON_SURAT') {
+      if (itemPool === 'NON_SURAT') {
         await adjustNonSuratStockAtomic(db, {
           productId: it.productId,
           movementType: 'stock_in',
@@ -704,8 +705,9 @@ export function createAdminErpRouter(
     for (const it of items) {
       const prod = await db.models.Product.findOne({ id: it.productId }).lean();
       if (!prod) continue;
+      const itemPool = normalizeInventoryType((it as any).inventoryType, targetPool);
 
-      if (targetPool === 'NON_SURAT') {
+      if (itemPool === 'NON_SURAT') {
         await adjustNonSuratStockAtomic(db, {
           productId: it.productId,
           movementType: 'stock_out',
@@ -7463,7 +7465,12 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
   router.get('/purchases', requirePermission('purchases'), async (_req, res) => {
     const [purchases, procurements, suppliers, items, products] = await Promise.all([
       db.models.Purchase.find({}, { _id: 0 }).sort({ createdAt: -1 }).lean(),
-      db.models.ProcurementRecord.find({ status: { $ne: 'CANCELLED' } }, { _id: 0 }).sort({ createdAt: -1 }).lean(),
+      db.models.ProcurementRecord.find(
+        { status: { $ne: 'CANCELLED' }, mergedIntoPurchaseId: null },
+        { _id: 0 }
+      )
+        .sort({ createdAt: -1 })
+        .lean(),
       db.models.Supplier.find({}, { id: 1, supplierName: 1, businessName: 1, _id: 0 }).lean(),
       db.models.PurchaseItem.find({}, { _id: 0 }).lean(),
       db.models.Product.find({}, { id: 1, name: 1, unit: 1, weightLabel: 1, sku: 1, _id: 0 }).lean(),
@@ -7474,23 +7481,29 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     const enrichedPurchases = purchases.map((p: any) => {
       const s = supMap.get(p.supplierId);
       const invType = normalizeInventoryType((p as any).inventoryType, 'SURAT');
+      const poItems = items
+        .filter(it => it.purchaseId === p.id)
+        .map((it: any) => {
+          const pr = prodMap.get(it.productId);
+          return {
+            ...it,
+            productName: it.productName || pr?.name || it.productId,
+            unit: pr?.unit || 'kg',
+            weightLabel: pr?.weightLabel || null,
+            sku: pr?.sku || '',
+            inventoryType: normalizeInventoryType(it.inventoryType, invType),
+          };
+        });
+      const itemPools = Array.from(new Set(poItems.map(it => it.inventoryType)));
+      const hasMixedPools = itemPools.length > 1;
       return {
         ...p,
         inventoryType: invType,
+        hasMixedPools,
+        itemPools,
         supplierName: s?.supplierName || 'Supplier',
         businessName: s?.businessName || '',
-        items: items
-          .filter(it => it.purchaseId === p.id)
-          .map(it => {
-            const pr = prodMap.get(it.productId);
-            return {
-              ...it,
-              productName: it.productName || pr?.name || it.productId,
-              unit: pr?.unit || 'kg',
-              weightLabel: pr?.weightLabel || null,
-              sku: pr?.sku || '',
-            };
-          }),
+        items: poItems,
       };
     });
 
@@ -7580,6 +7593,9 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
             gstRate: z.number().min(0).max(28).default(5),
             batchNumber: z.string().optional(),
             expiryDate: z.string().optional(),
+            inventoryType: z.enum(['SURAT', 'NON_SURAT']).optional().nullable(),
+            sourceRef: z.string().optional().nullable(),
+            sourceSupplierName: z.string().optional().nullable(),
           })
         )
         .min(1, 'At least one purchase item is required'),
@@ -7735,8 +7751,10 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
 
   router.post('/purchases/merge', requirePermission('purchases'), async (req, res) => {
     const schema = z.object({
-      purchaseIds: z.array(z.string().trim().min(1)).min(2, 'Select at least 2 purchase orders to merge.'),
+      purchaseIds: z.array(z.string().trim().min(1)).optional().default([]),
+      procurementIds: z.array(z.string().trim().min(1)).optional().default([]),
       primaryPurchaseId: z.string().trim().min(1).optional(),
+      primaryProcurementId: z.string().trim().min(1).optional(),
       purchaseDate: z.string().trim().min(4).optional(),
       notes: z.string().optional(),
     });
@@ -7746,79 +7764,138 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       return;
     }
 
-    const uniqueIds = Array.from(new Set(parsed.data.purchaseIds));
-    if (uniqueIds.length < 2) {
-      res.status(400).json({ error: 'Select at least 2 distinct purchase orders to merge.' });
+    const uniquePoIds = Array.from(new Set(parsed.data.purchaseIds));
+    const uniqueProcIds = Array.from(new Set(parsed.data.procurementIds));
+    const totalSelectedCount = uniquePoIds.length + uniqueProcIds.length;
+    if (totalSelectedCount < 2) {
+      res.status(400).json({ error: 'Select at least 2 purchases or procurement records to merge.' });
       return;
     }
 
-    const selectedPos = await db.models.Purchase.find({ id: { $in: uniqueIds } }).lean();
-    if (selectedPos.length !== uniqueIds.length) {
+    const [selectedPos, selectedProcs] = await Promise.all([
+      uniquePoIds.length > 0
+        ? db.models.Purchase.find({ id: { $in: uniquePoIds } }).lean()
+        : Promise.resolve([] as any[]),
+      uniqueProcIds.length > 0
+        ? db.models.ProcurementRecord.find({ id: { $in: uniqueProcIds } }).lean()
+        : Promise.resolve([] as any[]),
+    ]);
+
+    if (selectedPos.length !== uniquePoIds.length) {
       res.status(404).json({ error: 'One or more selected purchase orders could not be found.' });
       return;
     }
+    if (selectedProcs.length !== uniqueProcIds.length) {
+      res.status(404).json({ error: 'One or more selected Non-Surat procurement records could not be found.' });
+      return;
+    }
 
-    const pools = new Set(selectedPos.map((p: any) => normalizeInventoryType(p.inventoryType, 'SURAT')));
-    if (pools.size > 1) {
+    const alreadyMergedProc = selectedProcs.find((pr: any) => Boolean(pr.mergedIntoPurchaseId));
+    if (alreadyMergedProc) {
       res.status(400).json({
-        error: 'Cannot merge Surat and Non-Surat purchase orders together. Please select purchases from the same inventory pool.',
+        error: `Procurement #${alreadyMergedProc.procurementNumber} has already been merged into #${alreadyMergedProc.mergedIntoPurchaseNumber || alreadyMergedProc.mergedIntoPurchaseId}.`,
       });
       return;
     }
 
-    const statuses = new Set(selectedPos.map((p: any) => String(p.status || 'ordered')));
-    if (statuses.has('cancelled')) {
-      res.status(400).json({ error: 'Cancelled purchase orders cannot be merged.' });
-      return;
+    // Validate status compatibility across Purchase orders and Non-Surat Procurements
+    const normalizedStatuses = new Set<string>();
+    for (const p of selectedPos as any[]) {
+      const st = String(p.status || 'ordered');
+      if (st === 'cancelled') {
+        res.status(400).json({ error: 'Cancelled purchase orders cannot be merged.' });
+        return;
+      }
+      normalizedStatuses.add(st === 'received' ? 'received' : 'ordered');
     }
-    if (statuses.size > 1) {
+    for (const pr of selectedProcs as any[]) {
+      const st = String(pr.status || 'PENDING').toUpperCase();
+      if (st === 'CANCELLED') {
+        res.status(400).json({ error: 'Cancelled procurement records cannot be merged.' });
+        return;
+      }
+      if (st === 'PARTIALLY_RECEIVED') {
+        res.status(400).json({
+          error: `Partially received procurement #${pr.procurementNumber} cannot be merged until fully received or completed.`,
+        });
+        return;
+      }
+      normalizedStatuses.add(st === 'RECEIVED' ? 'received' : 'ordered');
+    }
+    if (normalizedStatuses.size > 1) {
       res.status(400).json({
-        error: 'Cannot merge Received and Ordered purchase orders together. Please select purchases with the same status so inventory reversal remains accurate.',
+        error: 'Cannot merge Received and Ordered/Pending records together. Please select records with the same receipt status so inventory reversal remains accurate.',
       });
       return;
     }
+    const mergedStatus: 'received' | 'ordered' = normalizedStatuses.has('received') ? 'received' : 'ordered';
 
-    const suppliersSet = new Set(selectedPos.map((p: any) => String(p.supplierId || '')));
+    // Track inventory pools (cross-pool merge is ALLOWED — each PurchaseItem retains its own inventoryType!)
+    const pools = new Set<string>();
+    for (const p of selectedPos as any[]) pools.add(normalizeInventoryType(p.inventoryType, 'SURAT'));
+    if (selectedProcs.length > 0) pools.add('NON_SURAT');
+    const crossPoolMerge = pools.size > 1;
+
+    // Gather all supplier IDs across POs and Procurements
+    const suppliersSet = new Set<string>();
+    for (const p of selectedPos as any[]) {
+      if (p.supplierId) suppliersSet.add(String(p.supplierId));
+    }
+    for (const pr of selectedProcs as any[]) {
+      if (pr.supplierId) suppliersSet.add(String(pr.supplierId));
+    }
+    const supplierNameMap = new Map<string, string>();
+    const supplierDocs =
+      suppliersSet.size > 0
+        ? await db.models.Supplier.find(
+            { id: { $in: Array.from(suppliersSet) } },
+            { id: 1, supplierName: 1, outstandingBalance: 1, _id: 0 }
+          ).lean()
+        : [];
+    for (const s of supplierDocs as any[]) {
+      supplierNameMap.set(String(s.id), String(s.supplierName || s.id));
+    }
+    for (const pr of selectedProcs as any[]) {
+      if (pr.supplierId && pr.supplierName && !supplierNameMap.has(String(pr.supplierId))) {
+        supplierNameMap.set(String(pr.supplierId), String(pr.supplierName));
+      }
+    }
     const crossSupplierMerge = suppliersSet.size > 1;
-    const supplierDocs = crossSupplierMerge
-      ? await db.models.Supplier.find(
-          { id: { $in: Array.from(suppliersSet) } },
-          { id: 1, supplierName: 1, outstandingBalance: 1, _id: 0 }
-        ).lean()
-      : [];
-    const supplierNameMap = new Map(
-      supplierDocs.map((s: any) => [String(s.id), String(s.supplierName || s.id)])
-    );
 
-    const requestedPrimaryId = parsed.data.primaryPurchaseId;
-    const primaryPo: any =
-      (requestedPrimaryId && selectedPos.find((p: any) => p.id === requestedPrimaryId)) ||
-      [...selectedPos].sort((a: any, b: any) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+    const round2 = (n: number) => Number(n.toFixed(2));
+    const now = new Date().toISOString();
+    const mergeDateLabel = now.slice(0, 10);
 
-    const secondaryPos: any[] = selectedPos.filter((p: any) => p.id !== primaryPo.id);
-    const secondaryIds = secondaryPos.map(p => String(p.id));
-    const secondaryNumbers = secondaryPos.map(p => String(p.purchaseNumber));
-    const secondaryLabels = secondaryPos.map(p => {
-      const supName = supplierNameMap.get(String(p.supplierId));
-      return crossSupplierMerge && supName
-        ? `${String(p.purchaseNumber)} (${supName})`
-        : String(p.purchaseNumber);
-    });
+    // Helper: split a ProcurementRecord totalCost cleanly into itemSubtotal + shippingCharges so sum === totalCost
+    const splitProcCost = (pr: any) => {
+      const total = round2(Math.max(0, Number(pr.totalCost || 0)));
+      const ship = round2(Math.max(0, Number(pr.shippingCharges || 0)));
+      const storedSub = Number(pr.itemSubtotal ?? NaN);
+      const sub =
+        Number.isFinite(storedSub) && storedSub > 0 && Math.abs(storedSub + ship - total) <= 0.05
+          ? round2(storedSub)
+          : round2(Math.max(0, total - ship));
+      return { sub, ship, total };
+    };
+
+    const poSubtotal = selectedPos.reduce((s: number, p: any) => s + Number(p.subtotal || 0), 0);
+    const poGst = selectedPos.reduce((s: number, p: any) => s + Number(p.gstAmount || 0), 0);
+    const poFreight = selectedPos.reduce((s: number, p: any) => s + Number(p.additionalExpenses || 0), 0);
+    const poTotal = selectedPos.reduce((s: number, p: any) => s + Number(p.totalAmount || 0), 0);
+    const poPaid = selectedPos.reduce((s: number, p: any) => s + Number(p.paidAmount || 0), 0);
+
+    const procCosts = selectedProcs.map((pr: any) => ({ pr, ...splitProcCost(pr) }));
+    const procSubtotal = procCosts.reduce((s, x) => s + x.sub, 0);
+    const procFreight = procCosts.reduce((s, x) => s + x.ship, 0);
+    const procTotal = procCosts.reduce((s, x) => s + x.total, 0);
 
     // Strictly additive totals — ZERO changes to inventory stock or valuation
-    const round2 = (n: number) => Number(n.toFixed(2));
-    const subtotal = round2(selectedPos.reduce((s: number, p: any) => s + Number(p.subtotal || 0), 0));
-    const gstAmount = round2(selectedPos.reduce((s: number, p: any) => s + Number(p.gstAmount || 0), 0));
-    const additionalExpenses = round2(
-      selectedPos.reduce((s: number, p: any) => s + Number(p.additionalExpenses || 0), 0)
-    );
-    const totalAmount = round2(selectedPos.reduce((s: number, p: any) => s + Number(p.totalAmount || 0), 0));
-    const paidAmount = round2(
-      Math.min(
-        totalAmount,
-        selectedPos.reduce((s: number, p: any) => s + Number(p.paidAmount || 0), 0)
-      )
-    );
+    // ProcurementRecords are already settled (never touch Supplier.outstandingBalance), so their total counts as paid
+    const subtotal = round2(poSubtotal + procSubtotal);
+    const gstAmount = round2(poGst);
+    const additionalExpenses = round2(poFreight + procFreight);
+    const totalAmount = round2(poTotal + procTotal);
+    const paidAmount = round2(Math.min(totalAmount, poPaid + procTotal));
     const paymentStatus: 'pending' | 'partial' | 'paid' =
       paidAmount >= totalAmount && totalAmount > 0
         ? 'paid'
@@ -7826,61 +7903,211 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
           ? 'partial'
           : 'pending';
 
-    const now = new Date().toISOString();
-    const mergeDateLabel = now.slice(0, 10);
+    let primaryPo: any = null;
+    let secondaryPos: any[] = [];
+    let createdFromProcOnly = false;
+    let primaryProc: any = null;
+
+    if (selectedPos.length > 0) {
+      primaryPo =
+        (parsed.data.primaryPurchaseId && selectedPos.find((p: any) => p.id === parsed.data.primaryPurchaseId)) ||
+        [...selectedPos].sort((a: any, b: any) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+      secondaryPos = selectedPos.filter((p: any) => p.id !== primaryPo.id);
+    } else {
+      // Only Non-Surat Procurement records selected — create 1 unified Purchase header keeping primary's number
+      createdFromProcOnly = true;
+      primaryProc =
+        (parsed.data.primaryProcurementId &&
+          selectedProcs.find((pr: any) => pr.id === parsed.data.primaryProcurementId)) ||
+        [...selectedProcs].sort((a: any, b: any) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+      const fallbackSupplierId =
+        primaryProc.supplierId || selectedProcs.find((pr: any) => Boolean(pr.supplierId))?.supplierId || null;
+      if (!fallbackSupplierId) {
+        res.status(400).json({
+          error: 'At least one selected Non-Surat procurement must have a supplier assigned before merging.',
+        });
+        return;
+      }
+      const existingPoWithSameNum = await db.models.Purchase.findOne(
+        { purchaseNumber: primaryProc.procurementNumber },
+        { id: 1 }
+      ).lean();
+      const newPoId = `po_${crypto.randomUUID()}`;
+      const newPoNumber = existingPoWithSameNum
+        ? `AS-PO-${new Date().getFullYear()}-${crypto.randomInt(1000, 9999)}`
+        : String(primaryProc.procurementNumber);
+      const baseDate = parsed.data.purchaseDate || String(primaryProc.createdAt || now).slice(0, 10);
+      const resolvedReceivedAtProc =
+        mergedStatus === 'received'
+          ? primaryProc.actualArrivalDate
+            ? new Date(primaryProc.actualArrivalDate).toISOString()
+            : primaryProc.updatedAt || now
+          : null;
+
+      primaryPo = {
+        id: newPoId,
+        purchaseNumber: newPoNumber,
+        supplierId: String(fallbackSupplierId),
+        inventoryType: 'NON_SURAT',
+        relatedRequestId: primaryProc.relatedRequestId || selectedProcs.find((pr: any) => Boolean(pr.relatedRequestId))?.relatedRequestId || null,
+        relatedOrderNumber: null,
+        purchaseDate: baseDate,
+        invoiceFile: null,
+        tracking:
+          primaryProc.tracking || selectedProcs.find((pr: any) => Boolean(pr.tracking))?.tracking || null,
+        status: mergedStatus,
+        receivedAt: resolvedReceivedAtProc,
+        notes: '',
+      };
+    }
+
+    const secondaryIds = secondaryPos.map(p => String(p.id));
+    const secondaryNumbers = secondaryPos.map(p => String(p.purchaseNumber));
+    const mergedProcIds = selectedProcs.map((pr: any) => String(pr.id));
+    const mergedProcNumbers = selectedProcs.map((pr: any) => String(pr.procurementNumber));
+
+    const absorbedLabels: string[] = [];
+    for (const p of secondaryPos) {
+      const supName = supplierNameMap.get(String(p.supplierId));
+      const poolLabel = normalizeInventoryType(p.inventoryType, 'SURAT') === 'NON_SURAT' ? 'Non-Surat PO' : 'Surat PO';
+      const tags = [crossSupplierMerge && supName ? supName : '', crossPoolMerge ? poolLabel : '']
+        .filter(Boolean)
+        .join(', ');
+      absorbedLabels.push(tags ? `${String(p.purchaseNumber)} (${tags})` : String(p.purchaseNumber));
+    }
+    for (const pr of selectedProcs as any[]) {
+      if (createdFromProcOnly && pr.id === primaryProc?.id) continue;
+      const supName = pr.supplierName || (pr.supplierId ? supplierNameMap.get(String(pr.supplierId)) : '');
+      const tags = [crossSupplierMerge && supName ? supName : '', 'Non-Surat Proc.']
+        .filter(Boolean)
+        .join(', ');
+      absorbedLabels.push(tags ? `${String(pr.procurementNumber)} (${tags})` : String(pr.procurementNumber));
+    }
+
     const resolvedInvoiceFile =
       primaryPo.invoiceFile || secondaryPos.find(p => Boolean(p.invoiceFile))?.invoiceFile || null;
     const resolvedTracking =
-      primaryPo.tracking || secondaryPos.find(p => Boolean(p.tracking))?.tracking || null;
+      primaryPo.tracking ||
+      secondaryPos.find(p => Boolean(p.tracking))?.tracking ||
+      selectedProcs.find((pr: any) => Boolean(pr.tracking))?.tracking ||
+      null;
     const resolvedRelatedRequestId =
-      primaryPo.relatedRequestId || secondaryPos.find(p => Boolean(p.relatedRequestId))?.relatedRequestId || null;
+      primaryPo.relatedRequestId ||
+      secondaryPos.find(p => Boolean(p.relatedRequestId))?.relatedRequestId ||
+      selectedProcs.find((pr: any) => Boolean(pr.relatedRequestId))?.relatedRequestId ||
+      null;
     const resolvedRelatedOrderNumber =
       primaryPo.relatedOrderNumber || secondaryPos.find(p => Boolean(p.relatedOrderNumber))?.relatedOrderNumber || null;
 
-    const receivedDates = selectedPos
-      .map((p: any) => (p.receivedAt ? String(p.receivedAt) : null))
-      .filter(Boolean) as string[];
+    const receivedDates = [
+      ...selectedPos.map((p: any) => (p.receivedAt ? String(p.receivedAt) : null)),
+      ...selectedProcs.map((pr: any) => (pr.actualArrivalDate ? String(pr.actualArrivalDate) : null)),
+    ].filter(Boolean) as string[];
     const resolvedReceivedAt =
-      primaryPo.status === 'received'
-        ? primaryPo.receivedAt || receivedDates.sort()[0] || now
-        : null;
+      mergedStatus === 'received' ? primaryPo.receivedAt || receivedDates.sort()[0] || now : null;
 
-    const mergeAuditNote = `Merged with: ${secondaryLabels.join(', ')} on ${mergeDateLabel}`;
+    const mergeAuditNote =
+      absorbedLabels.length > 0
+        ? `Merged with: ${absorbedLabels.join(', ')} on ${mergeDateLabel}`
+        : `Merged ${totalSelectedCount} records on ${mergeDateLabel}`;
     const baseNotes =
       typeof parsed.data.notes === 'string'
         ? parsed.data.notes.trim()
-        : selectedPos
-            .map((p: any) => String(p.notes || '').trim())
+        : [
+            ...selectedPos.map((p: any) => String(p.notes || '').trim()),
+            ...selectedProcs.map((pr: any) => String(pr.notes || '').trim()),
+          ]
             .filter(Boolean)
             .join('\n');
     const resolvedNotes = baseNotes ? `${baseNotes}\n${mergeAuditNote}` : mergeAuditNote;
 
-    // 1. Re-point all line items, inventory batches, payments, procurement links, and order links
-    // Note: InventoryBatch.supplierId and Payment.supplierId retain each record's original supplier
-    await Promise.all([
-      db.models.PurchaseItem.updateMany(
-        { purchaseId: { $in: secondaryIds } },
-        { $set: { purchaseId: primaryPo.id } }
-      ),
-      db.models.InventoryBatch.updateMany(
-        { purchaseId: { $in: secondaryIds } },
-        { $set: { purchaseId: primaryPo.id } }
-      ),
-      db.models.Payment.updateMany(
-        { purchaseId: { $in: secondaryIds } },
-        { $set: { purchaseId: primaryPo.id, referenceId: primaryPo.purchaseNumber } }
-      ),
-      db.models.ProcurementRecord.updateMany(
-        { relatedPurchaseId: { $in: secondaryIds } },
-        { $set: { relatedPurchaseId: primaryPo.id } }
-      ),
-    ]);
+    // 1. Preserve per-item inventoryType & sourceRef before re-pointing PurchaseItems
+    if (!createdFromProcOnly) {
+      const primaryPool = normalizeInventoryType(primaryPo.inventoryType, 'SURAT');
+      const primarySupName = supplierNameMap.get(String(primaryPo.supplierId)) || '';
+      await db.models.PurchaseItem.updateMany(
+        { purchaseId: primaryPo.id, inventoryType: null },
+        {
+          $set: {
+            inventoryType: primaryPool,
+            sourceRef: primaryPo.purchaseNumber,
+            sourceSupplierName: primarySupName || null,
+          },
+        }
+      );
 
-    // If merging RECEIVED POs across different suppliers and any secondary PO still has an unpaid balance,
-    // move that exact payable balance from the secondary supplier to the surviving primary PO's supplier.
-    // When all POs are already Paid (unpaid === 0), ZERO supplier documents are modified.
+      for (const sec of secondaryPos) {
+        const secPool = normalizeInventoryType(sec.inventoryType, 'SURAT');
+        const secSupName = supplierNameMap.get(String(sec.supplierId)) || '';
+        await db.models.PurchaseItem.updateMany(
+          { purchaseId: sec.id, inventoryType: null },
+          {
+            $set: {
+              inventoryType: secPool,
+              sourceRef: sec.purchaseNumber,
+              sourceSupplierName: secSupName || null,
+            },
+          }
+        );
+      }
+
+      if (secondaryIds.length > 0) {
+        await Promise.all([
+          db.models.PurchaseItem.updateMany(
+            { purchaseId: { $in: secondaryIds } },
+            { $set: { purchaseId: primaryPo.id } }
+          ),
+          db.models.InventoryBatch.updateMany(
+            { purchaseId: { $in: secondaryIds } },
+            { $set: { purchaseId: primaryPo.id } }
+          ),
+          db.models.Payment.updateMany(
+            { purchaseId: { $in: secondaryIds } },
+            { $set: { purchaseId: primaryPo.id, referenceId: primaryPo.purchaseNumber } }
+          ),
+          db.models.ProcurementRecord.updateMany(
+            { relatedPurchaseId: { $in: secondaryIds } },
+            { $set: { relatedPurchaseId: primaryPo.id } }
+          ),
+        ]);
+      }
+    }
+
+    // 2. Materialize each absorbed Non-Surat ProcurementRecord as a PurchaseItem tagged NON_SURAT
+    if (procCosts.length > 0) {
+      await db.models.PurchaseItem.insertMany(
+        procCosts.map(({ pr, sub }) => {
+          const qty = Number(pr.purchaseQuantity || 0);
+          const unitPrice =
+            qty > 0 && Number(pr.purchaseCost || 0) > 0
+              ? Number(pr.purchaseCost)
+              : qty > 0
+                ? round2(sub / qty)
+                : 0;
+          return {
+            id: `poi_${crypto.randomUUID()}`,
+            purchaseId: primaryPo.id,
+            productId: pr.productId,
+            productName: pr.productName || pr.productId,
+            quantity: qty,
+            purchasePrice: unitPrice,
+            gstRate: 0,
+            totalCost: sub,
+            batchNumber: `NSP-${pr.procurementNumber}`,
+            expiryDate: null,
+            inventoryType: 'NON_SURAT',
+            sourceRef: pr.procurementNumber,
+            sourceSupplierName:
+              pr.supplierName || (pr.supplierId ? supplierNameMap.get(String(pr.supplierId)) || '' : '') || null,
+          };
+        })
+      );
+    }
+
+    // 3. Cross-supplier unpaid payable balance shift applies ONLY to received secondary Purchase POs with unpaid > 0
+    // ProcurementRecords never touch Supplier.outstandingBalance, and paid POs never touch Supplier documents.
     const balanceTransfers: Array<{ fromSupplierId: string; toSupplierId: string; amount: number }> = [];
-    if (crossSupplierMerge && primaryPo.status === 'received') {
+    if (crossSupplierMerge && !createdFromProcOnly && mergedStatus === 'received' && secondaryPos.length > 0) {
       const supBalanceMap = new Map(
         supplierDocs.map((s: any) => [String(s.id), Math.max(0, Number(s.outstandingBalance || 0))])
       );
@@ -7905,41 +8132,85 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       }
     }
 
-    // Update Order.linkedPurchaseIds in two passes (Mongo forbids $addToSet + $pull on same field together)
-    await db.models.Order.updateMany(
-      { linkedPurchaseIds: { $in: secondaryIds } },
-      { $addToSet: { linkedPurchaseIds: primaryPo.id }, $set: { updatedAt: now } }
-    );
-    await db.models.Order.updateMany(
-      { linkedPurchaseIds: { $in: secondaryIds } },
-      { $pull: { linkedPurchaseIds: { $in: secondaryIds } } }
-    );
+    // 4. Update Order.linkedPurchaseIds in two passes (Mongo forbids $addToSet + $pull on same field together)
+    if (secondaryIds.length > 0) {
+      await db.models.Order.updateMany(
+        { linkedPurchaseIds: { $in: secondaryIds } },
+        { $addToSet: { linkedPurchaseIds: primaryPo.id }, $set: { updatedAt: now } }
+      );
+      await db.models.Order.updateMany(
+        { linkedPurchaseIds: { $in: secondaryIds } },
+        { $pull: { linkedPurchaseIds: { $in: secondaryIds } } }
+      );
+    }
 
-    // 2. Update surviving primary Purchase record (DO NOT call applyPurchaseToInventory or touch stock!)
-    await db.models.Purchase.updateOne(
-      { id: primaryPo.id },
-      {
-        $set: {
-          purchaseDate: parsed.data.purchaseDate || primaryPo.purchaseDate,
-          subtotal,
-          gstAmount,
-          additionalExpenses,
-          totalAmount,
-          paidAmount,
-          paymentStatus,
-          invoiceFile: resolvedInvoiceFile,
-          tracking: resolvedTracking,
-          relatedRequestId: resolvedRelatedRequestId,
-          relatedOrderNumber: resolvedRelatedOrderNumber,
-          receivedAt: resolvedReceivedAt,
-          notes: resolvedNotes,
-          updatedAt: now,
-        },
-      }
-    );
+    // 5. Save/update surviving primary Purchase record (DO NOT call applyPurchaseToInventory or touch stock!)
+    if (createdFromProcOnly) {
+      await db.models.Purchase.create({
+        id: primaryPo.id,
+        purchaseNumber: primaryPo.purchaseNumber,
+        supplierId: primaryPo.supplierId,
+        inventoryType: 'NON_SURAT',
+        relatedRequestId: resolvedRelatedRequestId,
+        relatedOrderNumber: resolvedRelatedOrderNumber,
+        purchaseDate: parsed.data.purchaseDate || primaryPo.purchaseDate,
+        subtotal,
+        gstAmount,
+        additionalExpenses,
+        totalAmount,
+        paidAmount,
+        paymentStatus,
+        invoiceFile: resolvedInvoiceFile,
+        notes: resolvedNotes,
+        tracking: resolvedTracking,
+        status: mergedStatus,
+        receivedAt: resolvedReceivedAt,
+        createdBy: req.user!.email,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } else {
+      await db.models.Purchase.updateOne(
+        { id: primaryPo.id },
+        {
+          $set: {
+            purchaseDate: parsed.data.purchaseDate || primaryPo.purchaseDate,
+            subtotal,
+            gstAmount,
+            additionalExpenses,
+            totalAmount,
+            paidAmount,
+            paymentStatus,
+            invoiceFile: resolvedInvoiceFile,
+            tracking: resolvedTracking,
+            relatedRequestId: resolvedRelatedRequestId,
+            relatedOrderNumber: resolvedRelatedOrderNumber,
+            receivedAt: resolvedReceivedAt,
+            notes: resolvedNotes,
+            updatedAt: now,
+          },
+        }
+      );
+    }
 
-    // 3. Remove secondary Purchase header records now that all references point to primaryPo.id
-    await db.models.Purchase.deleteMany({ id: { $in: secondaryIds } });
+    // 6. Remove absorbed Purchase headers & mark absorbed ProcurementRecords merged (preventing double-counting while retaining full history)
+    if (secondaryIds.length > 0) {
+      await db.models.Purchase.deleteMany({ id: { $in: secondaryIds } });
+    }
+    if (mergedProcIds.length > 0) {
+      await db.models.ProcurementRecord.updateMany(
+        { id: { $in: mergedProcIds } },
+        {
+          $set: {
+            relatedPurchaseId: primaryPo.id,
+            mergedIntoPurchaseId: primaryPo.id,
+            mergedIntoPurchaseNumber: primaryPo.purchaseNumber,
+            mergedAt: now,
+            updatedAt: now,
+          },
+        }
+      );
+    }
 
     const mergedItemsCount = await db.models.PurchaseItem.countDocuments({ purchaseId: primaryPo.id });
 
@@ -7952,13 +8223,18 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       details: {
         primaryPurchaseId: primaryPo.id,
         primaryPurchaseNumber: primaryPo.purchaseNumber,
+        createdFromProcOnly,
         mergedPurchaseIds: secondaryIds,
         mergedPurchaseNumbers: secondaryNumbers,
+        mergedProcurementIds: mergedProcIds,
+        mergedProcurementNumbers: mergedProcNumbers,
         crossSupplierMerge,
+        crossPoolMerge,
+        pools: Array.from(pools),
         mergedSupplierIds: Array.from(suppliersSet),
         mergedSupplierNames: Array.from(suppliersSet).map(id => supplierNameMap.get(id) || id),
         balanceTransfers,
-        totalMergedCount: selectedPos.length,
+        totalMergedCount: totalSelectedCount,
         mergedItemsCount,
         totalAmount,
         paidAmount,
@@ -7969,11 +8245,13 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     });
 
     res.json({
-      message: `Merged ${selectedPos.length} purchase orders${crossSupplierMerge ? ` across ${suppliersSet.size} suppliers` : ''} into #${primaryPo.purchaseNumber} (${mergedItemsCount} line item${mergedItemsCount === 1 ? '' : 's'}). Inventory data was not modified.`,
+      message: `Merged ${totalSelectedCount} records${crossSupplierMerge ? ` across ${suppliersSet.size} suppliers` : ''}${crossPoolMerge ? ' (Surat + Non-Surat)' : ''} into #${primaryPo.purchaseNumber} (${mergedItemsCount} line item${mergedItemsCount === 1 ? '' : 's'}). Inventory data was not modified.`,
       primaryPurchaseId: primaryPo.id,
       primaryPurchaseNumber: primaryPo.purchaseNumber,
       mergedPurchaseNumbers: secondaryNumbers,
+      mergedProcurementNumbers: mergedProcNumbers,
       crossSupplierMerge,
+      crossPoolMerge,
       totalAmount,
       paidAmount,
       paymentStatus,
@@ -8110,6 +8388,9 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
             gstRate: z.number().min(0).max(28).default(5),
             batchNumber: z.string().optional(),
             expiryDate: z.string().optional(),
+            inventoryType: z.enum(['SURAT', 'NON_SURAT']).optional().nullable(),
+            sourceRef: z.string().optional().nullable(),
+            sourceSupplierName: z.string().optional().nullable(),
           })
         )
         .min(1, 'At least one purchase item is required'),
@@ -8208,6 +8489,9 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         totalCost: ci.lineTotal,
         batchNumber: ci.batchNumber || null,
         expiryDate: ci.expiryDate || null,
+        inventoryType: ci.inventoryType || null,
+        sourceRef: ci.sourceRef || null,
+        sourceSupplierName: ci.sourceSupplierName || null,
       }))
     );
 

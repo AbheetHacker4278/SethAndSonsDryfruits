@@ -2376,6 +2376,12 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
       res.status(400).json({ error: 'Cancelled procurement records cannot be edited.' });
       return;
     }
+    if ((existing as any).mergedIntoPurchaseId) {
+      res.status(400).json({
+        error: `This procurement was merged into Purchase Order #${(existing as any).mergedIntoPurchaseNumber || (existing as any).mergedIntoPurchaseId} and cannot be edited here.`,
+      });
+      return;
+    }
 
     const schema = z.object({
       relatedRequestId: z.string().trim().optional().nullable(),
@@ -2601,6 +2607,12 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
       res.status(400).json({ error: 'Cancelled procurement cannot be received.' });
       return;
     }
+    if ((proc as any).mergedIntoPurchaseId) {
+      res.status(400).json({
+        error: `This procurement was merged into Purchase Order #${(proc as any).mergedIntoPurchaseNumber || (proc as any).mergedIntoPurchaseId} and cannot be received again.`,
+      });
+      return;
+    }
 
     const receiptIdempotencyKey = (
       req.get('idempotency-key') ||
@@ -2762,6 +2774,12 @@ export function createDualInventoryRouter(db: MongoDatabase, emailService: Email
     }
     if (['RECEIVED', 'CANCELLED'].includes(String(proc.status))) {
       res.status(400).json({ error: `Procurement in "${proc.status}" state cannot be cancelled.` });
+      return;
+    }
+    if ((proc as any).mergedIntoPurchaseId) {
+      res.status(400).json({
+        error: `This procurement was merged into Purchase Order #${(proc as any).mergedIntoPurchaseNumber || (proc as any).mergedIntoPurchaseId} and cannot be cancelled.`,
+      });
       return;
     }
     const now = new Date().toISOString();

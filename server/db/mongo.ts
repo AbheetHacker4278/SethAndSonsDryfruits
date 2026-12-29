@@ -627,6 +627,9 @@ function createModels(conn: Connection) {
       totalCost: { type: Number, required: true },
       batchNumber: { type: String, default: null },
       expiryDate: { type: String, default: null },
+      inventoryType: { type: String, enum: [...INVENTORY_TYPES, null], default: null },
+      sourceRef: { type: String, default: null },
+      sourceSupplierName: { type: String, default: null },
     },
     baseOpts
   );
@@ -1496,6 +1499,9 @@ function createModels(conn: Connection) {
       relatedRequestId: { type: String, default: null, index: true },
       relatedRequestNumber: { type: String, default: null },
       relatedPurchaseId: { type: String, default: null, index: true },
+      mergedIntoPurchaseId: { type: String, default: null, index: true },
+      mergedIntoPurchaseNumber: { type: String, default: null },
+      mergedAt: { type: String, default: null },
       inventoryType: { type: String, enum: ['NON_SURAT'], default: 'NON_SURAT', required: true },
       productId: { type: String, required: true, index: true },
       productName: { type: String, required: true },

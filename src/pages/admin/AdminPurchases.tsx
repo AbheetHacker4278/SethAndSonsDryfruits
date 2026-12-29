@@ -52,7 +52,25 @@ interface PurchaseLineDraft {
   gstRate: number;
   batchNumber: string;
   expiryDate: string;
+  inventoryType?: 'SURAT' | 'NON_SURAT' | null;
+  sourceRef?: string | null;
+  sourceSupplierName?: string | null;
 }
+
+const makeMergeKey = (rowKind: 'purchase' | 'procurement', id: string) =>
+  `${rowKind === 'procurement' ? 'proc' : 'po'}:${id}`;
+
+const getNormalizedMergeStatus = (row: any): 'received' | 'ordered' | 'partial' | 'cancelled' => {
+  if (row.rowKind === 'procurement') {
+    const st = String(row.status || 'PENDING').toUpperCase();
+    if (st === 'CANCELLED') return 'cancelled';
+    if (st === 'PARTIALLY_RECEIVED') return 'partial';
+    return st === 'RECEIVED' ? 'received' : 'ordered';
+  }
+  const st = String(row.status || 'ordered');
+  if (st === 'cancelled') return 'cancelled';
+  return st === 'received' ? 'received' : 'ordered';
+};
 
 const getProductCategoryKey = (p?: any): string =>
   String(p?.categoryId || p?.category || '').trim();
@@ -98,10 +116,10 @@ export default function AdminPurchases() {
   const [billPreview, setBillPreview] = useState<{ title: string; subtitle: string; url: string } | null>(null);
   const [trackingTarget, setTrackingTarget] = useState<TrackingModalTarget | null>(null);
 
-  // Merge Multiple Purchase Orders (Zero Inventory Impact)
-  const [selectedPoIds, setSelectedPoIds] = useState<string[]>([]);
+  // Merge Multiple Purchases & Non-Surat Procurements (Zero Inventory Impact)
+  const [selectedMergeKeys, setSelectedMergeKeys] = useState<string[]>([]);
   const [mergeOpen, setMergeOpen] = useState(false);
-  const [mergePrimaryId, setMergePrimaryId] = useState('');
+  const [mergePrimaryKey, setMergePrimaryKey] = useState('');
   const [mergeDate, setMergeDate] = useState('');
   const [mergeNotes, setMergeNotes] = useState('');
   const [merging, setMerging] = useState(false);
@@ -247,26 +265,52 @@ export default function AdminPurchases() {
       inventoryType: (po.inventoryType || 'SURAT') as 'SURAT' | 'NON_SURAT',
       sortDate: String(po.createdAt || po.purchaseDate || ''),
     }));
-    const procRows = nonSuratProcurements.map(pr => ({
-      ...pr,
-      rowKind: 'procurement' as const,
-      inventoryType: 'NON_SURAT' as const,
-      purchaseNumber: pr.procurementNumber,
-      purchaseDate: (pr.createdAt || '').slice(0, 10),
-      totalAmount: Number(pr.totalCost || 0),
-      paidAmount: Number(pr.totalCost || 0),
-      paymentStatus: 'paid',
-      normalizedStatus: pr.status === 'RECEIVED' ? 'received' : 'ordered',
-      items: [
-        {
-          productId: pr.productId,
-          productName: pr.productName,
-          quantity: pr.purchaseQuantity,
-          unit: pr.unit || 'kg',
-        },
-      ],
-      sortDate: String(pr.createdAt || ''),
-    }));
+    const procRows = nonSuratProcurements.map(pr => {
+      const qty = Number(pr.purchaseQuantity || 0);
+      const total = Number(pr.totalCost || 0);
+      const ship = Number(pr.shippingCharges || 0);
+      const storedSub = Number(pr.itemSubtotal ?? NaN);
+      const subtotal =
+        Number.isFinite(storedSub) && storedSub > 0 && Math.abs(storedSub + ship - total) <= 0.05
+          ? storedSub
+          : Math.max(0, total - ship);
+      const unitRate =
+        qty > 0 && Number(pr.purchaseCost || 0) > 0
+          ? Number(pr.purchaseCost)
+          : qty > 0
+            ? Number((subtotal / qty).toFixed(2))
+            : 0;
+      return {
+        ...pr,
+        rowKind: 'procurement' as const,
+        inventoryType: 'NON_SURAT' as const,
+        purchaseNumber: pr.procurementNumber,
+        purchaseDate: (pr.createdAt || '').slice(0, 10),
+        subtotal,
+        gstAmount: 0,
+        additionalExpenses: ship,
+        totalAmount: total,
+        paidAmount: total,
+        paymentStatus: 'paid',
+        normalizedStatus: pr.status === 'RECEIVED' ? 'received' : 'ordered',
+        items: [
+          {
+            id: `proc_item_${pr.id}`,
+            productId: pr.productId,
+            productName: pr.productName,
+            quantity: qty,
+            unit: pr.unit || 'kg',
+            purchasePrice: unitRate,
+            gstRate: 0,
+            totalCost: subtotal,
+            inventoryType: 'NON_SURAT' as const,
+            sourceRef: pr.procurementNumber,
+            sourceSupplierName: pr.supplierName || '',
+          },
+        ],
+        sortDate: String(pr.createdAt || ''),
+      };
+    });
     return [...poRows, ...procRows].sort((a, b) => b.sortDate.localeCompare(a.sortDate));
   }, [purchases, nonSuratProcurements]);
 
@@ -300,45 +344,85 @@ export default function AdminPurchases() {
   const safePage = Math.min(page, totalPages);
   const pagedPurchases = filteredPurchases.slice((safePage - 1) * perPage, safePage * perPage);
 
-  // Selected Purchase Orders for Merge
-  const selectedPurchaseRows = useMemo(
-    () => purchases.filter(p => selectedPoIds.includes(p.id)),
-    [purchases, selectedPoIds]
+  // Selected Purchases & Non-Surat Procurements for Merge
+  const selectedMergeRows = useMemo(
+    () => combinedRows.filter(row => selectedMergeKeys.includes(makeMergeKey(row.rowKind, String(row.id)))),
+    [combinedRows, selectedMergeKeys]
+  );
+
+  const selectedPoCount = useMemo(
+    () => selectedMergeRows.filter(row => row.rowKind === 'purchase').length,
+    [selectedMergeRows]
   );
 
   const mergeEligibility = useMemo(() => {
-    if (selectedPurchaseRows.length < 2) {
-      return { ok: false, reason: 'Select at least 2 purchase orders to merge.' };
-    }
-    const pools = new Set(selectedPurchaseRows.map(p => p.inventoryType || 'SURAT'));
-    if (pools.size > 1) {
+    if (selectedMergeRows.length < 2) {
       return {
         ok: false,
-        reason: 'Cannot merge Surat and Non-Surat purchase orders together.',
+        reason: 'Select at least 2 purchases or Non-Surat procurements to merge.',
+        isCrossSupplier: false,
+        isCrossPool: false,
+        supplierCount: 0,
       };
     }
-    const statuses = new Set(selectedPurchaseRows.map(p => String(p.status || 'ordered')));
-    if (statuses.has('cancelled')) {
-      return { ok: false, reason: 'Cancelled purchase orders cannot be merged.' };
-    }
-    if (statuses.size > 1) {
+    const normStatuses = new Set(selectedMergeRows.map(getNormalizedMergeStatus));
+    if (normStatuses.has('cancelled')) {
       return {
         ok: false,
-        reason: 'Cannot merge Received and Ordered purchase orders together.',
+        reason: 'Cancelled records cannot be merged.',
+        isCrossSupplier: false,
+        isCrossPool: false,
+        supplierCount: 0,
       };
     }
-    const sups = new Set(selectedPurchaseRows.map(p => String(p.supplierId || '')));
-    return { ok: true, reason: null, isCrossSupplier: sups.size > 1, supplierCount: sups.size };
-  }, [selectedPurchaseRows]);
+    if (normStatuses.has('partial')) {
+      return {
+        ok: false,
+        reason: 'Partially received procurement records cannot be merged until fully received.',
+        isCrossSupplier: false,
+        isCrossPool: false,
+        supplierCount: 0,
+      };
+    }
+    if (normStatuses.size > 1) {
+      return {
+        ok: false,
+        reason: 'Cannot merge Received and Ordered/Pending records together.',
+        isCrossSupplier: false,
+        isCrossPool: false,
+        supplierCount: 0,
+      };
+    }
+    const pools = new Set(selectedMergeRows.map(r => r.inventoryType || 'SURAT'));
+    const allOnlyProcs = selectedMergeRows.every(r => r.rowKind === 'procurement');
+    const anyProcWithSupplier = selectedMergeRows.some(r => Boolean(r.supplierId));
+    if (allOnlyProcs && !anyProcWithSupplier) {
+      return {
+        ok: false,
+        reason: 'Assign a supplier to at least one selected procurement record before merging.',
+        isCrossSupplier: false,
+        isCrossPool: pools.size > 1,
+        supplierCount: 0,
+      };
+    }
+    const sups = new Set(selectedMergeRows.map(r => String(r.supplierId || '')).filter(Boolean));
+    return {
+      ok: true,
+      reason: null,
+      isCrossSupplier: sups.size > 1,
+      isCrossPool: pools.size > 1,
+      supplierCount: sups.size,
+    };
+  }, [selectedMergeRows]);
 
   const mergePreviewTotals = useMemo(() => {
-    const subtotal = selectedPurchaseRows.reduce((s, p) => s + Number(p.subtotal || 0), 0);
-    const gstAmount = selectedPurchaseRows.reduce((s, p) => s + Number(p.gstAmount || 0), 0);
-    const freight = selectedPurchaseRows.reduce((s, p) => s + Number(p.additionalExpenses || 0), 0);
-    const totalAmount = selectedPurchaseRows.reduce((s, p) => s + Number(p.totalAmount || 0), 0);
+    const subtotal = selectedMergeRows.reduce((s, p) => s + Number(p.subtotal || 0), 0);
+    const gstAmount = selectedMergeRows.reduce((s, p) => s + Number(p.gstAmount || 0), 0);
+    const freight = selectedMergeRows.reduce((s, p) => s + Number(p.additionalExpenses || 0), 0);
+    const totalAmount = selectedMergeRows.reduce((s, p) => s + Number(p.totalAmount || 0), 0);
     const paidAmount = Math.min(
       totalAmount,
-      selectedPurchaseRows.reduce((s, p) => s + Number(p.paidAmount || 0), 0)
+      selectedMergeRows.reduce((s, p) => s + Number(p.paidAmount || 0), 0)
     );
     const paymentStatus: 'paid' | 'partial' | 'pending' =
       paidAmount >= totalAmount && totalAmount > 0
@@ -346,58 +430,86 @@ export default function AdminPurchases() {
         : paidAmount > 0
           ? 'partial'
           : 'pending';
-    const items = selectedPurchaseRows.flatMap(p =>
+    const items = selectedMergeRows.flatMap(p =>
       (p.items || []).map((it: any) => ({
         ...it,
-        sourcePurchaseNumber: p.purchaseNumber,
-        sourceSupplierName: p.supplierName || '',
+        inventoryType: it.inventoryType || p.inventoryType || 'SURAT',
+        sourcePurchaseNumber: it.sourceRef || p.purchaseNumber,
+        sourceSupplierName: it.sourceSupplierName || p.supplierName || '',
       }))
     );
     const supplierNames = Array.from(
-      new Set(selectedPurchaseRows.map(p => String(p.supplierName || p.supplierId || 'Supplier')))
+      new Set(selectedMergeRows.map(p => String(p.supplierName || p.supplierId || 'Supplier')))
     );
-    const hasUnpaid = selectedPurchaseRows.some(
-      p => Math.max(0, Number(p.totalAmount || 0) - Number(p.paidAmount || 0)) > 0
+    const hasUnpaidPo = selectedMergeRows.some(
+      p =>
+        p.rowKind === 'purchase' &&
+        Math.max(0, Number(p.totalAmount || 0) - Number(p.paidAmount || 0)) > 0
     );
-    return { subtotal, gstAmount, freight, totalAmount, paidAmount, paymentStatus, items, supplierNames, hasUnpaid };
-  }, [selectedPurchaseRows]);
+    const pools = new Set(selectedMergeRows.map(p => p.inventoryType || 'SURAT'));
+    const hasProc = selectedMergeRows.some(p => p.rowKind === 'procurement');
+    return {
+      subtotal,
+      gstAmount,
+      freight,
+      totalAmount,
+      paidAmount,
+      paymentStatus,
+      items,
+      supplierNames,
+      hasUnpaidPo,
+      isCrossPool: pools.size > 1,
+      hasProc,
+    };
+  }, [selectedMergeRows]);
 
-  const toggleSelectPo = (poId: string) => {
-    setSelectedPoIds(prev =>
-      prev.includes(poId) ? prev.filter(id => id !== poId) : [...prev, poId]
+  const toggleSelectRow = (rowKind: 'purchase' | 'procurement', id: string) => {
+    const key = makeMergeKey(rowKind, id);
+    setSelectedMergeKeys(prev =>
+      prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
     );
   };
 
-  const visibleMergeableIds = useMemo(
-    () => pagedPurchases.filter(po => po.rowKind !== 'procurement').map(po => String(po.id)),
+  const isRowMergeable = (row: any) => {
+    const st = getNormalizedMergeStatus(row);
+    return st !== 'cancelled' && st !== 'partial';
+  };
+
+  const visibleMergeableKeys = useMemo(
+    () =>
+      pagedPurchases
+        .filter(isRowMergeable)
+        .map(row => makeMergeKey(row.rowKind, String(row.id))),
     [pagedPurchases]
   );
 
   const allVisibleSelected =
-    visibleMergeableIds.length > 0 &&
-    visibleMergeableIds.every(id => selectedPoIds.includes(id));
+    visibleMergeableKeys.length > 0 &&
+    visibleMergeableKeys.every(key => selectedMergeKeys.includes(key));
 
   const toggleSelectAllVisible = () => {
     if (allVisibleSelected) {
-      setSelectedPoIds(prev => prev.filter(id => !visibleMergeableIds.includes(id)));
+      setSelectedMergeKeys(prev => prev.filter(k => !visibleMergeableKeys.includes(k)));
     } else {
-      setSelectedPoIds(prev => Array.from(new Set([...prev, ...visibleMergeableIds])));
+      setSelectedMergeKeys(prev => Array.from(new Set([...prev, ...visibleMergeableKeys])));
     }
   };
 
   const openMergeModal = () => {
     if (!mergeEligibility.ok) {
-      setToast({ type: 'err', text: mergeEligibility.reason || 'Cannot merge selected purchase orders.' });
+      setToast({ type: 'err', text: mergeEligibility.reason || 'Cannot merge selected records.' });
       return;
     }
-    const sorted = [...selectedPurchaseRows].sort((a, b) =>
+    const poCandidates = selectedMergeRows.filter(r => r.rowKind === 'purchase');
+    const candidates = poCandidates.length > 0 ? poCandidates : selectedMergeRows;
+    const sorted = [...candidates].sort((a, b) =>
       String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
     );
     const primary = sorted[0];
-    setMergePrimaryId(primary.id);
+    setMergePrimaryKey(makeMergeKey(primary.rowKind, String(primary.id)));
     setMergeDate(primary.purchaseDate || new Date().toISOString().slice(0, 10));
     setMergeNotes(
-      selectedPurchaseRows
+      selectedMergeRows
         .map(p => String(p.notes || '').trim())
         .filter(Boolean)
         .join('\n')
@@ -409,9 +521,15 @@ export default function AdminPurchases() {
   const handleConfirmMerge = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!mergeEligibility.ok) {
-      setMergeError(mergeEligibility.reason || 'Cannot merge selected purchase orders.');
+      setMergeError(mergeEligibility.reason || 'Cannot merge selected records.');
       return;
     }
+    const purchaseIds = selectedMergeRows.filter(r => r.rowKind === 'purchase').map(r => String(r.id));
+    const procurementIds = selectedMergeRows.filter(r => r.rowKind === 'procurement').map(r => String(r.id));
+    const primaryPurchaseId = mergePrimaryKey.startsWith('po:') ? mergePrimaryKey.slice(3) : undefined;
+    const primaryProcurementId =
+      !primaryPurchaseId && mergePrimaryKey.startsWith('proc:') ? mergePrimaryKey.slice(5) : undefined;
+
     setMerging(true);
     setMergeError(null);
     try {
@@ -420,20 +538,22 @@ export default function AdminPurchases() {
         {
           method: 'POST',
           body: {
-            purchaseIds: selectedPurchaseRows.map(p => p.id),
-            primaryPurchaseId: mergePrimaryId || undefined,
+            purchaseIds,
+            procurementIds,
+            primaryPurchaseId,
+            primaryProcurementId,
             purchaseDate: mergeDate || undefined,
             notes: mergeNotes,
           },
         }
       );
       setMergeOpen(false);
-      setSelectedPoIds([]);
+      setSelectedMergeKeys([]);
       setToast({ type: 'ok', text: res.message });
       setLiveMsg(res.message);
       await load();
     } catch (err) {
-      setMergeError(err instanceof ApiError ? err.message : 'Unable to merge purchase orders.');
+      setMergeError(err instanceof ApiError ? err.message : 'Unable to merge selected records.');
     } finally {
       setMerging(false);
     }
@@ -546,6 +666,9 @@ export default function AdminPurchases() {
             gstRate: Number(it.gstRate ?? 5),
             batchNumber: it.batchNumber || '',
             expiryDate: it.expiryDate ? String(it.expiryDate).slice(0, 10) : '',
+            inventoryType: it.inventoryType || null,
+            sourceRef: it.sourceRef || null,
+            sourceSupplierName: it.sourceSupplierName || null,
           }))
         : [makeDefaultLineForProduct()]
     );
@@ -679,6 +802,9 @@ export default function AdminPurchases() {
         gstRate: Number(li.gstRate || 0),
         batchNumber: li.batchNumber.trim() || undefined,
         expiryDate: li.expiryDate || undefined,
+        ...(li.inventoryType ? { inventoryType: li.inventoryType } : {}),
+        ...(li.sourceRef ? { sourceRef: li.sourceRef } : {}),
+        ...(li.sourceSupplierName ? { sourceSupplierName: li.sourceSupplierName } : {}),
       })),
     };
 
@@ -1016,17 +1142,17 @@ export default function AdminPurchases() {
         </AdminCard>
 
         {/* Sticky Merge Selection Bar */}
-        {selectedPoIds.length > 0 && (
+        {selectedMergeKeys.length > 0 && (
           <div className="mb-3 p-3 rounded-2xl bg-[#FAF3E3] border border-[#DEC48C] flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#183D32] text-white font-semibold">
                 <GitMerge className="w-3.5 h-3.5 text-[#E2C375]" />
-                <span>{selectedPoIds.length} Selected</span>
+                <span>{selectedMergeKeys.length} Selected</span>
               </span>
               <span className="font-semibold text-[#183D32] tabular-nums">
                 Combined Total: {formatINR(mergePreviewTotals.totalAmount)}
               </span>
-              {!mergeEligibility.ok && selectedPoIds.length >= 1 && (
+              {!mergeEligibility.ok && selectedMergeKeys.length >= 1 && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#A64B2A]">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                   <span>{mergeEligibility.reason}</span>
@@ -1034,14 +1160,17 @@ export default function AdminPurchases() {
               )}
               {mergeEligibility.ok && (
                 <span className="text-[11px] text-[#245746] font-medium">
-                  Ready to merge{mergeEligibility.isCrossSupplier ? ` (${mergeEligibility.supplierCount} suppliers)` : ''} • Inventory stock will not change
+                  Ready to merge
+                  {mergeEligibility.isCrossSupplier ? ` • ${mergeEligibility.supplierCount} suppliers` : ''}
+                  {mergeEligibility.isCrossPool ? ' • Surat + Non-Surat' : ''}
+                  {' • Inventory stock will not change'}
                 </span>
               )}
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setSelectedPoIds([])}
+                onClick={() => setSelectedMergeKeys([])}
                 className="px-3 py-1.5 rounded-xl bg-white border border-[#D8D1C3] text-xs font-semibold text-[#5C6058] hover:bg-[#F8F6F0] cursor-pointer"
               >
                 Clear
@@ -1096,8 +1225,8 @@ export default function AdminPurchases() {
                           type="checkbox"
                           checked={allVisibleSelected}
                           onChange={toggleSelectAllVisible}
-                          disabled={visibleMergeableIds.length === 0}
-                          aria-label="Select all purchase orders on this page"
+                          disabled={visibleMergeableKeys.length === 0}
+                          aria-label="Select all mergeable purchases and procurements on this page"
                           className="w-4 h-4 accent-[#183D32] rounded cursor-pointer disabled:opacity-40"
                         />
                       </th>
@@ -1117,43 +1246,55 @@ export default function AdminPurchases() {
                         .map((it: any) => `${it.productName} (${it.quantity} ${it.unit || 'kg'})`)
                         .join(', ');
                       const isProcRow = po.rowKind === 'procurement';
-                      const isSelected = !isProcRow && selectedPoIds.includes(po.id);
+                      const mergeKey = makeMergeKey(po.rowKind, String(po.id));
+                      const canMergeRow = isRowMergeable(po);
+                      const isSelected = selectedMergeKeys.includes(mergeKey);
                       return (
                         <tr
                           key={`${po.rowKind}-${po.id}`}
                           className={isSelected ? 'bg-[#FAF3E3]/70' : 'hover:bg-[#F8F6F0]/70'}
                         >
                           <td className="py-3 pr-2 align-middle">
-                            {isProcRow ? (
-                              <span
-                                title="Procurement records cannot be merged here"
-                                className="inline-block w-4 h-4 rounded border border-dashed border-[#D8D1C3]"
-                              />
-                            ) : (
+                            {canMergeRow ? (
                               <input
                                 type="checkbox"
                                 checked={isSelected}
-                                onChange={() => toggleSelectPo(String(po.id))}
+                                onChange={() => toggleSelectRow(po.rowKind, String(po.id))}
                                 aria-label={`Select ${po.purchaseNumber} for merge`}
                                 className="w-4 h-4 accent-[#183D32] rounded cursor-pointer"
+                              />
+                            ) : (
+                              <span
+                                title="Partially received or cancelled records cannot be merged"
+                                className="inline-block w-4 h-4 rounded border border-dashed border-[#D8D1C3]"
                               />
                             )}
                           </td>
                           <td className="py-3 pr-3 font-bold text-[#183D32] whitespace-nowrap">
                             <div>{po.purchaseNumber}</div>
-                            <span
-                              className={`inline-block mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
-                                po.inventoryType === 'NON_SURAT'
-                                  ? 'bg-[#FAF3E3] text-[#8F6C2B] border border-[#DEC48C]'
-                                  : 'bg-[#E7F3EE] text-[#183D32] border border-[#B7DEC9]'
-                              }`}
-                            >
-                              {po.inventoryType === 'NON_SURAT'
-                                ? isProcRow
-                                  ? 'Non-Surat Proc.'
-                                  : 'Non-Surat PO'
-                                : 'Surat PO'}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                              <span
+                                className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
+                                  po.inventoryType === 'NON_SURAT'
+                                    ? 'bg-[#FAF3E3] text-[#8F6C2B] border border-[#DEC48C]'
+                                    : 'bg-[#E7F3EE] text-[#183D32] border border-[#B7DEC9]'
+                                }`}
+                              >
+                                {po.inventoryType === 'NON_SURAT'
+                                  ? isProcRow
+                                    ? 'Non-Surat Proc.'
+                                    : 'Non-Surat PO'
+                                  : 'Surat PO'}
+                              </span>
+                              {!isProcRow && po.hasMixedPools && (
+                                <span
+                                  title="This merged PO contains items from both Surat and Non-Surat pools; each item retains its original pool."
+                                  className="inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-[#F3E9D2] text-[#6B4E1B] border border-[#DEC48C]"
+                                >
+                                  Mixed
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="py-3 pr-3">
                             <div className="font-semibold text-[#252923]">{po.supplierName}</div>
@@ -1858,9 +1999,26 @@ export default function AdminPurchases() {
                     {(viewPo.items || []).map((it: any) => (
                       <tr key={it.id}>
                         <td className="py-2 px-3 font-medium text-[#183D32]">
-                          {it.productName}
-                          {it.batchNumber && (
-                            <span className="block text-[10px] text-[#5C6058]">Batch: {it.batchNumber}</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{it.productName}</span>
+                            {viewPo.hasMixedPools && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                  it.inventoryType === 'NON_SURAT'
+                                    ? 'bg-[#FAF3E3] text-[#8F6C2B] border border-[#DEC48C]'
+                                    : 'bg-[#E7F3EE] text-[#183D32] border border-[#B7DEC9]'
+                                }`}
+                              >
+                                {it.inventoryType === 'NON_SURAT' ? 'Non-Surat' : 'Surat'}
+                              </span>
+                            )}
+                          </div>
+                          {(it.batchNumber || it.sourceRef) && (
+                            <span className="block text-[10px] text-[#5C6058]">
+                              {it.batchNumber ? `Batch: ${it.batchNumber}` : ''}
+                              {it.batchNumber && it.sourceRef ? ' • ' : ''}
+                              {it.sourceRef ? `From #${it.sourceRef}${it.sourceSupplierName ? ` (${it.sourceSupplierName})` : ''}` : ''}
+                            </span>
                           )}
                         </td>
                         <td className="py-2 px-3 tabular-nums">{it.quantity} {it.unit || 'kg'}</td>
@@ -1944,7 +2102,7 @@ export default function AdminPurchases() {
           )}
         </AdminModal>
 
-        {/* Merge Purchase Orders Modal (Zero Inventory Impact) */}
+        {/* Merge Purchases & Non-Surat Procurements Modal (Zero Inventory Impact) */}
         <AdminModal
           open={mergeOpen}
           onClose={() => {
@@ -1953,15 +2111,15 @@ export default function AdminPurchases() {
               setMergeError(null);
             }
           }}
-          title="Merge Purchase Orders"
-          subtitle={`Combine ${selectedPurchaseRows.length} purchase orders into 1 complete purchase`}
+          title="Merge Purchases & Procurements"
+          subtitle={`Combine ${selectedMergeRows.length} records into 1 complete purchase order`}
           maxWidth="max-w-2xl"
         >
           <form onSubmit={handleConfirmMerge} className="space-y-4 text-xs">
             <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[#E7F3EE] border border-[#B7DEC9] text-[#183D32]">
               <CheckCircle2 className="w-4 h-4 text-[#245746] shrink-0 mt-0.5" />
               <div className="leading-relaxed">
-                <strong>Inventory Safe — No Stock Changes.</strong> Merging combines line items, totals, payments, and existing inventory batch links into a single purchase order. Stock quantities, inventory valuation, and supplier payable balance remain completely untouched.
+                <strong>Inventory Safe — No Stock Changes.</strong> Merging combines line items, totals, payments, and existing inventory batch links into a single purchase order. Stock quantities, inventory valuation, and supplier balances remain completely untouched{mergePreviewTotals.hasProc ? ', and merged Non-Surat procurements are linked so nothing is double-counted.' : '.'}
               </div>
             </div>
 
@@ -1972,11 +2130,21 @@ export default function AdminPurchases() {
               </div>
             )}
 
+            {/* Cross-pool info banner */}
+            {mergePreviewTotals.isCrossPool && (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[#FAF3E3] border border-[#DEC48C] text-[#6B4E1B] text-[11px] leading-relaxed">
+                <Warehouse className="w-4 h-4 shrink-0 mt-0.5 text-[#8F6C2B]" />
+                <div>
+                  <strong>Cross-Pool Merge (Surat + Non-Surat):</strong> Each line item permanently keeps its original inventory pool tag (<span className="font-semibold">SURAT</span> or <span className="font-semibold">NON-SURAT</span>), so inventory tracking and any future edit/reversal always apply to the right warehouse pool.
+                </div>
+              </div>
+            )}
+
             {/* Cross-supplier info banner */}
             {mergePreviewTotals.supplierNames.length > 1 && (
               <div
                 className={`flex items-start gap-2.5 p-3 rounded-xl border text-[11px] leading-relaxed ${
-                  mergePreviewTotals.hasUnpaid
+                  mergePreviewTotals.hasUnpaidPo
                     ? 'bg-amber-50 border-amber-200 text-amber-900'
                     : 'bg-[#F8F6F0] border-[#DEC48C] text-[#6B4E1B]'
                 }`}
@@ -1984,46 +2152,72 @@ export default function AdminPurchases() {
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#8F6C2B]" />
                 <div>
                   <strong>Cross-Supplier Merge ({mergePreviewTotals.supplierNames.length} suppliers):</strong>{' '}
-                  {mergePreviewTotals.supplierNames.join(', ')}. The selected Primary PO&rsquo;s supplier will be kept as the merged PO&rsquo;s supplier
-                  {mergePreviewTotals.hasUnpaid
+                  {mergePreviewTotals.supplierNames.join(', ')}. The selected Primary record&rsquo;s supplier will be kept as the merged PO&rsquo;s supplier
+                  {mergePreviewTotals.hasUnpaidPo
                     ? ' and any unpaid balance on received secondary POs will shift to that supplier so payables stay balanced.'
                     : '. Since all selected POs are paid, supplier balances stay completely unchanged.'}{' '}
-                  Each batch and payment keeps its original supplier record.
+                  Each batch, procurement, and payment keeps its original supplier record.
                 </div>
               </div>
             )}
 
-            {/* Choose Surviving Primary PO # */}
+            {/* Choose Surviving Primary # */}
             <div className="space-y-2">
-              <div className="font-semibold text-[#183D32] uppercase text-[11px]">
-                1. Choose Primary PO # to Keep
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold text-[#183D32] uppercase text-[11px]">
+                  1. Choose Primary # to Keep
+                </div>
+                {selectedPoCount > 0 && mergePreviewTotals.hasProc && (
+                  <span className="text-[10px] text-[#5C6058]">
+                    Select a Purchase Order as primary to preserve linked batches &amp; payments
+                  </span>
+                )}
               </div>
-              <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
-                {selectedPurchaseRows.map(po => {
-                  const isPrimary = mergePrimaryId === po.id;
+              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                {selectedMergeRows.map(po => {
+                  const rowKey = makeMergeKey(po.rowKind, String(po.id));
+                  const isProc = po.rowKind === 'procurement';
+                  const radioDisabled = selectedPoCount > 0 && isProc;
+                  const isPrimary = mergePrimaryKey === rowKey;
                   return (
                     <label
-                      key={po.id}
-                      className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
-                        isPrimary
-                          ? 'bg-[#FAF3E3] border-[#C8A96B]'
-                          : 'bg-[#F8F6F0] border-[#E2DDD2] hover:border-[#C8A96B]/60'
+                      key={rowKey}
+                      className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border transition ${
+                        radioDisabled
+                          ? 'bg-[#F8F6F0]/60 border-[#E2DDD2] opacity-75 cursor-not-allowed'
+                          : isPrimary
+                            ? 'bg-[#FAF3E3] border-[#C8A96B] cursor-pointer'
+                            : 'bg-[#F8F6F0] border-[#E2DDD2] hover:border-[#C8A96B]/60 cursor-pointer'
                       }`}
                     >
                       <div className="flex items-center gap-2.5">
                         <input
                           type="radio"
                           name="merge-primary-po"
+                          disabled={radioDisabled}
                           checked={isPrimary}
                           onChange={() => {
-                            setMergePrimaryId(po.id);
+                            setMergePrimaryKey(rowKey);
                             if (po.purchaseDate) setMergeDate(po.purchaseDate);
                           }}
                           className="accent-[#183D32]"
                         />
                         <div>
-                          <div className="font-bold text-[#183D32] flex items-center gap-2">
+                          <div className="font-bold text-[#183D32] flex flex-wrap items-center gap-1.5">
                             <span>#{po.purchaseNumber}</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                po.inventoryType === 'NON_SURAT'
+                                  ? 'bg-[#FAF3E3] text-[#8F6C2B] border border-[#DEC48C]'
+                                  : 'bg-[#E7F3EE] text-[#183D32] border border-[#B7DEC9]'
+                              }`}
+                            >
+                              {po.inventoryType === 'NON_SURAT'
+                                ? isProc
+                                  ? 'Non-Surat Proc.'
+                                  : 'Non-Surat PO'
+                                : 'Surat PO'}
+                            </span>
                             {isPrimary && (
                               <span className="px-1.5 py-0.5 rounded bg-[#183D32] text-white text-[9px] uppercase font-bold">
                                 Primary
@@ -2054,7 +2248,20 @@ export default function AdminPurchases() {
                 {mergePreviewTotals.items.map((it: any, idx: number) => (
                   <div key={`${it.id || idx}-${idx}`} className="px-3 py-2 flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-semibold text-[#252923] truncate">{it.productName}</div>
+                      <div className="font-semibold text-[#252923] flex flex-wrap items-center gap-1.5">
+                        <span className="truncate">{it.productName}</span>
+                        {mergePreviewTotals.isCrossPool && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                              it.inventoryType === 'NON_SURAT'
+                                ? 'bg-[#FAF3E3] text-[#8F6C2B] border border-[#DEC48C]'
+                                : 'bg-[#E7F3EE] text-[#183D32] border border-[#B7DEC9]'
+                            }`}
+                          >
+                            {it.inventoryType === 'NON_SURAT' ? 'Non-Surat' : 'Surat'}
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] text-[#5C6058] tabular-nums">
                         {it.quantity} {it.unit || 'kg'} × {formatINR(it.purchasePrice)} • GST {it.gstRate || 0}% •{' '}
                         <span className="text-[#8F6C2B]">
@@ -2139,8 +2346,8 @@ export default function AdminPurchases() {
                 <GitMerge className="w-3.5 h-3.5 text-[#E2C375]" />
                 <span>
                   {merging
-                    ? 'Merging Purchases...'
-                    : `Confirm Merge (${selectedPurchaseRows.length} → 1 PO)`}
+                    ? 'Merging Records...'
+                    : `Confirm Merge (${selectedMergeRows.length} → 1 PO)`}
                 </span>
               </button>
             </div>
@@ -2153,7 +2360,9 @@ export default function AdminPurchases() {
           title="Delete Purchase Order?"
           message={
             deleteTarget?.status === 'received'
-              ? `Deleting #${deleteTarget?.purchaseNumber} (${formatINR(deleteTarget?.totalAmount || 0)}) will reverse its received stock quantities from inventory and remove linked batches. Continue?`
+              ? deleteTarget?.hasMixedPools
+                ? `Deleting #${deleteTarget?.purchaseNumber} (${formatINR(deleteTarget?.totalAmount || 0)}) will reverse each Surat item from Surat stock and each Non-Surat item from Non-Surat stock. Continue?`
+                : `Deleting #${deleteTarget?.purchaseNumber} (${formatINR(deleteTarget?.totalAmount || 0)}) will reverse its received stock quantities from inventory and remove linked batches. Continue?`
               : `Are you sure you want to delete Purchase Order #${deleteTarget?.purchaseNumber}? This cannot be undone.`
           }
           confirmLabel="Delete Purchase Order"
