@@ -7779,12 +7779,16 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     }
 
     const suppliersSet = new Set(selectedPos.map((p: any) => String(p.supplierId || '')));
-    if (suppliersSet.size > 1) {
-      res.status(400).json({
-        error: 'Cannot merge purchase orders from different suppliers. Please select purchases from the same supplier so supplier payable balances remain accurate.',
-      });
-      return;
-    }
+    const crossSupplierMerge = suppliersSet.size > 1;
+    const supplierDocs = crossSupplierMerge
+      ? await db.models.Supplier.find(
+          { id: { $in: Array.from(suppliersSet) } },
+          { id: 1, supplierName: 1, outstandingBalance: 1, _id: 0 }
+        ).lean()
+      : [];
+    const supplierNameMap = new Map(
+      supplierDocs.map((s: any) => [String(s.id), String(s.supplierName || s.id)])
+    );
 
     const requestedPrimaryId = parsed.data.primaryPurchaseId;
     const primaryPo: any =
@@ -7794,8 +7798,14 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     const secondaryPos: any[] = selectedPos.filter((p: any) => p.id !== primaryPo.id);
     const secondaryIds = secondaryPos.map(p => String(p.id));
     const secondaryNumbers = secondaryPos.map(p => String(p.purchaseNumber));
+    const secondaryLabels = secondaryPos.map(p => {
+      const supName = supplierNameMap.get(String(p.supplierId));
+      return crossSupplierMerge && supName
+        ? `${String(p.purchaseNumber)} (${supName})`
+        : String(p.purchaseNumber);
+    });
 
-    // Strictly additive totals — ZERO changes to inventory stock, valuation, or supplier balance
+    // Strictly additive totals — ZERO changes to inventory stock or valuation
     const round2 = (n: number) => Number(n.toFixed(2));
     const subtotal = round2(selectedPos.reduce((s: number, p: any) => s + Number(p.subtotal || 0), 0));
     const gstAmount = round2(selectedPos.reduce((s: number, p: any) => s + Number(p.gstAmount || 0), 0));
@@ -7835,7 +7845,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         ? primaryPo.receivedAt || receivedDates.sort()[0] || now
         : null;
 
-    const mergeAuditNote = `Merged with: ${secondaryNumbers.join(', ')} on ${mergeDateLabel}`;
+    const mergeAuditNote = `Merged with: ${secondaryLabels.join(', ')} on ${mergeDateLabel}`;
     const baseNotes =
       typeof parsed.data.notes === 'string'
         ? parsed.data.notes.trim()
@@ -7846,6 +7856,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     const resolvedNotes = baseNotes ? `${baseNotes}\n${mergeAuditNote}` : mergeAuditNote;
 
     // 1. Re-point all line items, inventory batches, payments, procurement links, and order links
+    // Note: InventoryBatch.supplierId and Payment.supplierId retain each record's original supplier
     await Promise.all([
       db.models.PurchaseItem.updateMany(
         { purchaseId: { $in: secondaryIds } },
@@ -7864,6 +7875,35 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         { $set: { relatedPurchaseId: primaryPo.id } }
       ),
     ]);
+
+    // If merging RECEIVED POs across different suppliers and any secondary PO still has an unpaid balance,
+    // move that exact payable balance from the secondary supplier to the surviving primary PO's supplier.
+    // When all POs are already Paid (unpaid === 0), ZERO supplier documents are modified.
+    const balanceTransfers: Array<{ fromSupplierId: string; toSupplierId: string; amount: number }> = [];
+    if (crossSupplierMerge && primaryPo.status === 'received') {
+      const supBalanceMap = new Map(
+        supplierDocs.map((s: any) => [String(s.id), Math.max(0, Number(s.outstandingBalance || 0))])
+      );
+      for (const sec of secondaryPos) {
+        if (String(sec.supplierId) === String(primaryPo.supplierId)) continue;
+        const unpaid = round2(Math.max(0, Number(sec.totalAmount || 0) - Number(sec.paidAmount || 0)));
+        if (unpaid <= 0) continue;
+        const fromId = String(sec.supplierId);
+        const toId = String(primaryPo.supplierId);
+        const currentFromBal = supBalanceMap.get(fromId) ?? 0;
+        const nextFromBal = round2(Math.max(0, currentFromBal - unpaid));
+        supBalanceMap.set(fromId, nextFromBal);
+        await db.models.Supplier.updateOne(
+          { id: fromId },
+          { $set: { outstandingBalance: nextFromBal, updatedAt: now } }
+        );
+        await db.models.Supplier.updateOne(
+          { id: toId },
+          { $inc: { outstandingBalance: unpaid }, $set: { updatedAt: now } }
+        );
+        balanceTransfers.push({ fromSupplierId: fromId, toSupplierId: toId, amount: unpaid });
+      }
+    }
 
     // Update Order.linkedPurchaseIds in two passes (Mongo forbids $addToSet + $pull on same field together)
     await db.models.Order.updateMany(
@@ -7914,6 +7954,10 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         primaryPurchaseNumber: primaryPo.purchaseNumber,
         mergedPurchaseIds: secondaryIds,
         mergedPurchaseNumbers: secondaryNumbers,
+        crossSupplierMerge,
+        mergedSupplierIds: Array.from(suppliersSet),
+        mergedSupplierNames: Array.from(suppliersSet).map(id => supplierNameMap.get(id) || id),
+        balanceTransfers,
         totalMergedCount: selectedPos.length,
         mergedItemsCount,
         totalAmount,
@@ -7925,10 +7969,11 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     });
 
     res.json({
-      message: `Merged ${selectedPos.length} purchase orders into #${primaryPo.purchaseNumber} (${mergedItemsCount} line item${mergedItemsCount === 1 ? '' : 's'}). Inventory data was not modified.`,
+      message: `Merged ${selectedPos.length} purchase orders${crossSupplierMerge ? ` across ${suppliersSet.size} suppliers` : ''} into #${primaryPo.purchaseNumber} (${mergedItemsCount} line item${mergedItemsCount === 1 ? '' : 's'}). Inventory data was not modified.`,
       primaryPurchaseId: primaryPo.id,
       primaryPurchaseNumber: primaryPo.purchaseNumber,
       mergedPurchaseNumbers: secondaryNumbers,
+      crossSupplierMerge,
       totalAmount,
       paidAmount,
       paymentStatus,

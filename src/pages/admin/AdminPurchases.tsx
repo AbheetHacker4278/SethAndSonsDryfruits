@@ -328,13 +328,7 @@ export default function AdminPurchases() {
       };
     }
     const sups = new Set(selectedPurchaseRows.map(p => String(p.supplierId || '')));
-    if (sups.size > 1) {
-      return {
-        ok: false,
-        reason: 'Select purchase orders from the same supplier to merge.',
-      };
-    }
-    return { ok: true, reason: null };
+    return { ok: true, reason: null, isCrossSupplier: sups.size > 1, supplierCount: sups.size };
   }, [selectedPurchaseRows]);
 
   const mergePreviewTotals = useMemo(() => {
@@ -356,9 +350,16 @@ export default function AdminPurchases() {
       (p.items || []).map((it: any) => ({
         ...it,
         sourcePurchaseNumber: p.purchaseNumber,
+        sourceSupplierName: p.supplierName || '',
       }))
     );
-    return { subtotal, gstAmount, freight, totalAmount, paidAmount, paymentStatus, items };
+    const supplierNames = Array.from(
+      new Set(selectedPurchaseRows.map(p => String(p.supplierName || p.supplierId || 'Supplier')))
+    );
+    const hasUnpaid = selectedPurchaseRows.some(
+      p => Math.max(0, Number(p.totalAmount || 0) - Number(p.paidAmount || 0)) > 0
+    );
+    return { subtotal, gstAmount, freight, totalAmount, paidAmount, paymentStatus, items, supplierNames, hasUnpaid };
   }, [selectedPurchaseRows]);
 
   const toggleSelectPo = (poId: string) => {
@@ -1033,7 +1034,7 @@ export default function AdminPurchases() {
               )}
               {mergeEligibility.ok && (
                 <span className="text-[11px] text-[#245746] font-medium">
-                  Ready to merge • Inventory stock will not change
+                  Ready to merge{mergeEligibility.isCrossSupplier ? ` (${mergeEligibility.supplierCount} suppliers)` : ''} • Inventory stock will not change
                 </span>
               )}
             </div>
@@ -1971,6 +1972,27 @@ export default function AdminPurchases() {
               </div>
             )}
 
+            {/* Cross-supplier info banner */}
+            {mergePreviewTotals.supplierNames.length > 1 && (
+              <div
+                className={`flex items-start gap-2.5 p-3 rounded-xl border text-[11px] leading-relaxed ${
+                  mergePreviewTotals.hasUnpaid
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-[#F8F6F0] border-[#DEC48C] text-[#6B4E1B]'
+                }`}
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#8F6C2B]" />
+                <div>
+                  <strong>Cross-Supplier Merge ({mergePreviewTotals.supplierNames.length} suppliers):</strong>{' '}
+                  {mergePreviewTotals.supplierNames.join(', ')}. The selected Primary PO&rsquo;s supplier will be kept as the merged PO&rsquo;s supplier
+                  {mergePreviewTotals.hasUnpaid
+                    ? ' and any unpaid balance on received secondary POs will shift to that supplier so payables stay balanced.'
+                    : '. Since all selected POs are paid, supplier balances stay completely unchanged.'}{' '}
+                  Each batch and payment keeps its original supplier record.
+                </div>
+              </div>
+            )}
+
             {/* Choose Surviving Primary PO # */}
             <div className="space-y-2">
               <div className="font-semibold text-[#183D32] uppercase text-[11px]">
@@ -2035,7 +2057,12 @@ export default function AdminPurchases() {
                       <div className="font-semibold text-[#252923] truncate">{it.productName}</div>
                       <div className="text-[11px] text-[#5C6058] tabular-nums">
                         {it.quantity} {it.unit || 'kg'} × {formatINR(it.purchasePrice)} • GST {it.gstRate || 0}% •{' '}
-                        <span className="text-[#8F6C2B]">from #{it.sourcePurchaseNumber}</span>
+                        <span className="text-[#8F6C2B]">
+                          from #{it.sourcePurchaseNumber}
+                          {mergePreviewTotals.supplierNames.length > 1 && it.sourceSupplierName
+                            ? ` • ${it.sourceSupplierName}`
+                            : ''}
+                        </span>
                       </div>
                     </div>
                     <span className="font-bold text-[#183D32] tabular-nums shrink-0">
