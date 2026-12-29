@@ -997,6 +997,78 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       ['placed', 'pending', 'confirmed', 'processing', 'packed'].includes(o.status)
     ).length;
 
+    // Delivered orders whose payment is still pending (all-time active receivables)
+    const parseOrderSnapshot = (rawSnap: unknown) =>
+      (typeof rawSnap === 'string'
+        ? (() => {
+            try {
+              return JSON.parse(rawSnap);
+            } catch {
+              return {};
+            }
+          })()
+        : rawSnap || {}) as { name?: string; email?: string; phone?: string };
+
+    const deliveredPendingOrders = ordersList.filter(o => {
+      const ordStatus = String(o.status || '').trim().toLowerCase();
+      const payStatus = String(o.paymentStatus || 'pending').trim().toLowerCase();
+      const isDelivered = ordStatus === 'delivered' || ordStatus === 'completed';
+      const isPayPending = !['paid', 'refunded', 'partially_refunded'].includes(payStatus);
+      return isDelivered && isPayPending;
+    });
+
+    const deliveredPendingAmount = deliveredPendingOrders.reduce(
+      (sum, o) => sum + Math.max(0, Number(o.totalAmount || 0)),
+      0
+    );
+
+    const deliveredPendingByCustomer = new Map<
+      string,
+      {
+        customerKey: string;
+        customerId: string | null;
+        customerName: string;
+        customerPhone: string;
+        totalPendingAmount: number;
+        orderCount: number;
+        orderNumbers: string[];
+        paymentStatuses: string[];
+      }
+    >();
+
+    for (const o of deliveredPendingOrders) {
+      const snap = parseOrderSnapshot(o.customerSnapshot);
+      const custName = String(snap.name || 'Patron').trim() || 'Patron';
+      const custEmail = String(snap.email || '').trim().toLowerCase();
+      const custPhone = String(snap.phone || '').trim();
+      const custId = o.customerId ? String(o.customerId) : null;
+      const key = custId || custEmail || custPhone || `name:${custName.toLowerCase()}`;
+      const amt = Math.max(0, Number(o.totalAmount || 0));
+      const existing = deliveredPendingByCustomer.get(key) || {
+        customerKey: key,
+        customerId: custId,
+        customerName: custName,
+        customerPhone: custPhone,
+        totalPendingAmount: 0,
+        orderCount: 0,
+        orderNumbers: [],
+        paymentStatuses: [],
+      };
+      existing.totalPendingAmount += amt;
+      existing.orderCount += 1;
+      existing.orderNumbers.push(String(o.orderNumber));
+      const ps = String(o.paymentStatus || 'pending').trim().toLowerCase();
+      if (!existing.paymentStatuses.includes(ps)) existing.paymentStatuses.push(ps);
+      deliveredPendingByCustomer.set(key, existing);
+    }
+
+    const deliveredPendingCustomers = Array.from(deliveredPendingByCustomer.values())
+      .map(c => ({
+        ...c,
+        totalPendingAmount: Number(c.totalPendingAmount.toFixed(2)),
+      }))
+      .sort((a, b) => b.totalPendingAmount - a.totalPendingAmount);
+
     const activeProducts = productsList.filter(p => p.status === 'published').length;
     const outOfStock = productsList.filter(p => Number(p.stock || 0) <= 0).length;
     const lowStock = productsList.filter(
@@ -1176,6 +1248,12 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
           total: ordersList.length,
           completed: completedOrders,
           pending: pendingOrders,
+        },
+        deliveredPendingPayment: {
+          totalAmount: Number(deliveredPendingAmount.toFixed(2)),
+          orderCount: deliveredPendingOrders.length,
+          customerCount: deliveredPendingCustomers.length,
+          customers: deliveredPendingCustomers.slice(0, 12),
         },
         products: {
           active: activeProducts,

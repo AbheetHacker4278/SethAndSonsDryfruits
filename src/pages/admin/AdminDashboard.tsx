@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Megaphone,
   RefreshCw,
+  AlertCircle,
 } from 'lucide-react';
 import {
   Area,
@@ -114,6 +115,7 @@ export default function AdminDashboard() {
   };
 
   const rev = data?.kpis?.revenue;
+  const deliveredPending = data?.kpis?.deliveredPendingPayment;
   const isAtCurrentDate = (rev?.selectedDate || selectedDate) >= todayYmd;
 
   return (
@@ -201,8 +203,8 @@ export default function AdminDashboard() {
         </div>
       ) : (
         <div className="space-y-6">
-          {/* 5 Luxury KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          {/* 6 Luxury KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-4">
             <AdminCard padding="p-5">
               <div className="flex items-center gap-3.5">
                 <div className="w-11 h-11 rounded-full bg-[#183D32] text-[#C8A96B] flex items-center justify-center shrink-0">
@@ -298,7 +300,113 @@ export default function AdminDashboard() {
                 </div>
               </div>
             </AdminCard>
+
+            <Link
+              to="/admin/orders"
+              className={`block bg-white border rounded-2xl p-5 shadow-[0_2px_14px_rgba(24,61,50,0.04)] transition-colors hover:border-[#C8A96B] ${
+                (deliveredPending?.totalAmount ?? 0) > 0
+                  ? 'border-[#DEC48C] bg-[#FFFDF7]'
+                  : 'border-[#E9E4D9]'
+              }`}
+            >
+              <div className="flex items-center gap-3.5">
+                <div
+                  className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${
+                    (deliveredPending?.totalAmount ?? 0) > 0
+                      ? 'bg-[#B34338] text-white'
+                      : 'bg-[#183D32] text-[#C8A96B]'
+                  }`}
+                >
+                  <AlertCircle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs text-[#888B83] truncate" title="Delivered — Payment Pending">
+                    Delivered • Pay Pending
+                  </div>
+                  <div
+                    className={`text-xl font-bold tabular-nums ${
+                      (deliveredPending?.totalAmount ?? 0) > 0 ? 'text-[#B34338]' : 'text-[#252923]'
+                    }`}
+                  >
+                    {formatINR(deliveredPending?.totalAmount ?? 0)}
+                  </div>
+                  <div className="text-[11px] text-[#5C6058] truncate">
+                    {deliveredPending?.orderCount ?? 0} order{(deliveredPending?.orderCount ?? 0) === 1 ? '' : 's'} •{' '}
+                    {deliveredPending?.customerCount ?? 0} customer{(deliveredPending?.customerCount ?? 0) === 1 ? '' : 's'}
+                  </div>
+                  <div className="text-[10px] font-semibold text-[#8F6C2B]">
+                    {(deliveredPending?.totalAmount ?? 0) > 0 ? 'View orders to collect →' : 'All delivered orders paid'}
+                  </div>
+                </div>
+              </div>
+            </Link>
           </div>
+
+          {/* Delivered Orders with Pending Payment Breakdown */}
+          {(deliveredPending?.orderCount ?? 0) > 0 && (
+            <AdminCard>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-full bg-[#FCECEB] text-[#B34338] flex items-center justify-center shrink-0">
+                    <AlertCircle className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="font-admin-serif text-lg font-semibold text-[#183D32]">
+                      Delivered Orders — Payment Pending
+                    </h2>
+                    <p className="text-xs text-[#888B83]">
+                      Total receivable of{' '}
+                      <strong className="text-[#B34338] tabular-nums">
+                        {formatINR(deliveredPending.totalAmount)}
+                      </strong>{' '}
+                      across {deliveredPending.customerCount} customer{deliveredPending.customerCount === 1 ? '' : 's'} (
+                      {deliveredPending.orderCount} delivered order{deliveredPending.orderCount === 1 ? '' : 's'}).
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  to="/admin/orders"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white text-xs font-semibold transition-colors"
+                >
+                  <span>Collect in Orders</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {(deliveredPending.customers || []).map((cust: any) => (
+                  <div
+                    key={cust.customerKey}
+                    className="p-3.5 rounded-xl bg-[#FAF8F3] border border-[#E9E4D9] flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#183D32] truncate">
+                        {cust.customerName}
+                      </div>
+                      <div className="text-[11px] text-[#5C6058] truncate">
+                        {cust.orderCount} order{cust.orderCount === 1 ? '' : 's'} •{' '}
+                        {(cust.orderNumbers || []).slice(0, 2).map((n: string) => `#${n}`).join(', ')}
+                        {(cust.orderNumbers || []).length > 2 ? ` +${cust.orderNumbers.length - 2}` : ''}
+                      </div>
+                      {cust.customerPhone && (
+                        <div className="text-[10px] text-[#888B83] truncate mt-0.5">
+                          {cust.customerPhone}
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-sm font-bold text-[#B34338] tabular-nums">
+                        {formatINR(cust.totalPendingAmount)}
+                      </div>
+                      <div className="mt-1 flex justify-end gap-1">
+                        <StatusBadge status={(cust.paymentStatuses || ['pending'])[0]} />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </AdminCard>
+          )}
 
           {/* Cumulative Total Revenue by Date (Current Date, Previous Date & Earlier) */}
           <AdminCard>
