@@ -7768,6 +7768,64 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     });
   });
 
+  router.get('/purchases/uploaded-invoices', requirePermission('purchases'), async (_req, res) => {
+    try {
+      if (!mediaStorage.listFolderAssets) {
+        res.json({ invoices: [] });
+        return;
+      }
+      const [assets, purchases] = await Promise.all([
+        mediaStorage.listFolderAssets({ folder: 'invoices', maxResults: 100 }),
+        db.models.Purchase.find({}, { purchaseNumber: 1, invoiceFile: 1, invoiceFiles: 1, _id: 0 }).lean(),
+      ]);
+
+      const urlToPoNumbers = new Map<string, string[]>();
+      const register = (url: string, poNum: string) => {
+        if (!url) return;
+        const list = urlToPoNumbers.get(url) || [];
+        if (!list.includes(poNum)) list.push(poNum);
+        urlToPoNumbers.set(url, list);
+      };
+
+      for (const po of purchases as any[]) {
+        const poNum = String(po.purchaseNumber || '');
+        if (po.invoiceFile) register(String(po.invoiceFile).trim(), poNum);
+        if (Array.isArray(po.invoiceFiles)) {
+          for (const entry of po.invoiceFiles) {
+            const u = typeof entry === 'string' ? entry : entry?.url;
+            if (u) register(String(u).trim(), poNum);
+          }
+        }
+      }
+
+      const invoices = assets
+        .map(a => {
+          const linkedPurchaseNumbers = urlToPoNumbers.get(a.url) || [];
+          const fileName = a.publicId.split('/').pop() || a.publicId || 'invoice';
+          return {
+            url: a.url,
+            publicId: a.publicId,
+            fileName,
+            format: a.format,
+            bytes: a.bytes,
+            createdAt: a.createdAt,
+            linkedPurchaseNumbers,
+            isUnlinked: linkedPurchaseNumbers.length === 0,
+          };
+        })
+        .sort((a, b) => {
+          if (a.isUnlinked !== b.isUnlinked) return a.isUnlinked ? -1 : 1;
+          return b.createdAt.localeCompare(a.createdAt);
+        });
+
+      res.json({ invoices });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to list uploaded invoices from Cloudinary.',
+      });
+    }
+  });
+
   router.post(
     '/purchases/upload-invoice',
     requirePermission('purchases'),
@@ -8488,6 +8546,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         totalMergedCount: totalSelectedCount,
         mergedItemsCount,
         mergedInvoiceCount: mergedInvoiceFiles.length,
+        mergedInvoiceFiles,
         totalAmount,
         paidAmount,
         paymentStatus,
@@ -8628,6 +8687,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       paidAmount: z.number().min(0).default(0),
       paymentStatus: z.enum(['pending', 'partial', 'paid']).default('pending'),
       receiveImmediately: z.boolean().optional(),
+      syncInventory: z.boolean().optional().default(false),
       invoiceFile: z.string().optional().nullable(),
       invoiceFiles: z.array(purchaseInvoiceFileSchema).optional(),
       notes: z.string().optional().default(''),
@@ -8661,10 +8721,24 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       return;
     }
 
-    const wasReceived = existing.status === 'received';
-    if (wasReceived) {
-      await reversePurchaseFromInventory(existing.id, req.user!.id, req.user!.name, 'Purchase edited reversal');
-    }
+    const existingItems = await db.models.PurchaseItem.find({ purchaseId: existing.id }).lean();
+    const normalizeItemSig = (list: any[]) =>
+      list
+        .map(it =>
+          [
+            String(it.productId || ''),
+            Number(it.quantity || 0).toFixed(3),
+            Number(it.purchasePrice || 0).toFixed(2),
+            Number(it.gstRate || 0).toFixed(2),
+            String(it.batchNumber || ''),
+            it.expiryDate ? String(it.expiryDate).slice(0, 10) : '',
+            String(it.inventoryType || ''),
+          ].join('|')
+        )
+        .sort()
+        .join('||');
+
+    const itemsChanged = normalizeItemSig(existingItems) !== normalizeItemSig(d.items);
 
     const prodIds = d.items.map(i => i.productId);
     const prods = await db.models.Product.find({ id: { $in: prodIds } }, { id: 1, name: 1, _id: 0 }).lean();
@@ -8680,14 +8754,30 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       return { ...it, lineTotal: lineSub + lineGst };
     });
 
-    const totalAmount = subtotal + gstAmount + d.additionalExpenses;
+    // When line items are unchanged, keep existing subtotal/gstAmount exact (prevents rounding drift on merged POs)
+    const resolvedSubtotal = itemsChanged ? subtotal : Number(existing.subtotal ?? subtotal);
+    const resolvedGstAmount = itemsChanged ? gstAmount : Number(existing.gstAmount ?? gstAmount);
+    const totalAmount = Number((resolvedSubtotal + resolvedGstAmount + d.additionalExpenses).toFixed(2));
     const paidAmount = d.paymentStatus === 'paid' ? totalAmount : Math.min(totalAmount, d.paidAmount);
+
+    const wasReceived = existing.status === 'received';
+    // Strict inventory protection: NEVER reverse/update inventory on PO edit unless explicitly opted in
+    const shouldSyncInventory = Boolean(d.syncInventory);
+    const statusChangeRequested =
+      d.receiveImmediately !== undefined &&
+      (d.receiveImmediately ? 'received' : 'ordered') !== existing.status;
     const nextStatus =
-      d.receiveImmediately !== undefined
+      shouldSyncInventory && d.receiveImmediately !== undefined
         ? d.receiveImmediately
           ? 'received'
           : 'ordered'
         : existing.status;
+    const inventoryWillModify = shouldSyncInventory && (itemsChanged || statusChangeRequested);
+
+    if (inventoryWillModify && wasReceived) {
+      await reversePurchaseFromInventory(existing.id, req.user!.id, req.user!.name, 'Purchase edited reversal');
+    }
+
     const now = new Date().toISOString();
     const nextTracking =
       d.tracking && d.tracking.courierPartner && d.tracking.trackingNumber
@@ -8735,8 +8825,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       {
         $set: {
           supplierId: d.supplierId,
-          subtotal,
-          gstAmount,
+          subtotal: resolvedSubtotal,
+          gstAmount: resolvedGstAmount,
           additionalExpenses: d.additionalExpenses,
           totalAmount,
           paidAmount,
@@ -8753,26 +8843,28 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       }
     );
 
-    await db.models.PurchaseItem.deleteMany({ purchaseId: existing.id });
-    await db.models.PurchaseItem.insertMany(
-      computedItems.map(ci => ({
-        id: `poi_${crypto.randomUUID()}`,
-        purchaseId: existing.id,
-        productId: ci.productId,
-        productName: prodNameMap.get(ci.productId) || ci.productId,
-        quantity: ci.quantity,
-        purchasePrice: ci.purchasePrice,
-        gstRate: ci.gstRate,
-        totalCost: ci.lineTotal,
-        batchNumber: ci.batchNumber || null,
-        expiryDate: ci.expiryDate || null,
-        inventoryType: ci.inventoryType || null,
-        sourceRef: ci.sourceRef || null,
-        sourceSupplierName: ci.sourceSupplierName || null,
-      }))
-    );
+    if (itemsChanged) {
+      await db.models.PurchaseItem.deleteMany({ purchaseId: existing.id });
+      await db.models.PurchaseItem.insertMany(
+        computedItems.map(ci => ({
+          id: `poi_${crypto.randomUUID()}`,
+          purchaseId: existing.id,
+          productId: ci.productId,
+          productName: prodNameMap.get(ci.productId) || ci.productId,
+          quantity: ci.quantity,
+          purchasePrice: ci.purchasePrice,
+          gstRate: ci.gstRate,
+          totalCost: ci.lineTotal,
+          batchNumber: ci.batchNumber || null,
+          expiryDate: ci.expiryDate || null,
+          inventoryType: ci.inventoryType || null,
+          sourceRef: ci.sourceRef || null,
+          sourceSupplierName: ci.sourceSupplierName || null,
+        }))
+      );
+    }
 
-    if (nextStatus === 'received') {
+    if (inventoryWillModify && nextStatus === 'received') {
       await applyPurchaseToInventory(existing.id, req.user!.id, req.user!.name);
     }
 
@@ -8782,11 +8874,24 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       action: 'purchase_updated',
       entityType: 'purchase',
       entityId: existing.purchaseNumber,
-      details: { totalAmount, status: nextStatus, itemCount: d.items.length },
+      details: {
+        totalAmount,
+        status: nextStatus,
+        itemCount: d.items.length,
+        itemsChanged,
+        invoiceCount: updatedInvoices.length,
+        inventoryModified: inventoryWillModify,
+      },
       ipAddress: req.ip || '',
     });
 
-    res.json({ message: `Purchase order #${existing.purchaseNumber} updated.`, id: existing.id });
+    res.json({
+      message: inventoryWillModify
+        ? `Purchase order #${existing.purchaseNumber} updated and inventory adjusted.`
+        : `Purchase order #${existing.purchaseNumber} updated. Inventory was not disturbed.`,
+      id: existing.id,
+      inventoryModified: inventoryWillModify,
+    });
   });
 
   router.delete('/purchases/:id', requirePermission('purchases'), async (req, res) => {

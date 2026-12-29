@@ -60,6 +60,19 @@ export interface MediaStorageService {
     resourceType?: 'image' | 'raw' | 'video';
     format?: string;
   }): Promise<{ buffer: Buffer; contentType: string }>;
+  listFolderAssets?(opts: {
+    folder: string;
+    maxResults?: number;
+  }): Promise<
+    Array<{
+      url: string;
+      publicId: string;
+      resourceType: 'image' | 'raw';
+      format: string;
+      bytes: number;
+      createdAt: string;
+    }>
+  >;
 }
 
 function parseCloudinaryCredentials(config: AppConfig): {
@@ -408,6 +421,60 @@ export function createCloudinaryStorage(config: AppConfig): MediaStorageService 
       };
       err.statusCode = lastStatus === 404 ? 404 : 502;
       throw err;
+    },
+
+    async listFolderAssets(opts) {
+      if (!creds) return [];
+      cloudinary.config({
+        cloud_name: creds.cloudName,
+        api_key: creds.apiKey,
+        api_secret: creds.apiSecret,
+        secure: true,
+      });
+      const prefix = `asulesh-seth/${opts.folder.replace(/^\/+|\/+$/g, '')}`;
+      const maxResults = Math.min(Math.max(1, opts.maxResults || 100), 500);
+      const resourceTypes: Array<'image' | 'raw'> = ['raw', 'image'];
+      const settled = await Promise.allSettled(
+        resourceTypes.map(rt =>
+          cloudinary.api.resources({
+            type: 'upload',
+            prefix,
+            resource_type: rt,
+            max_results: maxResults,
+          })
+        )
+      );
+
+      const assets: Array<{
+        url: string;
+        publicId: string;
+        resourceType: 'image' | 'raw';
+        format: string;
+        bytes: number;
+        createdAt: string;
+      }> = [];
+
+      settled.forEach((result, idx) => {
+        if (result.status !== 'fulfilled') return;
+        const rt = resourceTypes[idx];
+        const rows = Array.isArray((result.value as any)?.resources)
+          ? (result.value as any).resources
+          : [];
+        for (const r of rows) {
+          if (!r?.secure_url) continue;
+          assets.push({
+            url: String(r.secure_url),
+            publicId: String(r.public_id || ''),
+            resourceType: rt,
+            format: String(r.format || path.extname(String(r.public_id || '')).replace(/^\./, '') || ''),
+            bytes: Number(r.bytes || 0),
+            createdAt: String(r.created_at || ''),
+          });
+        }
+      });
+
+      assets.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return assets;
     },
   };
 }

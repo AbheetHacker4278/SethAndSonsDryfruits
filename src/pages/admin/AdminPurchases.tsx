@@ -180,8 +180,23 @@ export default function AdminPurchases() {
   const [paymentStatus, setPaymentStatus] = useState<'pending' | 'partial' | 'paid'>('paid');
   const [paidAmount, setPaidAmount] = useState('0');
   const [receiveImmediately, setReceiveImmediately] = useState(true);
+  const [syncInventoryOnEdit, setSyncInventoryOnEdit] = useState(false);
   const [inventoryType, setInventoryType] = useState<'SURAT' | 'NON_SURAT'>('SURAT');
   const [invoiceFiles, setInvoiceFiles] = useState<PurchaseInvoiceEntry[]>([]);
+  const [cloudInvoicesOpen, setCloudInvoicesOpen] = useState(false);
+  const [cloudInvoicesLoading, setCloudInvoicesLoading] = useState(false);
+  const [cloudInvoices, setCloudInvoices] = useState<
+    Array<{
+      url: string;
+      publicId: string;
+      fileName: string;
+      format: string;
+      bytes: number;
+      createdAt: string;
+      linkedPurchaseNumbers: string[];
+      isUnlinked: boolean;
+    }>
+  >([]);
   const [notes, setNotes] = useState('');
   const [poCourierPartner, setPoCourierPartner] = useState('');
   const [poCustomCourier, setPoCustomCourier] = useState('');
@@ -684,6 +699,7 @@ export default function AdminPurchases() {
     setPaidAmount('0');
     setReceiveImmediately(true);
     setInvoiceFiles([]);
+    setCloudInvoicesOpen(false);
     setNotes('');
     setPoCourierPartner('');
     setPoCustomCourier('');
@@ -703,7 +719,9 @@ export default function AdminPurchases() {
     setPaymentStatus(po.paymentStatus || 'paid');
     setPaidAmount(String(po.paidAmount ?? 0));
     setReceiveImmediately(po.status === 'received');
+    setSyncInventoryOnEdit(false);
     setInvoiceFiles(getPoInvoices(po));
+    setCloudInvoicesOpen(false);
     setNotes(po.notes || '');
     if (po.tracking?.courierPartner) {
       const matched = resolveCourierMeta(po.tracking.courierPartner);
@@ -748,6 +766,7 @@ export default function AdminPurchases() {
     setPaidAmount('0');
     setReceiveImmediately(true);
     setInvoiceFiles([]);
+    setCloudInvoicesOpen(false);
     setNotes(`Restock replenishment (based on #${po.purchaseNumber})`);
     setPoCourierPartner('');
     setPoCustomCourier('');
@@ -787,6 +806,54 @@ export default function AdminPurchases() {
       documents: docs,
       activeIndex: safeIdx,
     });
+  };
+
+  const handleLoadCloudInvoices = async () => {
+    const nextOpen = !cloudInvoicesOpen;
+    setCloudInvoicesOpen(nextOpen);
+    if (!nextOpen) return;
+    setCloudInvoicesLoading(true);
+    try {
+      const res = await apiRequest<{
+        invoices: Array<{
+          url: string;
+          publicId: string;
+          fileName: string;
+          format: string;
+          bytes: number;
+          createdAt: string;
+          linkedPurchaseNumbers: string[];
+          isUnlinked: boolean;
+        }>;
+      }>('/api/admin/purchases/uploaded-invoices');
+      setCloudInvoices(res.invoices || []);
+    } catch (err) {
+      setToast({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Unable to load uploaded invoices.',
+      });
+    } finally {
+      setCloudInvoicesLoading(false);
+    }
+  };
+
+  const attachCloudInvoice = (asset: { url: string; fileName: string; createdAt: string }) => {
+    setInvoiceFiles(prev => {
+      if (prev.some(x => x.url === asset.url)) return prev;
+      const cleanLabel = asset.fileName
+        .replace(/_[a-f0-9]{8}(\.[^.]+)?$/i, '')
+        .replace(/[_-]+/g, ' ')
+        .trim();
+      return [
+        ...prev,
+        {
+          url: asset.url,
+          label: cleanLabel || asset.fileName,
+          uploadedAt: asset.createdAt || new Date().toISOString(),
+        },
+      ];
+    });
+    setToast({ type: 'ok', text: `Attached "${asset.fileName}". Click Update Purchase Order to save.` });
   };
 
   const handleInvoiceUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -885,6 +952,7 @@ export default function AdminPurchases() {
       paymentStatus,
       paidAmount: Number(paidAmount || 0),
       receiveImmediately,
+      ...(editingPoId ? { syncInventory: syncInventoryOnEdit } : {}),
       inventoryType,
       invoiceFile: invoiceFiles[0]?.url || null,
       invoiceFiles: invoiceFiles.map(inv => ({
@@ -1918,25 +1986,116 @@ export default function AdminPurchases() {
                   <span className="font-semibold text-[#252923]">
                     Purchase Invoices ({invoiceFiles.length}) — PDF / Image
                   </span>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F8F6F0] hover:bg-[#EFECE4] border border-[#D8D1C3] text-[#183D32] font-semibold cursor-pointer focus-within:ring-2 focus-within:ring-[#183D32]">
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>
-                      {uploadingInvoice
-                        ? 'Uploading...'
-                        : invoiceFiles.length > 0
-                        ? '+ Add Another Invoice'
-                        : 'Upload Purchase Invoice'}
-                    </span>
-                    <input
-                      type="file"
-                      multiple
-                      accept="image/*,.pdf"
-                      className="sr-only"
-                      disabled={uploadingInvoice}
-                      onChange={handleInvoiceUpload}
-                    />
-                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F8F6F0] hover:bg-[#EFECE4] border border-[#D8D1C3] text-[#183D32] font-semibold cursor-pointer focus-within:ring-2 focus-within:ring-[#183D32]">
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {uploadingInvoice
+                          ? 'Uploading...'
+                          : invoiceFiles.length > 0
+                          ? '+ Add Another Invoice'
+                          : 'Upload Purchase Invoice'}
+                      </span>
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/*,.pdf"
+                        className="sr-only"
+                        disabled={uploadingInvoice}
+                        onChange={handleInvoiceUpload}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadCloudInvoices()}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FAF3E3] hover:bg-[#F1E4C3] border border-[#DEC48C] text-[#6B4E1B] font-semibold cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{cloudInvoicesOpen ? 'Hide Saved Bills' : 'Recover Saved Bill'}</span>
+                    </button>
+                  </div>
                 </div>
+                {cloudInvoicesOpen && (
+                  <div className="mt-2 p-2.5 rounded-xl bg-[#FAF8F3] border border-[#DEC48C] space-y-2">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-[#6B4E1B]">
+                        Previously Uploaded Bills (Cloudinary — unlinked bills from earlier merges appear first)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleLoadCloudInvoices()}
+                        className="text-[#183D32] font-semibold underline cursor-pointer"
+                      >
+                        Refresh
+                      </button>
+                    </div>
+                    {cloudInvoicesLoading ? (
+                      <div className="text-[11px] text-[#5C6058] py-2">Loading uploaded invoices...</div>
+                    ) : cloudInvoices.length === 0 ? (
+                      <div className="text-[11px] text-[#5C6058] py-2">No uploaded invoices found in Cloudinary.</div>
+                    ) : (
+                      <div className="max-h-48 overflow-y-auto space-y-1.5 pr-0.5">
+                        {cloudInvoices.map(asset => {
+                          const alreadyAttached = invoiceFiles.some(x => x.url === asset.url);
+                          const dateStr = asset.createdAt ? asset.createdAt.slice(0, 10) : '';
+                          return (
+                            <div
+                              key={asset.url}
+                              className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-[11px] ${
+                                asset.isUnlinked
+                                  ? 'bg-white border-[#C8A96B]'
+                                  : 'bg-[#F8F6F0]/70 border-[#E2DDD2]'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="font-semibold text-[#183D32] truncate flex flex-wrap items-center gap-1.5">
+                                  <span className="truncate">{asset.fileName}</span>
+                                  {asset.isUnlinked ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-[#FAF3E3] text-[#8F6C2B] border border-[#DEC48C] text-[9px] font-bold uppercase">
+                                      Unlinked
+                                    </span>
+                                  ) : (
+                                    <span className="px-1.5 py-0.5 rounded bg-[#E7F3EE] text-[#183D32] text-[9px] font-semibold">
+                                      In {asset.linkedPurchaseNumbers.join(', ')}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-[#5C6058]">
+                                  {dateStr ? `Uploaded ${dateStr}` : ''}
+                                  {asset.format ? ` • ${asset.format.toUpperCase()}` : ''}
+                                  {asset.bytes ? ` • ${(asset.bytes / 1024).toFixed(0)} KB` : ''}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setBillPreview({
+                                      title: asset.fileName,
+                                      subtitle: dateStr ? `Uploaded ${dateStr}` : 'Saved Cloudinary Bill',
+                                      url: toAdminMediaUrl(asset.url),
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded-lg bg-[#E7F3EE] text-[#183D32] font-semibold cursor-pointer"
+                                >
+                                  Preview
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={alreadyAttached}
+                                  onClick={() => attachCloudInvoice(asset)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                                >
+                                  {alreadyAttached ? 'Attached' : '+ Attach'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {invoiceFiles.length > 0 && (
                   <div className="space-y-1.5 mt-1.5 max-h-40 overflow-y-auto pr-0.5">
                     {invoiceFiles.map((inv, idx) => (
@@ -2086,15 +2245,37 @@ export default function AdminPurchases() {
               </select>
             </div>
 
-            <label className="flex items-center gap-2 cursor-pointer font-medium text-[#183D32]">
-              <input
-                type="checkbox"
-                checked={receiveImmediately}
-                onChange={e => setReceiveImmediately(e.target.checked)}
-                className="w-4 h-4 accent-[#183D32]"
-              />
-              <span>Automatically update inventory stock &amp; batches upon saving</span>
-            </label>
+            {editingPoId ? (
+              <div className="space-y-2 p-3 rounded-xl bg-[#E7F3EE] border border-[#B7DEC9] text-[#183D32]">
+                <div className="flex items-start gap-2 text-[11px] leading-relaxed">
+                  <CheckCircle2 className="w-4 h-4 text-[#245746] shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Inventory Safe by Default.</strong> Saving this update will <strong>NOT</strong> modify stock quantities, inventory batches, valuation, or supplier balances.
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer font-medium text-[#183D32] text-[11px] pt-1 border-t border-[#B7DEC9]/70">
+                  <input
+                    type="checkbox"
+                    checked={syncInventoryOnEdit}
+                    onChange={e => setSyncInventoryOnEdit(e.target.checked)}
+                    className="w-4 h-4 accent-[#183D32]"
+                  />
+                  <span>
+                    Also reverse &amp; re-apply inventory stock &amp; batches (only check if you intentionally want stock recalculated)
+                  </span>
+                </label>
+              </div>
+            ) : (
+              <label className="flex items-center gap-2 cursor-pointer font-medium text-[#183D32]">
+                <input
+                  type="checkbox"
+                  checked={receiveImmediately}
+                  onChange={e => setReceiveImmediately(e.target.checked)}
+                  className="w-4 h-4 accent-[#183D32]"
+                />
+                <span>Automatically update inventory stock &amp; batches upon saving</span>
+              </label>
+            )}
 
             <div className="flex justify-end gap-2 pt-2 border-t border-[#E9E4D9]">
               <button
@@ -2250,37 +2431,47 @@ export default function AdminPurchases() {
                     </div>
                     {viewInvoices.length === 0 ? (
                       <div className="text-[#5C6058] text-[11px]">
-                        No invoice uploaded yet. Click <strong>Edit PO / Attach Bill</strong> to upload one or more merged bills.
+                        No invoice uploaded yet. Click <strong>Edit PO / Attach Bill</strong> to upload or recover saved bills.
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {viewInvoices.map((inv, idx) => (
-                          <div
-                            key={`${inv.url}-${idx}`}
-                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-[#E2DDD2]"
-                          >
-                            <div className="min-w-0">
-                              <div className="font-semibold text-[#183D32] truncate" title={inv.label}>
-                                {idx + 1}. {inv.label}
-                              </div>
-                              {(inv.purchaseNumber || inv.supplierName) && (
-                                <div className="text-[10px] text-[#5C6058] truncate">
-                                  {inv.purchaseNumber ? `#${inv.purchaseNumber}` : ''}
-                                  {inv.purchaseNumber && inv.supplierName ? ' • ' : ''}
-                                  {inv.supplierName || ''}
-                                </div>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => openPoInvoices(viewPo, idx)}
-                              className="px-2.5 py-1 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                      <>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {viewInvoices.map((inv, idx) => (
+                            <div
+                              key={`${inv.url}-${idx}`}
+                              className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-[#E2DDD2]"
                             >
-                              View
-                            </button>
-                          </div>
-                        ))}
-                      </div>
+                              <div className="min-w-0">
+                                <div className="font-semibold text-[#183D32] truncate" title={inv.label}>
+                                  {idx + 1}. {inv.label}
+                                </div>
+                                {(inv.purchaseNumber || inv.supplierName) && (
+                                  <div className="text-[10px] text-[#5C6058] truncate">
+                                    {inv.purchaseNumber ? `#${inv.purchaseNumber}` : ''}
+                                    {inv.purchaseNumber && inv.supplierName ? ' • ' : ''}
+                                    {inv.supplierName || ''}
+                                  </div>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => openPoInvoices(viewPo, idx)}
+                                className="px-2.5 py-1 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                              >
+                                View
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                        {viewInvoices.length === 1 &&
+                          typeof viewPo.notes === 'string' &&
+                          viewPo.notes.includes('Merged with:') && (
+                            <div className="text-[11px] text-[#6B4E1B] bg-[#FAF3E3] border border-[#DEC48C] rounded-lg px-2.5 py-1.5">
+                              This PO was merged before multi-invoice tracking was enabled. Click{' '}
+                              <strong>Edit PO / Attach Bill → Recover Saved Bill</strong> to re-attach the original merged bills from Cloudinary.
+                            </div>
+                          )}
+                      </>
                     )}
                   </div>
                 );
