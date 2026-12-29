@@ -85,6 +85,9 @@ export default function AdminPurchases() {
     nonSuratPoSpend: number;
     nonSuratProcurementCount: number;
     nonSuratProcurementSpend: number;
+    mergedNonSuratCount?: number;
+    mergedNonSuratSpend?: number;
+    nonSuratStandaloneCount?: number;
     nonSuratCount: number;
     nonSuratSpend: number;
     totalCombinedCount: number;
@@ -238,11 +241,14 @@ export default function AdminPurchases() {
 
     const suratCount = warehouseSummary?.suratCount ?? suratPos.length;
     const suratSpend = warehouseSummary?.suratSpend ?? fallbackSuratSpend;
-    const nonSuratCount =
-      warehouseSummary?.nonSuratCount ?? (nonSuratPos.length + nonSuratProcurements.length);
+    const mergedNonSuratCount = warehouseSummary?.mergedNonSuratCount ?? 0;
+    const mergedNonSuratSpend = warehouseSummary?.mergedNonSuratSpend ?? 0;
+    const nonSuratStandaloneCount =
+      warehouseSummary?.nonSuratStandaloneCount ?? (nonSuratPos.length + nonSuratProcurements.length);
+    const nonSuratCount = warehouseSummary?.nonSuratCount ?? nonSuratStandaloneCount;
     const nonSuratSpend =
       warehouseSummary?.nonSuratSpend ?? (fallbackNonSuratPoSpend + fallbackNonSuratProcSpend);
-    const totalCombinedCount = warehouseSummary?.totalCombinedCount ?? (suratCount + nonSuratCount);
+    const totalCombinedCount = warehouseSummary?.totalCombinedCount ?? (suratCount + nonSuratStandaloneCount);
     const totalCombinedSpend = warehouseSummary?.totalCombinedSpend ?? (suratSpend + nonSuratSpend);
 
     return {
@@ -252,6 +258,9 @@ export default function AdminPurchases() {
       suratCount,
       suratSpend,
       nonSuratCount,
+      nonSuratStandaloneCount,
+      mergedNonSuratCount,
+      mergedNonSuratSpend,
       nonSuratSpend,
       pendingPayable,
       pendingReceipt,
@@ -317,7 +326,18 @@ export default function AdminPurchases() {
   const filteredPurchases = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return combinedRows.filter(row => {
-      if (warehouseFilter !== 'all' && row.inventoryType !== warehouseFilter) return false;
+      if (warehouseFilter === 'SURAT') {
+        const hasSurat =
+          row.inventoryType === 'SURAT' ||
+          (row.rowKind === 'purchase' && (Number(row.suratAmount || 0) > 0 || row.itemPools?.includes('SURAT')));
+        if (!hasSurat) return false;
+      } else if (warehouseFilter === 'NON_SURAT') {
+        const hasNonSurat =
+          row.inventoryType === 'NON_SURAT' ||
+          (row.rowKind === 'purchase' &&
+            (Number(row.nonSuratAmount || 0) > 0 || row.itemPools?.includes('NON_SURAT')));
+        if (!hasNonSurat) return false;
+      }
       const effectiveStatus = row.rowKind === 'procurement' ? row.normalizedStatus : row.status;
       if (statusFilter !== 'all' && effectiveStatus !== statusFilter) return false;
       if (paymentFilter !== 'all' && row.paymentStatus !== paymentFilter) return false;
@@ -967,7 +987,18 @@ export default function AdminPurchases() {
                 {formatINR(summaryStats.nonSuratSpend)}
               </div>
               <div className="text-[11px] text-[#5C6058] mt-1">
-                {summaryStats.nonSuratCount} Non-Surat order{summaryStats.nonSuratCount === 1 ? '' : 's'}
+                {summaryStats.mergedNonSuratCount > 0 ? (
+                  <>
+                    {summaryStats.nonSuratStandaloneCount > 0
+                      ? `${summaryStats.nonSuratStandaloneCount} standalone · `
+                      : ''}
+                    {summaryStats.mergedNonSuratCount} merged in Surat PO{summaryStats.mergedNonSuratCount === 1 ? '' : 's'}
+                  </>
+                ) : (
+                  <>
+                    {summaryStats.nonSuratCount} Non-Surat order{summaryStats.nonSuratCount === 1 ? '' : 's'}
+                  </>
+                )}
               </div>
             </button>
 
@@ -1306,7 +1337,14 @@ export default function AdminPurchases() {
                           </td>
                           <td className="py-3 pr-3 text-[#5C6058] whitespace-nowrap">{po.purchaseDate}</td>
                           <td className="py-3 pr-3 font-bold text-[#252923] tabular-nums whitespace-nowrap">
-                            {formatINR(po.totalAmount)}
+                            <div>{formatINR(po.totalAmount)}</div>
+                            {!isProcRow && po.hasMixedPools && Number(po.nonSuratAmount || 0) > 0 && (
+                              <div className="text-[10px] font-medium text-[#5C6058] mt-0.5">
+                                <span className="text-emerald-800">S: {formatINR(po.suratAmount || 0)}</span>
+                                {' · '}
+                                <span className="text-[#8F6C2B]">NS: {formatINR(po.nonSuratAmount || 0)}</span>
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 pr-3 whitespace-nowrap">
                             <StatusBadge status={po.paymentStatus} />
@@ -1981,6 +2019,13 @@ export default function AdminPurchases() {
                 <div>
                   <div className="text-[#5C6058]">Total Amount</div>
                   <div className="font-bold text-[#252923] mt-1 tabular-nums">{formatINR(viewPo.totalAmount || 0)}</div>
+                  {viewPo.hasMixedPools && Number(viewPo.nonSuratAmount || 0) > 0 && (
+                    <div className="text-[10px] font-medium text-[#5C6058] mt-0.5 tabular-nums">
+                      <span className="text-emerald-800">Surat: {formatINR(viewPo.suratAmount || 0)}</span>
+                      {' · '}
+                      <span className="text-[#8F6C2B]">Non-Surat: {formatINR(viewPo.nonSuratAmount || 0)}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 

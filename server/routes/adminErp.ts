@@ -7463,12 +7463,9 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
   });
 
   router.get('/purchases', requirePermission('purchases'), async (_req, res) => {
-    const [purchases, procurements, suppliers, items, products] = await Promise.all([
+    const [purchases, allProcurements, suppliers, items, products] = await Promise.all([
       db.models.Purchase.find({}, { _id: 0 }).sort({ createdAt: -1 }).lean(),
-      db.models.ProcurementRecord.find(
-        { status: { $ne: 'CANCELLED' }, mergedIntoPurchaseId: null },
-        { _id: 0 }
-      )
+      db.models.ProcurementRecord.find({ status: { $ne: 'CANCELLED' } }, { _id: 0 })
         .sort({ createdAt: -1 })
         .lean(),
       db.models.Supplier.find({}, { id: 1, supplierName: 1, businessName: 1, _id: 0 }).lean(),
@@ -7477,6 +7474,27 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     ]);
     const supMap = new Map(suppliers.map(s => [s.id, s]));
     const prodMap = new Map(products.map(p => [p.id, p]));
+    const round2 = (n: number) => Number(n.toFixed(2));
+
+    // Separate standalone (active table rows) vs merged procurements (already folded into a Purchase header)
+    const activeProcurements = allProcurements.filter((pr: any) => !pr.mergedIntoPurchaseId);
+    const mergedProcurements = allProcurements.filter((pr: any) => Boolean(pr.mergedIntoPurchaseId));
+    const mergedProcByNumber = new Map<string, any>();
+    const mergedProcsByPoId = new Map<string, any[]>();
+    for (const pr of mergedProcurements as any[]) {
+      if (pr.procurementNumber) mergedProcByNumber.set(String(pr.procurementNumber), pr);
+      const targetId = String(pr.mergedIntoPurchaseId);
+      const list = mergedProcsByPoId.get(targetId) || [];
+      list.push(pr);
+      mergedProcsByPoId.set(targetId, list);
+    }
+
+    let suratPoCount = 0;
+    let suratSpend = 0;
+    let nonSuratPoCount = 0;
+    let nonSuratPoSpend = 0;
+    let mergedNonSuratCount = 0;
+    let mergedNonSuratSpend = 0;
 
     const enrichedPurchases = purchases.map((p: any) => {
       const s = supMap.get(p.supplierId);
@@ -7496,18 +7514,84 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         });
       const itemPools = Array.from(new Set(poItems.map(it => it.inventoryType)));
       const hasMixedPools = itemPools.length > 1;
+      const poTotal = round2(Math.max(0, Number(p.totalAmount || 0)));
+
+      let poSuratAmount = 0;
+      let poNonSuratAmount = 0;
+      let poMergedNonSuratEntries = 0;
+
+      if (invType === 'SURAT') {
+        suratPoCount += 1;
+        const consumedProcNums = new Set<string>();
+        const nonSuratSourceRefs = new Set<string>();
+        let nonSuratSum = 0;
+
+        for (const it of poItems) {
+          if (it.inventoryType !== 'NON_SURAT') continue;
+          const ref = it.sourceRef ? String(it.sourceRef) : '';
+          if (ref && mergedProcByNumber.has(ref)) {
+            if (!consumedProcNums.has(ref)) {
+              nonSuratSum += Number(mergedProcByNumber.get(ref).totalCost || 0);
+              consumedProcNums.add(ref);
+              nonSuratSourceRefs.add(ref);
+            }
+          } else {
+            nonSuratSum += Number(it.totalCost || 0);
+            nonSuratSourceRefs.add(ref || String(it.id || it.productId));
+          }
+        }
+
+        // Also include any ProcurementRecords explicitly stamped as merged into this Surat PO
+        const linkedMergedProcs = mergedProcsByPoId.get(String(p.id)) || [];
+        for (const mpr of linkedMergedProcs) {
+          const ref = String(mpr.procurementNumber || mpr.id);
+          if (!consumedProcNums.has(ref)) {
+            nonSuratSum += Number(mpr.totalCost || 0);
+            consumedProcNums.add(ref);
+            nonSuratSourceRefs.add(ref);
+          }
+        }
+
+        poNonSuratAmount = round2(Math.min(poTotal, Math.max(0, nonSuratSum)));
+        poSuratAmount = round2(Math.max(0, poTotal - poNonSuratAmount));
+        poMergedNonSuratEntries = nonSuratSourceRefs.size;
+
+        suratSpend += poSuratAmount;
+        if (poNonSuratAmount > 0) {
+          mergedNonSuratSpend += poNonSuratAmount;
+          mergedNonSuratCount += Math.max(1, poMergedNonSuratEntries);
+        }
+      } else {
+        nonSuratPoCount += 1;
+        if (hasMixedPools) {
+          const suratSum = poItems
+            .filter(it => it.inventoryType === 'SURAT')
+            .reduce((acc, it) => acc + Number(it.totalCost || 0), 0);
+          poSuratAmount = round2(Math.min(poTotal, Math.max(0, suratSum)));
+          poNonSuratAmount = round2(Math.max(0, poTotal - poSuratAmount));
+          suratSpend += poSuratAmount;
+          nonSuratPoSpend += poNonSuratAmount;
+        } else {
+          poNonSuratAmount = poTotal;
+          nonSuratPoSpend += poTotal;
+        }
+      }
+
       return {
         ...p,
         inventoryType: invType,
         hasMixedPools,
         itemPools,
+        suratAmount: poSuratAmount,
+        nonSuratAmount: poNonSuratAmount,
+        mergedNonSuratCount: poMergedNonSuratEntries,
         supplierName: s?.supplierName || 'Supplier',
         businessName: s?.businessName || '',
         items: poItems,
       };
     });
 
-    const enrichedProcurements = procurements.map((pr: any) => {
+    const enrichedProcurements = activeProcurements.map((pr: any) => {
       const s = pr.supplierId ? supMap.get(pr.supplierId) : null;
       const pd = prodMap.get(pr.productId);
       return {
@@ -7518,24 +7602,25 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       };
     });
 
-    const suratPos = enrichedPurchases.filter(p => p.inventoryType === 'SURAT');
-    const nonSuratPos = enrichedPurchases.filter(p => p.inventoryType === 'NON_SURAT');
-
-    const suratSpend = suratPos.reduce((s, po) => s + Number(po.totalAmount || 0), 0);
-    const nonSuratPoSpend = nonSuratPos.reduce((s, po) => s + Number(po.totalAmount || 0), 0);
     const nonSuratProcSpend = enrichedProcurements.reduce((s, pr) => s + Number(pr.totalCost || 0), 0);
+    const totalNonSuratSpend = round2(nonSuratPoSpend + nonSuratProcSpend + mergedNonSuratSpend);
+    const totalCombinedSpend = round2(suratSpend + totalNonSuratSpend);
+    const standaloneNonSuratCount = nonSuratPoCount + enrichedProcurements.length;
 
     const warehouseSummary = {
-      suratCount: suratPos.length,
-      suratSpend: Number(suratSpend.toFixed(2)),
-      nonSuratPoCount: nonSuratPos.length,
-      nonSuratPoSpend: Number(nonSuratPoSpend.toFixed(2)),
+      suratCount: suratPoCount,
+      suratSpend: round2(suratSpend),
+      nonSuratPoCount,
+      nonSuratPoSpend: round2(nonSuratPoSpend),
       nonSuratProcurementCount: enrichedProcurements.length,
-      nonSuratProcurementSpend: Number(nonSuratProcSpend.toFixed(2)),
-      nonSuratCount: nonSuratPos.length + enrichedProcurements.length,
-      nonSuratSpend: Number((nonSuratPoSpend + nonSuratProcSpend).toFixed(2)),
-      totalCombinedCount: suratPos.length + nonSuratPos.length + enrichedProcurements.length,
-      totalCombinedSpend: Number((suratSpend + nonSuratPoSpend + nonSuratProcSpend).toFixed(2)),
+      nonSuratProcurementSpend: round2(nonSuratProcSpend),
+      mergedNonSuratCount,
+      mergedNonSuratSpend: round2(mergedNonSuratSpend),
+      nonSuratStandaloneCount: standaloneNonSuratCount,
+      nonSuratCount: standaloneNonSuratCount + mergedNonSuratCount,
+      nonSuratSpend: totalNonSuratSpend,
+      totalCombinedCount: enrichedPurchases.length + enrichedProcurements.length,
+      totalCombinedSpend,
     };
 
     res.json({
