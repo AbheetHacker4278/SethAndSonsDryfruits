@@ -17,6 +17,7 @@ import {
   ClipboardList,
   Truck,
   Warehouse,
+  GitMerge,
 } from 'lucide-react';
 import AdminLayout from '../../components/AdminLayout';
 import { AdminPdfViewerModal, toAdminMediaUrl } from '../../components/admin/AdminPdfViewerModal';
@@ -96,6 +97,15 @@ export default function AdminPurchases() {
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [billPreview, setBillPreview] = useState<{ title: string; subtitle: string; url: string } | null>(null);
   const [trackingTarget, setTrackingTarget] = useState<TrackingModalTarget | null>(null);
+
+  // Merge Multiple Purchase Orders (Zero Inventory Impact)
+  const [selectedPoIds, setSelectedPoIds] = useState<string[]>([]);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergePrimaryId, setMergePrimaryId] = useState('');
+  const [mergeDate, setMergeDate] = useState('');
+  const [mergeNotes, setMergeNotes] = useState('');
+  const [merging, setMerging] = useState(false);
+  const [mergeError, setMergeError] = useState<string | null>(null);
 
   // PO Form State
   const [supplierId, setSupplierId] = useState('');
@@ -289,6 +299,144 @@ export default function AdminPurchases() {
   const totalPages = Math.max(1, Math.ceil(filteredPurchases.length / perPage));
   const safePage = Math.min(page, totalPages);
   const pagedPurchases = filteredPurchases.slice((safePage - 1) * perPage, safePage * perPage);
+
+  // Selected Purchase Orders for Merge
+  const selectedPurchaseRows = useMemo(
+    () => purchases.filter(p => selectedPoIds.includes(p.id)),
+    [purchases, selectedPoIds]
+  );
+
+  const mergeEligibility = useMemo(() => {
+    if (selectedPurchaseRows.length < 2) {
+      return { ok: false, reason: 'Select at least 2 purchase orders to merge.' };
+    }
+    const pools = new Set(selectedPurchaseRows.map(p => p.inventoryType || 'SURAT'));
+    if (pools.size > 1) {
+      return {
+        ok: false,
+        reason: 'Cannot merge Surat and Non-Surat purchase orders together.',
+      };
+    }
+    const statuses = new Set(selectedPurchaseRows.map(p => String(p.status || 'ordered')));
+    if (statuses.has('cancelled')) {
+      return { ok: false, reason: 'Cancelled purchase orders cannot be merged.' };
+    }
+    if (statuses.size > 1) {
+      return {
+        ok: false,
+        reason: 'Cannot merge Received and Ordered purchase orders together.',
+      };
+    }
+    const sups = new Set(selectedPurchaseRows.map(p => String(p.supplierId || '')));
+    if (sups.size > 1) {
+      return {
+        ok: false,
+        reason: 'Select purchase orders from the same supplier to merge.',
+      };
+    }
+    return { ok: true, reason: null };
+  }, [selectedPurchaseRows]);
+
+  const mergePreviewTotals = useMemo(() => {
+    const subtotal = selectedPurchaseRows.reduce((s, p) => s + Number(p.subtotal || 0), 0);
+    const gstAmount = selectedPurchaseRows.reduce((s, p) => s + Number(p.gstAmount || 0), 0);
+    const freight = selectedPurchaseRows.reduce((s, p) => s + Number(p.additionalExpenses || 0), 0);
+    const totalAmount = selectedPurchaseRows.reduce((s, p) => s + Number(p.totalAmount || 0), 0);
+    const paidAmount = Math.min(
+      totalAmount,
+      selectedPurchaseRows.reduce((s, p) => s + Number(p.paidAmount || 0), 0)
+    );
+    const paymentStatus: 'paid' | 'partial' | 'pending' =
+      paidAmount >= totalAmount && totalAmount > 0
+        ? 'paid'
+        : paidAmount > 0
+          ? 'partial'
+          : 'pending';
+    const items = selectedPurchaseRows.flatMap(p =>
+      (p.items || []).map((it: any) => ({
+        ...it,
+        sourcePurchaseNumber: p.purchaseNumber,
+      }))
+    );
+    return { subtotal, gstAmount, freight, totalAmount, paidAmount, paymentStatus, items };
+  }, [selectedPurchaseRows]);
+
+  const toggleSelectPo = (poId: string) => {
+    setSelectedPoIds(prev =>
+      prev.includes(poId) ? prev.filter(id => id !== poId) : [...prev, poId]
+    );
+  };
+
+  const visibleMergeableIds = useMemo(
+    () => pagedPurchases.filter(po => po.rowKind !== 'procurement').map(po => String(po.id)),
+    [pagedPurchases]
+  );
+
+  const allVisibleSelected =
+    visibleMergeableIds.length > 0 &&
+    visibleMergeableIds.every(id => selectedPoIds.includes(id));
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedPoIds(prev => prev.filter(id => !visibleMergeableIds.includes(id)));
+    } else {
+      setSelectedPoIds(prev => Array.from(new Set([...prev, ...visibleMergeableIds])));
+    }
+  };
+
+  const openMergeModal = () => {
+    if (!mergeEligibility.ok) {
+      setToast({ type: 'err', text: mergeEligibility.reason || 'Cannot merge selected purchase orders.' });
+      return;
+    }
+    const sorted = [...selectedPurchaseRows].sort((a, b) =>
+      String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+    );
+    const primary = sorted[0];
+    setMergePrimaryId(primary.id);
+    setMergeDate(primary.purchaseDate || new Date().toISOString().slice(0, 10));
+    setMergeNotes(
+      selectedPurchaseRows
+        .map(p => String(p.notes || '').trim())
+        .filter(Boolean)
+        .join('\n')
+    );
+    setMergeError(null);
+    setMergeOpen(true);
+  };
+
+  const handleConfirmMerge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mergeEligibility.ok) {
+      setMergeError(mergeEligibility.reason || 'Cannot merge selected purchase orders.');
+      return;
+    }
+    setMerging(true);
+    setMergeError(null);
+    try {
+      const res = await apiRequest<{ message: string; primaryPurchaseNumber: string }>(
+        '/api/admin/purchases/merge',
+        {
+          method: 'POST',
+          body: {
+            purchaseIds: selectedPurchaseRows.map(p => p.id),
+            primaryPurchaseId: mergePrimaryId || undefined,
+            purchaseDate: mergeDate || undefined,
+            notes: mergeNotes,
+          },
+        }
+      );
+      setMergeOpen(false);
+      setSelectedPoIds([]);
+      setToast({ type: 'ok', text: res.message });
+      setLiveMsg(res.message);
+      await load();
+    } catch (err) {
+      setMergeError(err instanceof ApiError ? err.message : 'Unable to merge purchase orders.');
+    } finally {
+      setMerging(false);
+    }
+  };
 
   const formTotals = useMemo(() => {
     let subtotal = 0;
@@ -866,6 +1014,50 @@ export default function AdminPurchases() {
           </div>
         </AdminCard>
 
+        {/* Sticky Merge Selection Bar */}
+        {selectedPoIds.length > 0 && (
+          <div className="mb-3 p-3 rounded-2xl bg-[#FAF3E3] border border-[#DEC48C] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#183D32] text-white font-semibold">
+                <GitMerge className="w-3.5 h-3.5 text-[#E2C375]" />
+                <span>{selectedPoIds.length} Selected</span>
+              </span>
+              <span className="font-semibold text-[#183D32] tabular-nums">
+                Combined Total: {formatINR(mergePreviewTotals.totalAmount)}
+              </span>
+              {!mergeEligibility.ok && selectedPoIds.length >= 1 && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#A64B2A]">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{mergeEligibility.reason}</span>
+                </span>
+              )}
+              {mergeEligibility.ok && (
+                <span className="text-[11px] text-[#245746] font-medium">
+                  Ready to merge • Inventory stock will not change
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedPoIds([])}
+                className="px-3 py-1.5 rounded-xl bg-white border border-[#D8D1C3] text-xs font-semibold text-[#5C6058] hover:bg-[#F8F6F0] cursor-pointer"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                disabled={!mergeEligibility.ok}
+                onClick={openMergeModal}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white text-xs font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xs"
+              >
+                <GitMerge className="w-3.5 h-3.5 text-[#E2C375]" />
+                <span>Merge Purchases</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Purchase Orders Table */}
         <AdminCard>
           {loading ? (
@@ -898,6 +1090,16 @@ export default function AdminPurchases() {
                   </caption>
                   <thead>
                     <tr className="border-b border-[#E9E4D9] text-[#5C6058] uppercase text-[11px]">
+                      <th scope="col" className="py-3 pr-2 w-9">
+                        <input
+                          type="checkbox"
+                          checked={allVisibleSelected}
+                          onChange={toggleSelectAllVisible}
+                          disabled={visibleMergeableIds.length === 0}
+                          aria-label="Select all purchase orders on this page"
+                          className="w-4 h-4 accent-[#183D32] rounded cursor-pointer disabled:opacity-40"
+                        />
+                      </th>
                       <th scope="col" className="py-3 pr-3">PO #</th>
                       <th scope="col" className="py-3 pr-3">Supplier &amp; Items</th>
                       <th scope="col" className="py-3 pr-3">Date</th>
@@ -914,8 +1116,28 @@ export default function AdminPurchases() {
                         .map((it: any) => `${it.productName} (${it.quantity} ${it.unit || 'kg'})`)
                         .join(', ');
                       const isProcRow = po.rowKind === 'procurement';
+                      const isSelected = !isProcRow && selectedPoIds.includes(po.id);
                       return (
-                        <tr key={`${po.rowKind}-${po.id}`} className="hover:bg-[#F8F6F0]/70">
+                        <tr
+                          key={`${po.rowKind}-${po.id}`}
+                          className={isSelected ? 'bg-[#FAF3E3]/70' : 'hover:bg-[#F8F6F0]/70'}
+                        >
+                          <td className="py-3 pr-2 align-middle">
+                            {isProcRow ? (
+                              <span
+                                title="Procurement records cannot be merged here"
+                                className="inline-block w-4 h-4 rounded border border-dashed border-[#D8D1C3]"
+                              />
+                            ) : (
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleSelectPo(String(po.id))}
+                                aria-label={`Select ${po.purchaseNumber} for merge`}
+                                className="w-4 h-4 accent-[#183D32] rounded cursor-pointer"
+                              />
+                            )}
+                          </td>
                           <td className="py-3 pr-3 font-bold text-[#183D32] whitespace-nowrap">
                             <div>{po.purchaseNumber}</div>
                             <span
@@ -1719,6 +1941,183 @@ export default function AdminPurchases() {
               </div>
             </div>
           )}
+        </AdminModal>
+
+        {/* Merge Purchase Orders Modal (Zero Inventory Impact) */}
+        <AdminModal
+          open={mergeOpen}
+          onClose={() => {
+            if (!merging) {
+              setMergeOpen(false);
+              setMergeError(null);
+            }
+          }}
+          title="Merge Purchase Orders"
+          subtitle={`Combine ${selectedPurchaseRows.length} purchase orders into 1 complete purchase`}
+          maxWidth="max-w-2xl"
+        >
+          <form onSubmit={handleConfirmMerge} className="space-y-4 text-xs">
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[#E7F3EE] border border-[#B7DEC9] text-[#183D32]">
+              <CheckCircle2 className="w-4 h-4 text-[#245746] shrink-0 mt-0.5" />
+              <div className="leading-relaxed">
+                <strong>Inventory Safe — No Stock Changes.</strong> Merging combines line items, totals, payments, and existing inventory batch links into a single purchase order. Stock quantities, inventory valuation, and supplier payable balance remain completely untouched.
+              </div>
+            </div>
+
+            {mergeError && (
+              <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 font-medium">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{mergeError}</span>
+              </div>
+            )}
+
+            {/* Choose Surviving Primary PO # */}
+            <div className="space-y-2">
+              <div className="font-semibold text-[#183D32] uppercase text-[11px]">
+                1. Choose Primary PO # to Keep
+              </div>
+              <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                {selectedPurchaseRows.map(po => {
+                  const isPrimary = mergePrimaryId === po.id;
+                  return (
+                    <label
+                      key={po.id}
+                      className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
+                        isPrimary
+                          ? 'bg-[#FAF3E3] border-[#C8A96B]'
+                          : 'bg-[#F8F6F0] border-[#E2DDD2] hover:border-[#C8A96B]/60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <input
+                          type="radio"
+                          name="merge-primary-po"
+                          checked={isPrimary}
+                          onChange={() => {
+                            setMergePrimaryId(po.id);
+                            if (po.purchaseDate) setMergeDate(po.purchaseDate);
+                          }}
+                          className="accent-[#183D32]"
+                        />
+                        <div>
+                          <div className="font-bold text-[#183D32] flex items-center gap-2">
+                            <span>#{po.purchaseNumber}</span>
+                            {isPrimary && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#183D32] text-white text-[9px] uppercase font-bold">
+                                Primary
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#5C6058]">
+                            {po.supplierName} • {po.purchaseDate} • {(po.items || []).length} item{(po.items || []).length === 1 ? '' : 's'}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 tabular-nums">
+                        <StatusBadge status={po.paymentStatus} />
+                        <span className="font-bold text-[#183D32]">{formatINR(po.totalAmount)}</span>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Combined Line Items Preview */}
+            <div className="space-y-2">
+              <div className="font-semibold text-[#183D32] uppercase text-[11px]">
+                2. Combined Line Items ({mergePreviewTotals.items.length})
+              </div>
+              <div className="rounded-xl border border-[#E2DDD2] bg-white max-h-44 overflow-y-auto divide-y divide-[#E9E4D9]">
+                {mergePreviewTotals.items.map((it: any, idx: number) => (
+                  <div key={`${it.id || idx}-${idx}`} className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[#252923] truncate">{it.productName}</div>
+                      <div className="text-[11px] text-[#5C6058] tabular-nums">
+                        {it.quantity} {it.unit || 'kg'} × {formatINR(it.purchasePrice)} • GST {it.gstRate || 0}% •{' '}
+                        <span className="text-[#8F6C2B]">from #{it.sourcePurchaseNumber}</span>
+                      </div>
+                    </div>
+                    <span className="font-bold text-[#183D32] tabular-nums shrink-0">
+                      {formatINR(it.totalCost)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Merged Date & Notes */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="merge-po-date" className="block font-semibold text-[#252923] mb-1">
+                  Merged Purchase Date
+                </label>
+                <input
+                  id="merge-po-date"
+                  type="date"
+                  required
+                  value={mergeDate}
+                  onChange={e => setMergeDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#D8D1C3] text-[#252923]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="merge-po-notes" className="block font-semibold text-[#252923] mb-1">
+                  Combined Notes (Optional)
+                </label>
+                <input
+                  id="merge-po-notes"
+                  type="text"
+                  value={mergeNotes}
+                  onChange={e => setMergeNotes(e.target.value)}
+                  placeholder="Optional remarks for the merged purchase order..."
+                  className="w-full px-3 py-2 rounded-xl bg-[#F8F6F0] border border-[#D8D1C3] text-[#252923]"
+                />
+              </div>
+            </div>
+
+            {/* Totals Summary */}
+            <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E2DDD2] flex flex-wrap items-center justify-between gap-2 tabular-nums">
+              <div className="flex flex-wrap gap-3 text-[11px] text-[#5C6058]">
+                <span>Subtotal: <strong className="text-[#252923]">{formatINR(mergePreviewTotals.subtotal)}</strong></span>
+                <span>GST: <strong className="text-[#252923]">{formatINR(mergePreviewTotals.gstAmount)}</strong></span>
+                <span>Freight: <strong className="text-[#252923]">{formatINR(mergePreviewTotals.freight)}</strong></span>
+                <span>Paid: <strong className="text-[#245746]">{formatINR(mergePreviewTotals.paidAmount)}</strong></span>
+              </div>
+              <div className="flex items-center gap-2">
+                <StatusBadge status={mergePreviewTotals.paymentStatus} />
+                <span className="text-sm font-bold text-[#183D32]">
+                  Total: {formatINR(mergePreviewTotals.totalAmount)}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E9E4D9]">
+              <button
+                type="button"
+                disabled={merging}
+                onClick={() => {
+                  setMergeOpen(false);
+                  setMergeError(null);
+                }}
+                className="px-4 py-2 rounded-xl border border-[#D8D1C3] bg-white hover:bg-[#F8F6F0] cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={merging}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#183D32] hover:bg-[#245746] text-white font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <GitMerge className="w-3.5 h-3.5 text-[#E2C375]" />
+                <span>
+                  {merging
+                    ? 'Merging Purchases...'
+                    : `Confirm Merge (${selectedPurchaseRows.length} → 1 PO)`}
+                </span>
+              </button>
+            </div>
+          </form>
         </AdminModal>
 
         {/* Delete PO Confirmation */}

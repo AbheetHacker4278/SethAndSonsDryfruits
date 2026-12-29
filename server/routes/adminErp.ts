@@ -7733,6 +7733,209 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     });
   });
 
+  router.post('/purchases/merge', requirePermission('purchases'), async (req, res) => {
+    const schema = z.object({
+      purchaseIds: z.array(z.string().trim().min(1)).min(2, 'Select at least 2 purchase orders to merge.'),
+      primaryPurchaseId: z.string().trim().min(1).optional(),
+      purchaseDate: z.string().trim().min(4).optional(),
+      notes: z.string().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid merge request.' });
+      return;
+    }
+
+    const uniqueIds = Array.from(new Set(parsed.data.purchaseIds));
+    if (uniqueIds.length < 2) {
+      res.status(400).json({ error: 'Select at least 2 distinct purchase orders to merge.' });
+      return;
+    }
+
+    const selectedPos = await db.models.Purchase.find({ id: { $in: uniqueIds } }).lean();
+    if (selectedPos.length !== uniqueIds.length) {
+      res.status(404).json({ error: 'One or more selected purchase orders could not be found.' });
+      return;
+    }
+
+    const pools = new Set(selectedPos.map((p: any) => normalizeInventoryType(p.inventoryType, 'SURAT')));
+    if (pools.size > 1) {
+      res.status(400).json({
+        error: 'Cannot merge Surat and Non-Surat purchase orders together. Please select purchases from the same inventory pool.',
+      });
+      return;
+    }
+
+    const statuses = new Set(selectedPos.map((p: any) => String(p.status || 'ordered')));
+    if (statuses.has('cancelled')) {
+      res.status(400).json({ error: 'Cancelled purchase orders cannot be merged.' });
+      return;
+    }
+    if (statuses.size > 1) {
+      res.status(400).json({
+        error: 'Cannot merge Received and Ordered purchase orders together. Please select purchases with the same status so inventory reversal remains accurate.',
+      });
+      return;
+    }
+
+    const suppliersSet = new Set(selectedPos.map((p: any) => String(p.supplierId || '')));
+    if (suppliersSet.size > 1) {
+      res.status(400).json({
+        error: 'Cannot merge purchase orders from different suppliers. Please select purchases from the same supplier so supplier payable balances remain accurate.',
+      });
+      return;
+    }
+
+    const requestedPrimaryId = parsed.data.primaryPurchaseId;
+    const primaryPo: any =
+      (requestedPrimaryId && selectedPos.find((p: any) => p.id === requestedPrimaryId)) ||
+      [...selectedPos].sort((a: any, b: any) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+
+    const secondaryPos: any[] = selectedPos.filter((p: any) => p.id !== primaryPo.id);
+    const secondaryIds = secondaryPos.map(p => String(p.id));
+    const secondaryNumbers = secondaryPos.map(p => String(p.purchaseNumber));
+
+    // Strictly additive totals — ZERO changes to inventory stock, valuation, or supplier balance
+    const round2 = (n: number) => Number(n.toFixed(2));
+    const subtotal = round2(selectedPos.reduce((s: number, p: any) => s + Number(p.subtotal || 0), 0));
+    const gstAmount = round2(selectedPos.reduce((s: number, p: any) => s + Number(p.gstAmount || 0), 0));
+    const additionalExpenses = round2(
+      selectedPos.reduce((s: number, p: any) => s + Number(p.additionalExpenses || 0), 0)
+    );
+    const totalAmount = round2(selectedPos.reduce((s: number, p: any) => s + Number(p.totalAmount || 0), 0));
+    const paidAmount = round2(
+      Math.min(
+        totalAmount,
+        selectedPos.reduce((s: number, p: any) => s + Number(p.paidAmount || 0), 0)
+      )
+    );
+    const paymentStatus: 'pending' | 'partial' | 'paid' =
+      paidAmount >= totalAmount && totalAmount > 0
+        ? 'paid'
+        : paidAmount > 0
+          ? 'partial'
+          : 'pending';
+
+    const now = new Date().toISOString();
+    const mergeDateLabel = now.slice(0, 10);
+    const resolvedInvoiceFile =
+      primaryPo.invoiceFile || secondaryPos.find(p => Boolean(p.invoiceFile))?.invoiceFile || null;
+    const resolvedTracking =
+      primaryPo.tracking || secondaryPos.find(p => Boolean(p.tracking))?.tracking || null;
+    const resolvedRelatedRequestId =
+      primaryPo.relatedRequestId || secondaryPos.find(p => Boolean(p.relatedRequestId))?.relatedRequestId || null;
+    const resolvedRelatedOrderNumber =
+      primaryPo.relatedOrderNumber || secondaryPos.find(p => Boolean(p.relatedOrderNumber))?.relatedOrderNumber || null;
+
+    const receivedDates = selectedPos
+      .map((p: any) => (p.receivedAt ? String(p.receivedAt) : null))
+      .filter(Boolean) as string[];
+    const resolvedReceivedAt =
+      primaryPo.status === 'received'
+        ? primaryPo.receivedAt || receivedDates.sort()[0] || now
+        : null;
+
+    const mergeAuditNote = `Merged with: ${secondaryNumbers.join(', ')} on ${mergeDateLabel}`;
+    const baseNotes =
+      typeof parsed.data.notes === 'string'
+        ? parsed.data.notes.trim()
+        : selectedPos
+            .map((p: any) => String(p.notes || '').trim())
+            .filter(Boolean)
+            .join('\n');
+    const resolvedNotes = baseNotes ? `${baseNotes}\n${mergeAuditNote}` : mergeAuditNote;
+
+    // 1. Re-point all line items, inventory batches, payments, procurement links, and order links
+    await Promise.all([
+      db.models.PurchaseItem.updateMany(
+        { purchaseId: { $in: secondaryIds } },
+        { $set: { purchaseId: primaryPo.id } }
+      ),
+      db.models.InventoryBatch.updateMany(
+        { purchaseId: { $in: secondaryIds } },
+        { $set: { purchaseId: primaryPo.id } }
+      ),
+      db.models.Payment.updateMany(
+        { purchaseId: { $in: secondaryIds } },
+        { $set: { purchaseId: primaryPo.id, referenceId: primaryPo.purchaseNumber } }
+      ),
+      db.models.ProcurementRecord.updateMany(
+        { relatedPurchaseId: { $in: secondaryIds } },
+        { $set: { relatedPurchaseId: primaryPo.id } }
+      ),
+    ]);
+
+    // Update Order.linkedPurchaseIds in two passes (Mongo forbids $addToSet + $pull on same field together)
+    await db.models.Order.updateMany(
+      { linkedPurchaseIds: { $in: secondaryIds } },
+      { $addToSet: { linkedPurchaseIds: primaryPo.id }, $set: { updatedAt: now } }
+    );
+    await db.models.Order.updateMany(
+      { linkedPurchaseIds: { $in: secondaryIds } },
+      { $pull: { linkedPurchaseIds: { $in: secondaryIds } } }
+    );
+
+    // 2. Update surviving primary Purchase record (DO NOT call applyPurchaseToInventory or touch stock!)
+    await db.models.Purchase.updateOne(
+      { id: primaryPo.id },
+      {
+        $set: {
+          purchaseDate: parsed.data.purchaseDate || primaryPo.purchaseDate,
+          subtotal,
+          gstAmount,
+          additionalExpenses,
+          totalAmount,
+          paidAmount,
+          paymentStatus,
+          invoiceFile: resolvedInvoiceFile,
+          tracking: resolvedTracking,
+          relatedRequestId: resolvedRelatedRequestId,
+          relatedOrderNumber: resolvedRelatedOrderNumber,
+          receivedAt: resolvedReceivedAt,
+          notes: resolvedNotes,
+          updatedAt: now,
+        },
+      }
+    );
+
+    // 3. Remove secondary Purchase header records now that all references point to primaryPo.id
+    await db.models.Purchase.deleteMany({ id: { $in: secondaryIds } });
+
+    const mergedItemsCount = await db.models.PurchaseItem.countDocuments({ purchaseId: primaryPo.id });
+
+    await logAudit(db, {
+      actorId: req.user!.id,
+      actorEmail: req.user!.email,
+      action: 'purchases_merged',
+      entityType: 'purchase',
+      entityId: primaryPo.purchaseNumber,
+      details: {
+        primaryPurchaseId: primaryPo.id,
+        primaryPurchaseNumber: primaryPo.purchaseNumber,
+        mergedPurchaseIds: secondaryIds,
+        mergedPurchaseNumbers: secondaryNumbers,
+        totalMergedCount: selectedPos.length,
+        mergedItemsCount,
+        totalAmount,
+        paidAmount,
+        paymentStatus,
+        inventoryModified: false,
+      },
+      ipAddress: req.ip || '',
+    });
+
+    res.json({
+      message: `Merged ${selectedPos.length} purchase orders into #${primaryPo.purchaseNumber} (${mergedItemsCount} line item${mergedItemsCount === 1 ? '' : 's'}). Inventory data was not modified.`,
+      primaryPurchaseId: primaryPo.id,
+      primaryPurchaseNumber: primaryPo.purchaseNumber,
+      mergedPurchaseNumbers: secondaryNumbers,
+      totalAmount,
+      paidAmount,
+      paymentStatus,
+      inventoryModified: false,
+    });
+  });
+
   const makePurchaseTrackingAdapter = (): TrackingEntityAdapter => ({
     entityType: 'purchase',
     auditAction: 'purchase_tracking_updated',
