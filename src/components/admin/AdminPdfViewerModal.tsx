@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { ExternalLink, FileText, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, FileText, X } from 'lucide-react';
 import { AdminModal } from './AdminUI';
 import { getApiBaseUrl, getPortalScope, toApiUrl } from '../../services/api';
 
@@ -91,36 +91,100 @@ export function AdminPdfCanvas({
   );
 }
 
+export interface ViewerDocumentEntry {
+  url: string;
+  label: string;
+  subtitle?: string;
+}
+
 export function AdminPdfViewerModal({
   open,
   title,
   subtitle,
   src,
+  documents,
+  activeIndex = 0,
+  onSelectIndex,
   onClose,
 }: {
   open: boolean;
   title: string;
   subtitle?: string;
   src: string | null;
+  documents?: ViewerDocumentEntry[];
+  activeIndex?: number;
+  onSelectIndex?: (index: number) => void;
   onClose: () => void;
 }) {
-  const resolvedSrc = src ? toApiUrl(src) : null;
+  const hasMultiple = Array.isArray(documents) && documents.length > 1;
+  const safeIndex = hasMultiple ? Math.min(Math.max(0, activeIndex), documents!.length - 1) : 0;
+  const activeDoc = hasMultiple ? documents![safeIndex] : null;
+  const currentRawSrc = activeDoc?.url || src;
+  const resolvedSrc = currentRawSrc ? toApiUrl(currentRawSrc) : null;
+  const currentSubtitle = activeDoc?.subtitle || activeDoc?.label || subtitle;
 
   return (
     <AdminModal
       open={open && Boolean(resolvedSrc)}
-      title={title}
-      subtitle={subtitle || 'Interactive PDF Viewer (@embedpdf/viewer-react)'}
+      title={hasMultiple ? `${title} (${safeIndex + 1} of ${documents!.length})` : title}
+      subtitle={currentSubtitle || 'Interactive PDF Viewer (@embedpdf/viewer-react)'}
       onClose={onClose}
       maxWidth="max-w-5xl"
     >
       {resolvedSrc && (
         <div className="space-y-4">
-          {isLikelyPdfUrl(src) || resolvedSrc.includes('format=pdf') ? (
+          {hasMultiple && onSelectIndex && (
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#FAF8F3] border border-[#E9E4D9]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {documents!.map((doc, idx) => {
+                  const isActive = idx === safeIndex;
+                  return (
+                    <button
+                      key={`${doc.url}-${idx}`}
+                      type="button"
+                      onClick={() => onSelectIndex(idx)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[#183D32] text-white'
+                          : 'bg-white text-[#183D32] border border-[#D8D1C3] hover:bg-[#EFECE4]'
+                      }`}
+                    >
+                      <FileText className="w-3 h-3 shrink-0" />
+                      <span>
+                        {idx + 1}. {doc.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  disabled={safeIndex === 0}
+                  onClick={() => onSelectIndex(safeIndex - 1)}
+                  aria-label="Previous invoice"
+                  className="p-1.5 rounded-lg bg-white border border-[#D8D1C3] text-[#183D32] hover:bg-[#EFECE4] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={safeIndex >= documents!.length - 1}
+                  onClick={() => onSelectIndex(safeIndex + 1)}
+                  aria-label="Next invoice"
+                  className="p-1.5 rounded-lg bg-white border border-[#D8D1C3] text-[#183D32] hover:bg-[#EFECE4] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isLikelyPdfUrl(currentRawSrc) || resolvedSrc.includes('format=pdf') ? (
             <AdminPdfCanvas src={resolvedSrc} />
           ) : (
             <div className="rounded-xl overflow-hidden border border-[#E9E4D9] bg-[#F8F6F0] flex items-center justify-center max-h-[600px]">
-              <img src={resolvedSrc} alt={title} className="max-h-[580px] w-auto object-contain" />
+              <img src={resolvedSrc} alt={activeDoc?.label || title} className="max-h-[580px] w-auto object-contain" />
             </div>
           )}
 

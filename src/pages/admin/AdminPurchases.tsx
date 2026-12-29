@@ -44,6 +44,45 @@ import {
 import { apiRequest, ApiError, apiUpload } from '../../services/api';
 import { formatINR } from '../../utils/priceCalculator';
 
+interface PurchaseInvoiceEntry {
+  url: string;
+  label: string;
+  purchaseNumber?: string | null;
+  supplierName?: string | null;
+  uploadedAt?: string | null;
+}
+
+const getPoInvoices = (po?: any): PurchaseInvoiceEntry[] => {
+  if (!po) return [];
+  const out: PurchaseInvoiceEntry[] = [];
+  const seen = new Set<string>();
+  const pushOne = (raw: any) => {
+    const url = typeof raw === 'string' ? raw.trim() : String(raw?.url || '').trim();
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    const poNum = (typeof raw === 'object' && raw?.purchaseNumber) || po.purchaseNumber || null;
+    const supName = (typeof raw === 'object' && raw?.supplierName) || po.supplierName || null;
+    const rawLabel = typeof raw === 'object' && raw?.label ? String(raw.label).trim() : '';
+    const defaultLabel = poNum
+      ? supName
+        ? `${poNum} (${supName})`
+        : poNum
+      : 'Purchase Invoice';
+    out.push({
+      url,
+      label: rawLabel || defaultLabel,
+      purchaseNumber: poNum,
+      supplierName: supName,
+      uploadedAt: (typeof raw === 'object' && raw?.uploadedAt) || null,
+    });
+  };
+  if (Array.isArray(po.invoiceFiles)) {
+    for (const entry of po.invoiceFiles) pushOne(entry);
+  }
+  if (po.invoiceFile) pushOne(po.invoiceFile);
+  return out;
+};
+
 interface PurchaseLineDraft {
   categoryId?: string;
   productId: string;
@@ -116,7 +155,13 @@ export default function AdminPurchases() {
   const [editingPoId, setEditingPoId] = useState<string | null>(null);
   const [viewPo, setViewPo] = useState<any | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
-  const [billPreview, setBillPreview] = useState<{ title: string; subtitle: string; url: string } | null>(null);
+  const [billPreview, setBillPreview] = useState<{
+    title: string;
+    subtitle: string;
+    url: string;
+    documents?: Array<{ url: string; label: string; subtitle?: string }>;
+    activeIndex?: number;
+  } | null>(null);
   const [trackingTarget, setTrackingTarget] = useState<TrackingModalTarget | null>(null);
 
   // Merge Multiple Purchases & Non-Surat Procurements (Zero Inventory Impact)
@@ -136,8 +181,7 @@ export default function AdminPurchases() {
   const [paidAmount, setPaidAmount] = useState('0');
   const [receiveImmediately, setReceiveImmediately] = useState(true);
   const [inventoryType, setInventoryType] = useState<'SURAT' | 'NON_SURAT'>('SURAT');
-  const [invoiceFile, setInvoiceFile] = useState('');
-  const [invoiceLabel, setInvoiceLabel] = useState('');
+  const [invoiceFiles, setInvoiceFiles] = useState<PurchaseInvoiceEntry[]>([]);
   const [notes, setNotes] = useState('');
   const [poCourierPartner, setPoCourierPartner] = useState('');
   const [poCustomCourier, setPoCustomCourier] = useState('');
@@ -468,6 +512,7 @@ export default function AdminPurchases() {
     );
     const pools = new Set(selectedMergeRows.map(p => p.inventoryType || 'SURAT'));
     const hasProc = selectedMergeRows.some(p => p.rowKind === 'procurement');
+    const invoiceCount = selectedMergeRows.reduce((s, r) => s + getPoInvoices(r).length, 0);
     return {
       subtotal,
       gstAmount,
@@ -480,6 +525,7 @@ export default function AdminPurchases() {
       hasUnpaidPo,
       isCrossPool: pools.size > 1,
       hasProc,
+      invoiceCount,
     };
   }, [selectedMergeRows]);
 
@@ -637,8 +683,7 @@ export default function AdminPurchases() {
     setPaymentStatus('paid');
     setPaidAmount('0');
     setReceiveImmediately(true);
-    setInvoiceFile('');
-    setInvoiceLabel('');
+    setInvoiceFiles([]);
     setNotes('');
     setPoCourierPartner('');
     setPoCustomCourier('');
@@ -658,8 +703,7 @@ export default function AdminPurchases() {
     setPaymentStatus(po.paymentStatus || 'paid');
     setPaidAmount(String(po.paidAmount ?? 0));
     setReceiveImmediately(po.status === 'received');
-    setInvoiceFile(po.invoiceFile || '');
-    setInvoiceLabel(po.invoiceFile ? `Uploaded Invoice (${po.purchaseNumber})` : '');
+    setInvoiceFiles(getPoInvoices(po));
     setNotes(po.notes || '');
     if (po.tracking?.courierPartner) {
       const matched = resolveCourierMeta(po.tracking.courierPartner);
@@ -703,8 +747,7 @@ export default function AdminPurchases() {
     setPaymentStatus('paid');
     setPaidAmount('0');
     setReceiveImmediately(true);
-    setInvoiceFile('');
-    setInvoiceLabel('');
+    setInvoiceFiles([]);
     setNotes(`Restock replenishment (based on #${po.purchaseNumber})`);
     setPoCourierPartner('');
     setPoCustomCourier('');
@@ -726,17 +769,55 @@ export default function AdminPurchases() {
     setLiveMsg(`Pre-filled new restock order from #${po.purchaseNumber}.`);
   };
 
+  const openPoInvoices = (po: any, initialIndex = 0) => {
+    const list = getPoInvoices(po);
+    if (list.length === 0) return;
+    const docs = list.map(inv => ({
+      url: toAdminMediaUrl(inv.url),
+      label: inv.label,
+      subtitle: [inv.purchaseNumber ? `PO #${inv.purchaseNumber}` : '', inv.supplierName || '']
+        .filter(Boolean)
+        .join(' • ') || inv.label,
+    }));
+    const safeIdx = Math.min(Math.max(0, initialIndex), docs.length - 1);
+    setBillPreview({
+      title: `Purchase Invoice${docs.length > 1 ? 's' : ''} — #${po.purchaseNumber}`,
+      subtitle: docs[safeIdx].subtitle,
+      url: docs[safeIdx].url,
+      documents: docs,
+      activeIndex: safeIdx,
+    });
+  };
+
   const handleInvoiceUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
     setUploadingInvoice(true);
-    const fd = new FormData();
-    fd.append('invoice', f);
     try {
-      const res = await apiUpload<{ invoiceFile: string }>('/api/admin/purchases/upload-invoice', fd);
-      setInvoiceFile(res.invoiceFile);
-      setInvoiceLabel(f.name);
-      setToast({ type: 'ok', text: `Purchase invoice "${f.name}" uploaded.` });
+      const uploadedEntries: PurchaseInvoiceEntry[] = [];
+      for (const f of files) {
+        const fd = new FormData();
+        fd.append('invoice', f);
+        const res = await apiUpload<{ invoiceFile: string }>('/api/admin/purchases/upload-invoice', fd);
+        const cleanName = f.name.replace(/\.[^.]+$/, '');
+        uploadedEntries.push({
+          url: res.invoiceFile,
+          label: cleanName || f.name,
+          uploadedAt: new Date().toISOString(),
+        });
+      }
+      setInvoiceFiles(prev => {
+        const seen = new Set(prev.map(x => x.url));
+        return [...prev, ...uploadedEntries.filter(x => !seen.has(x.url))];
+      });
+      setToast({
+        type: 'ok',
+        text:
+          uploadedEntries.length === 1
+            ? `Purchase invoice "${files[0].name}" uploaded.`
+            : `${uploadedEntries.length} purchase invoices uploaded.`,
+      });
     } catch (err) {
       setToast({ type: 'err', text: err instanceof ApiError ? err.message : 'Upload failed.' });
     } finally {
@@ -805,7 +886,14 @@ export default function AdminPurchases() {
       paidAmount: Number(paidAmount || 0),
       receiveImmediately,
       inventoryType,
-      invoiceFile: invoiceFile || null,
+      invoiceFile: invoiceFiles[0]?.url || null,
+      invoiceFiles: invoiceFiles.map(inv => ({
+        url: inv.url,
+        label: inv.label.trim() || 'Purchase Invoice',
+        purchaseNumber: inv.purchaseNumber || null,
+        supplierName: inv.supplierName || null,
+        uploadedAt: inv.uploadedAt || null,
+      })),
       notes: notes.trim(),
       ...(resolvedPoCourier && cleanPoTracking
         ? {
@@ -1392,22 +1480,29 @@ export default function AdminPurchases() {
                                 <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                               </button>
 
-                              {po.invoiceFile && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setBillPreview({
-                                      title: `Purchase Invoice ${po.purchaseNumber}`,
-                                      subtitle: po.supplierName || 'Supplier Bill',
-                                      url: toAdminMediaUrl(po.invoiceFile),
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F8F6F0] hover:bg-[#183D32] text-[#183D32] hover:text-white border border-[#D8D1C3] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#183D32]"
-                                >
-                                  <FileText className="w-3 h-3" aria-hidden="true" />
-                                  <span>Invoice</span>
-                                </button>
-                              )}
+                              {(() => {
+                                const poInvoices = getPoInvoices(po);
+                                if (poInvoices.length === 0) return null;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => openPoInvoices(po, 0)}
+                                    title={
+                                      poInvoices.length > 1
+                                        ? `View all ${poInvoices.length} merged purchase invoices`
+                                        : 'View purchase invoice'
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F8F6F0] hover:bg-[#183D32] text-[#183D32] hover:text-white border border-[#D8D1C3] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#183D32]"
+                                  >
+                                    <FileText className="w-3 h-3" aria-hidden="true" />
+                                    <span>
+                                      {poInvoices.length > 1
+                                        ? `Invoices (${poInvoices.length})`
+                                        : 'Invoice'}
+                                    </span>
+                                  </button>
+                                );
+                              })()}
 
                               <button
                                 type="button"
@@ -1819,53 +1914,87 @@ export default function AdminPurchases() {
               )}
 
               <div className={paymentStatus === 'partial' ? '' : 'sm:col-span-2'}>
-                <span className="block font-semibold text-[#252923] mb-1">Purchase Invoice (PDF / Image)</span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#F8F6F0] hover:bg-[#EFECE4] border border-[#D8D1C3] text-[#183D32] font-semibold cursor-pointer focus-within:ring-2 focus-within:ring-[#183D32]">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <span className="font-semibold text-[#252923]">
+                    Purchase Invoices ({invoiceFiles.length}) — PDF / Image
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F8F6F0] hover:bg-[#EFECE4] border border-[#D8D1C3] text-[#183D32] font-semibold cursor-pointer focus-within:ring-2 focus-within:ring-[#183D32]">
                     <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>
                       {uploadingInvoice
                         ? 'Uploading...'
-                        : invoiceFile
-                        ? `Replace (${invoiceLabel || 'Uploaded'})`
+                        : invoiceFiles.length > 0
+                        ? '+ Add Another Invoice'
                         : 'Upload Purchase Invoice'}
                     </span>
                     <input
                       type="file"
+                      multiple
                       accept="image/*,.pdf"
                       className="sr-only"
                       disabled={uploadingInvoice}
                       onChange={handleInvoiceUpload}
                     />
                   </label>
-                  {invoiceFile && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setBillPreview({
-                            title: 'Purchase Invoice Preview',
-                            subtitle: invoiceLabel || 'Uploaded Supplier Invoice',
-                            url: toAdminMediaUrl(invoiceFile),
-                          })
-                        }
-                        className="px-3 py-2 rounded-xl bg-[#E7F3EE] text-[#183D32] font-semibold cursor-pointer"
-                      >
-                        View
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setInvoiceFile('');
-                          setInvoiceLabel('');
-                        }}
-                        className="px-2.5 py-2 rounded-xl bg-[#FCECEB] text-[#B34338] font-semibold cursor-pointer"
-                      >
-                        Remove
-                      </button>
-                    </>
-                  )}
                 </div>
+                {invoiceFiles.length > 0 && (
+                  <div className="space-y-1.5 mt-1.5 max-h-40 overflow-y-auto pr-0.5">
+                    {invoiceFiles.map((inv, idx) => (
+                      <div
+                        key={`${inv.url}-${idx}`}
+                        className="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-[#FAF8F3] border border-[#E2DDD2]"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-[#8F6C2B] shrink-0" />
+                        <input
+                          type="text"
+                          value={inv.label}
+                          aria-label={`Invoice ${idx + 1} label`}
+                          onChange={e =>
+                            setInvoiceFiles(prev =>
+                              prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x))
+                            )
+                          }
+                          placeholder="Label (e.g. AS-PO-2026-8959 — Baska Foods)"
+                          className="flex-1 min-w-[140px] px-2 py-1 rounded-lg bg-white border border-[#D8D1C3] text-[11px] text-[#252923]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const docs = invoiceFiles.map(item => ({
+                              url: toAdminMediaUrl(item.url),
+                              label: item.label || 'Purchase Invoice',
+                              subtitle: [
+                                item.purchaseNumber ? `PO #${item.purchaseNumber}` : '',
+                                item.supplierName || '',
+                              ]
+                                .filter(Boolean)
+                                .join(' • '),
+                            }));
+                            setBillPreview({
+                              title: `Purchase Invoice${docs.length > 1 ? 's' : ''} Preview`,
+                              subtitle: docs[idx].subtitle || docs[idx].label,
+                              url: docs[idx].url,
+                              documents: docs,
+                              activeIndex: idx,
+                            });
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#E7F3EE] text-[#183D32] font-semibold text-[11px] cursor-pointer"
+                        >
+                          View
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setInvoiceFiles(prev => prev.filter((_, i) => i !== idx))
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-[#FCECEB] text-[#B34338] font-semibold text-[11px] cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2096,26 +2225,87 @@ export default function AdminPurchases() {
                 }
               />
 
+              {/* Purchase Invoices Panel (supports all merged bills!) */}
+              {(() => {
+                const viewInvoices = getPoInvoices(viewPo);
+                return (
+                  <div className="p-3 rounded-xl bg-[#FAF8F3] border border-[#E9E4D9] space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-[#183D32] inline-flex items-center gap-1.5">
+                        <FileText className="w-3.5 h-3.5 text-[#8F6C2B]" aria-hidden="true" />
+                        <span>
+                          Purchase Invoices ({viewInvoices.length})
+                        </span>
+                      </span>
+                      {viewInvoices.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => openPoInvoices(viewPo, 0)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>View All ({viewInvoices.length})</span>
+                        </button>
+                      )}
+                    </div>
+                    {viewInvoices.length === 0 ? (
+                      <div className="text-[#5C6058] text-[11px]">
+                        No invoice uploaded yet. Click <strong>Edit PO / Attach Bill</strong> to upload one or more merged bills.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {viewInvoices.map((inv, idx) => (
+                          <div
+                            key={`${inv.url}-${idx}`}
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-[#E2DDD2]"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[#183D32] truncate" title={inv.label}>
+                                {idx + 1}. {inv.label}
+                              </div>
+                              {(inv.purchaseNumber || inv.supplierName) && (
+                                <div className="text-[10px] text-[#5C6058] truncate">
+                                  {inv.purchaseNumber ? `#${inv.purchaseNumber}` : ''}
+                                  {inv.purchaseNumber && inv.supplierName ? ' • ' : ''}
+                                  {inv.supplierName || ''}
+                                </div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => openPoInvoices(viewPo, idx)}
+                              className="px-2.5 py-1 rounded-lg bg-[#183D32] hover:bg-[#245746] text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                            >
+                              View
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E9E4D9]">
                 <div className="flex flex-wrap gap-2">
-                  {viewPo.invoiceFile ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBillPreview({
-                          title: `Purchase Invoice ${viewPo.purchaseNumber}`,
-                          subtitle: viewPo.supplierName || 'Supplier Bill',
-                          url: toAdminMediaUrl(viewPo.invoiceFile),
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#183D32] text-white font-semibold cursor-pointer"
-                    >
-                      <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>View Purchase Invoice</span>
-                    </button>
-                  ) : (
-                    <span className="text-[#5C6058] self-center">No invoice uploaded yet.</span>
-                  )}
+                  {(() => {
+                    const viewInvoices = getPoInvoices(viewPo);
+                    if (viewInvoices.length === 0) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => openPoInvoices(viewPo, 0)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#183D32] text-white font-semibold cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>
+                          {viewInvoices.length > 1
+                            ? `View All Invoices (${viewInvoices.length})`
+                            : 'View Purchase Invoice'}
+                        </span>
+                      </button>
+                    );
+                  })()}
                 </div>
 
                 <div className="flex gap-2">
@@ -2362,6 +2552,12 @@ export default function AdminPurchases() {
                 <span>GST: <strong className="text-[#252923]">{formatINR(mergePreviewTotals.gstAmount)}</strong></span>
                 <span>Freight: <strong className="text-[#252923]">{formatINR(mergePreviewTotals.freight)}</strong></span>
                 <span>Paid: <strong className="text-[#245746]">{formatINR(mergePreviewTotals.paidAmount)}</strong></span>
+                {mergePreviewTotals.invoiceCount > 0 && (
+                  <span>
+                    Invoices preserved:{' '}
+                    <strong className="text-[#183D32]">{mergePreviewTotals.invoiceCount}</strong>
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 <StatusBadge status={mergePreviewTotals.paymentStatus} />
@@ -2415,12 +2611,26 @@ export default function AdminPurchases() {
           onCancel={() => setDeleteTarget(null)}
         />
 
-        {/* Invoice Viewer */}
+        {/* Invoice Viewer (supports switching across all merged bills) */}
         <AdminPdfViewerModal
           open={Boolean(billPreview)}
           title={billPreview?.title || 'Purchase Invoice'}
           subtitle={billPreview?.subtitle}
           src={billPreview?.url || null}
+          documents={billPreview?.documents}
+          activeIndex={billPreview?.activeIndex ?? 0}
+          onSelectIndex={idx =>
+            setBillPreview(prev => {
+              if (!prev?.documents?.[idx]) return prev;
+              const next = prev.documents[idx];
+              return {
+                ...prev,
+                url: next.url,
+                subtitle: next.subtitle || next.label,
+                activeIndex: idx,
+              };
+            })
+          }
           onClose={() => setBillPreview(null)}
         />
 

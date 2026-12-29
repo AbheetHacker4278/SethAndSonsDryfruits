@@ -7540,6 +7540,62 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     res.json({ purchases });
   });
 
+  const purchaseInvoiceFileSchema = z.object({
+    url: z.string().trim().min(1),
+    label: z.string().trim().optional().default(''),
+    purchaseNumber: z.string().trim().optional().nullable(),
+    supplierName: z.string().trim().optional().nullable(),
+    uploadedAt: z.string().trim().optional().nullable(),
+  });
+
+  type NormalizedPurchaseInvoice = {
+    url: string;
+    label: string;
+    purchaseNumber?: string | null;
+    supplierName?: string | null;
+    uploadedAt?: string | null;
+  };
+
+  function normalizePurchaseInvoices(
+    po: any,
+    fallbackSupplierName?: string
+  ): NormalizedPurchaseInvoice[] {
+    const out: NormalizedPurchaseInvoice[] = [];
+    const seen = new Set<string>();
+    const poNum = po?.purchaseNumber ? String(po.purchaseNumber) : null;
+    const supName = fallbackSupplierName || (po?.supplierName ? String(po.supplierName) : null);
+
+    const pushOne = (raw: any) => {
+      const url = typeof raw === 'string' ? raw.trim() : String(raw?.url || '').trim();
+      if (!url || seen.has(url)) return;
+      seen.add(url);
+      const itemPoNum = (typeof raw === 'object' && raw?.purchaseNumber) || poNum || null;
+      const itemSupName = (typeof raw === 'object' && raw?.supplierName) || supName || null;
+      const rawLabel = typeof raw === 'object' && raw?.label ? String(raw.label).trim() : '';
+      const defaultLabel = itemPoNum
+        ? itemSupName
+          ? `${itemPoNum} (${itemSupName})`
+          : itemPoNum
+        : 'Purchase Invoice';
+      out.push({
+        url,
+        label: rawLabel || defaultLabel,
+        purchaseNumber: itemPoNum,
+        supplierName: itemSupName,
+        uploadedAt:
+          (typeof raw === 'object' && raw?.uploadedAt) || po?.updatedAt || po?.createdAt || null,
+      });
+    };
+
+    if (Array.isArray(po?.invoiceFiles)) {
+      for (const entry of po.invoiceFiles) pushOne(entry);
+    }
+    if (po?.invoiceFile) {
+      pushOne(po.invoiceFile);
+    }
+    return out;
+  }
+
   router.get('/purchases', requirePermission('purchases'), async (_req, res) => {
     const [purchases, allProcurements, suppliers, items, products] = await Promise.all([
       db.models.Purchase.find({}, { _id: 0 }).sort({ createdAt: -1 }).lean(),
@@ -7655,6 +7711,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         }
       }
 
+      const supplierName = s?.supplierName || 'Supplier';
+      const normalizedInvoices = normalizePurchaseInvoices(p, supplierName);
       return {
         ...p,
         inventoryType: invType,
@@ -7663,8 +7721,10 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         suratAmount: poSuratAmount,
         nonSuratAmount: poNonSuratAmount,
         mergedNonSuratCount: poMergedNonSuratEntries,
-        supplierName: s?.supplierName || 'Supplier',
+        supplierName,
         businessName: s?.businessName || '',
+        invoiceFile: normalizedInvoices[0]?.url || p.invoiceFile || null,
+        invoiceFiles: normalizedInvoices,
         items: poItems,
       };
     });
@@ -7745,6 +7805,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       paymentStatus: z.enum(['pending', 'partial', 'paid']).default('pending'),
       receiveImmediately: z.boolean().default(true),
       invoiceFile: z.string().optional().nullable(),
+      invoiceFiles: z.array(purchaseInvoiceFileSchema).optional(),
       notes: z.string().optional().default(''),
       tracking: optionalPurchaseTrackingSchema.optional().nullable(),
       items: z
@@ -7814,6 +7875,16 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
           )
         : null;
 
+    const createInvoices = normalizePurchaseInvoices(
+      {
+        purchaseNumber,
+        invoiceFile: d.invoiceFile || null,
+        invoiceFiles: d.invoiceFiles || [],
+        createdAt: now,
+      },
+      supp.supplierName
+    );
+
     await db.models.Purchase.create({
       id,
       purchaseNumber,
@@ -7828,7 +7899,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       paidAmount,
       paymentStatus: d.paymentStatus,
       status,
-      invoiceFile: d.invoiceFile || null,
+      invoiceFile: createInvoices[0]?.url || null,
+      invoiceFiles: createInvoices,
       notes: d.notes,
       tracking: initialTracking,
       purchaseDate: d.purchaseDate,
@@ -8147,8 +8219,22 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       absorbedLabels.push(tags ? `${String(pr.procurementNumber)} (${tags})` : String(pr.procurementNumber));
     }
 
-    const resolvedInvoiceFile =
-      primaryPo.invoiceFile || secondaryPos.find(p => Boolean(p.invoiceFile))?.invoiceFile || null;
+    // Preserve ALL invoices across the primary PO and every merged secondary PO (deduped by URL)
+    const mergedInvoiceFiles: NormalizedPurchaseInvoice[] = [];
+    const seenInvoiceUrls = new Set<string>();
+    const appendPoInvoices = (poDoc: any) => {
+      const supName = supplierNameMap.get(String(poDoc.supplierId || '')) || undefined;
+      for (const inv of normalizePurchaseInvoices(poDoc, supName)) {
+        if (seenInvoiceUrls.has(inv.url)) continue;
+        seenInvoiceUrls.add(inv.url);
+        mergedInvoiceFiles.push(inv);
+      }
+    };
+    if (!createdFromProcOnly) {
+      appendPoInvoices(primaryPo);
+      for (const sec of secondaryPos) appendPoInvoices(sec);
+    }
+    const resolvedInvoiceFile = mergedInvoiceFiles[0]?.url || null;
     const resolvedTracking =
       primaryPo.tracking ||
       secondaryPos.find(p => Boolean(p.tracking))?.tracking ||
@@ -8324,6 +8410,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         paidAmount,
         paymentStatus,
         invoiceFile: resolvedInvoiceFile,
+        invoiceFiles: mergedInvoiceFiles,
         notes: resolvedNotes,
         tracking: resolvedTracking,
         status: mergedStatus,
@@ -8345,6 +8432,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
             paidAmount,
             paymentStatus,
             invoiceFile: resolvedInvoiceFile,
+            invoiceFiles: mergedInvoiceFiles,
             tracking: resolvedTracking,
             relatedRequestId: resolvedRelatedRequestId,
             relatedOrderNumber: resolvedRelatedOrderNumber,
@@ -8399,6 +8487,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         balanceTransfers,
         totalMergedCount: totalSelectedCount,
         mergedItemsCount,
+        mergedInvoiceCount: mergedInvoiceFiles.length,
         totalAmount,
         paidAmount,
         paymentStatus,
@@ -8540,6 +8629,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       paymentStatus: z.enum(['pending', 'partial', 'paid']).default('pending'),
       receiveImmediately: z.boolean().optional(),
       invoiceFile: z.string().optional().nullable(),
+      invoiceFiles: z.array(purchaseInvoiceFileSchema).optional(),
       notes: z.string().optional().default(''),
       tracking: optionalPurchaseTrackingSchema.optional().nullable(),
       items: z
@@ -8617,6 +8707,29 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
           )
         : (existing as any).tracking ?? null;
 
+    const updatedInvoices =
+      d.invoiceFiles !== undefined
+        ? normalizePurchaseInvoices(
+            {
+              purchaseNumber: existing.purchaseNumber,
+              invoiceFile: null,
+              invoiceFiles: d.invoiceFiles,
+              updatedAt: now,
+            },
+            supp.supplierName
+          )
+        : d.invoiceFile !== undefined
+          ? normalizePurchaseInvoices(
+              {
+                purchaseNumber: existing.purchaseNumber,
+                invoiceFile: d.invoiceFile,
+                invoiceFiles: [],
+                updatedAt: now,
+              },
+              supp.supplierName
+            )
+          : normalizePurchaseInvoices(existing, supp.supplierName);
+
     await db.models.Purchase.updateOne(
       { id: existing.id },
       {
@@ -8629,7 +8742,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
           paidAmount,
           paymentStatus: d.paymentStatus,
           status: nextStatus,
-          invoiceFile: d.invoiceFile !== undefined ? d.invoiceFile : existing.invoiceFile,
+          invoiceFile: updatedInvoices[0]?.url || null,
+          invoiceFiles: updatedInvoices,
           notes: d.notes,
           tracking: nextTracking,
           purchaseDate: d.purchaseDate,

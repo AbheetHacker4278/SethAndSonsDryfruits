@@ -604,6 +604,7 @@ function createModels(conn: Connection) {
       paymentStatus: { type: String, enum: ['pending', 'partial', 'paid'], default: 'pending' },
       paidAmount: { type: Number, default: 0 },
       invoiceFile: { type: String, default: null },
+      invoiceFiles: { type: [Schema.Types.Mixed], default: [] },
       notes: { type: String, default: '' },
       tracking: { type: Schema.Types.Mixed, default: null },
       status: { type: String, enum: ['ordered', 'received', 'cancelled'], default: 'ordered' },
