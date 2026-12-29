@@ -44,6 +44,33 @@ import {
 import { apiRequest, ApiError, apiUpload } from '../../services/api';
 import { formatINR } from '../../utils/priceCalculator';
 
+interface PurchaseShippingEntry {
+  purchaseNumber: string;
+  supplierName?: string | null;
+  amount: number;
+  sourceType?: 'purchase' | 'procurement';
+}
+
+const getPoShippingBreakdown = (po?: any): PurchaseShippingEntry[] => {
+  if (!po) return [];
+  if (Array.isArray(po.shippingBreakdown) && po.shippingBreakdown.length > 0) {
+    return po.shippingBreakdown.map((e: any) => ({
+      purchaseNumber: String(e?.purchaseNumber || po.purchaseNumber || ''),
+      supplierName: e?.supplierName ? String(e.supplierName) : po.supplierName || null,
+      amount: Number(Math.max(0, Number(e?.amount || 0)).toFixed(2)),
+      sourceType: e?.sourceType === 'procurement' ? 'procurement' : 'purchase',
+    }));
+  }
+  return [
+    {
+      purchaseNumber: String(po.purchaseNumber || ''),
+      supplierName: po.supplierName || null,
+      amount: Number(Math.max(0, Number(po.additionalExpenses || 0)).toFixed(2)),
+      sourceType: 'purchase',
+    },
+  ];
+};
+
 interface PurchaseInvoiceEntry {
   url: string;
   label: string;
@@ -177,6 +204,7 @@ export default function AdminPurchases() {
   const [supplierId, setSupplierId] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [additionalExpenses, setAdditionalExpenses] = useState('0');
+  const [shippingBreakdownDraft, setShippingBreakdownDraft] = useState<PurchaseShippingEntry[]>([]);
   const [paymentStatus, setPaymentStatus] = useState<'pending' | 'partial' | 'paid'>('paid');
   const [paidAmount, setPaidAmount] = useState('0');
   const [receiveImmediately, setReceiveImmediately] = useState(true);
@@ -695,6 +723,7 @@ export default function AdminPurchases() {
     setSupplierId(suppliers[0]?.id || '');
     setPurchaseDate(new Date().toISOString().slice(0, 10));
     setAdditionalExpenses('0');
+    setShippingBreakdownDraft([]);
     setPaymentStatus('paid');
     setPaidAmount('0');
     setReceiveImmediately(true);
@@ -716,6 +745,7 @@ export default function AdminPurchases() {
     setSupplierId(po.supplierId || suppliers[0]?.id || '');
     setPurchaseDate((po.purchaseDate || new Date().toISOString()).slice(0, 10));
     setAdditionalExpenses(String(po.additionalExpenses ?? 0));
+    setShippingBreakdownDraft(getPoShippingBreakdown(po));
     setPaymentStatus(po.paymentStatus || 'paid');
     setPaidAmount(String(po.paidAmount ?? 0));
     setReceiveImmediately(po.status === 'received');
@@ -762,6 +792,7 @@ export default function AdminPurchases() {
     setSupplierId(po.supplierId || suppliers[0]?.id || '');
     setPurchaseDate(new Date().toISOString().slice(0, 10));
     setAdditionalExpenses(String(po.additionalExpenses ?? 0));
+    setShippingBreakdownDraft(getPoShippingBreakdown(po));
     setPaymentStatus('paid');
     setPaidAmount('0');
     setReceiveImmediately(true);
@@ -949,6 +980,18 @@ export default function AdminPurchases() {
       supplierId,
       purchaseDate,
       additionalExpenses: Number(additionalExpenses || 0),
+      ...(editingPoId && shippingBreakdownDraft.length > 0
+        ? {
+            shippingBreakdown: shippingBreakdownDraft
+              .filter(s => s.purchaseNumber.trim())
+              .map(s => ({
+                purchaseNumber: s.purchaseNumber.trim(),
+                supplierName: s.supplierName?.trim() || null,
+                amount: Number(Math.max(0, Number(s.amount || 0)).toFixed(2)),
+                sourceType: s.sourceType === 'procurement' ? 'procurement' : 'purchase',
+              })),
+          }
+        : {}),
       paymentStatus,
       paidAmount: Number(paidAmount || 0),
       receiveImmediately,
@@ -1709,6 +1752,111 @@ export default function AdminPurchases() {
               </div>
             </div>
 
+            {/* Per-Purchase Shipping Split Editor (for merged POs or detailed shipping tracking) */}
+            {editingPoId && (
+              <div className="p-3 rounded-xl bg-[#FAF8F3] border border-[#E2DDD2] space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-[#183D32] flex items-center gap-1.5">
+                    <Truck className="w-3.5 h-3.5 text-[#8F6C2B]" aria-hidden="true" />
+                    <span>Shipping Paid Per Purchase</span>
+                    <span className="text-[10px] font-normal text-[#5C6058]">
+                      (Sum: {formatINR(shippingBreakdownDraft.reduce((s, r) => s + Number(r.amount || 0), 0))})
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {shippingBreakdownDraft.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAdditionalExpenses(
+                            String(
+                              Number(
+                                shippingBreakdownDraft
+                                  .reduce((s, r) => s + Math.max(0, Number(r.amount || 0)), 0)
+                                  .toFixed(2)
+                              )
+                            )
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-[#E7F3EE] hover:bg-[#D5EBE2] text-[#183D32] text-[10px] font-semibold cursor-pointer"
+                      >
+                        Sync Freight Total
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setShippingBreakdownDraft(prev => [
+                          ...prev,
+                          { purchaseNumber: '', supplierName: '', amount: 0, sourceType: 'purchase' },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-[#EFECE4] border border-[#D8D1C3] text-[#183D32] text-[10px] font-semibold cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add Purchase Split</span>
+                    </button>
+                  </div>
+                </div>
+                {shippingBreakdownDraft.length > 0 && (
+                  <div className="space-y-1.5">
+                    {shippingBreakdownDraft.map((row, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                        <input
+                          type="text"
+                          value={row.purchaseNumber}
+                          onChange={e =>
+                            setShippingBreakdownDraft(prev =>
+                              prev.map((x, i) => (i === idx ? { ...x, purchaseNumber: e.target.value } : x))
+                            )
+                          }
+                          placeholder="PO # (e.g. AS-PO-2026-2476)"
+                          className="col-span-5 px-2.5 py-1.5 rounded-lg bg-white border border-[#D8D1C3] text-[11px] text-[#252923]"
+                        />
+                        <input
+                          type="text"
+                          value={row.supplierName || ''}
+                          onChange={e =>
+                            setShippingBreakdownDraft(prev =>
+                              prev.map((x, i) => (i === idx ? { ...x, supplierName: e.target.value } : x))
+                            )
+                          }
+                          placeholder="Supplier"
+                          className="col-span-4 px-2.5 py-1.5 rounded-lg bg-white border border-[#D8D1C3] text-[11px] text-[#252923]"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={row.amount}
+                          onChange={e =>
+                            setShippingBreakdownDraft(prev =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, amount: Number(e.target.value) } : x
+                              )
+                            )
+                          }
+                          aria-label={`Shipping charge for row ${idx + 1}`}
+                          className="col-span-2 px-2 py-1.5 rounded-lg bg-white border border-[#D8D1C3] text-[11px] font-semibold text-[#183D32] tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          disabled={shippingBreakdownDraft.length <= 1}
+                          onClick={() =>
+                            setShippingBreakdownDraft(prev => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label="Remove shipping row"
+                          className="col-span-1 flex justify-center p-1.5 rounded-lg bg-[#FCECEB] text-[#B34338] hover:bg-[#F8D7D4] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Line Items */}
             <div className="p-3.5 rounded-2xl bg-[#F8F6F0] border border-[#D8D1C3] space-y-3">
               <div className="flex flex-wrap justify-between items-center gap-2">
@@ -2385,6 +2533,98 @@ export default function AdminPurchases() {
                   </tbody>
                 </table>
               </div>
+
+              {/* Cost & Per-Purchase Shipping Breakdown */}
+              {(() => {
+                const shipEntries = getPoShippingBreakdown(viewPo);
+                const itemsSum = Number(
+                  (viewPo.items || []).reduce((s: number, it: any) => s + Number(it.totalCost || 0), 0)
+                );
+                const displayedSubtotal = Number(viewPo.subtotal ?? itemsSum);
+                const displayedGst = Number(viewPo.gstAmount || 0);
+                const displayedShipping = Number(viewPo.additionalExpenses || 0);
+                const isLegacyMerged =
+                  typeof viewPo.notes === 'string' &&
+                  viewPo.notes.includes('Merged with:') &&
+                  shipEntries.length <= 1 &&
+                  displayedShipping > 0;
+                return (
+                  <div className="p-3 rounded-xl bg-[#FAF8F3] border border-[#E9E4D9] space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
+                      <div className="flex flex-wrap gap-3 text-[#5C6058]">
+                        <span>
+                          Items Subtotal:{' '}
+                          <strong className="text-[#252923]">{formatINR(displayedSubtotal)}</strong>
+                        </span>
+                        {displayedGst > 0 && (
+                          <span>
+                            GST:{' '}
+                            <strong className="text-[#252923]">{formatINR(displayedGst)}</strong>
+                          </span>
+                        )}
+                        <span>
+                          Shipping / Freight:{' '}
+                          <strong className={displayedShipping > 0 ? 'text-[#8F6C2B]' : 'text-[#5C6058]'}>
+                            {formatINR(displayedShipping)}
+                          </strong>
+                        </span>
+                      </div>
+                      <div className="text-xs font-bold text-[#183D32]">
+                        Grand Total: {formatINR(viewPo.totalAmount || 0)}
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-[#E2DDD2] space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-[#183D32]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Truck className="w-3.5 h-3.5 text-[#8F6C2B]" aria-hidden="true" />
+                          <span>Shipping Charges Paid (Per Purchase)</span>
+                        </span>
+                        <span className="tabular-nums text-[#8F6C2B]">
+                          Total Shipping: {formatINR(displayedShipping)}
+                        </span>
+                      </div>
+                      <div className="space-y-1">
+                        {shipEntries.map((entry, idx) => (
+                          <div
+                            key={`${entry.sourceType}-${entry.purchaseNumber}-${idx}`}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-[#E2DDD2] text-[11px]"
+                          >
+                            <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-[#183D32]">
+                                #{entry.purchaseNumber}
+                              </span>
+                              {entry.supplierName && (
+                                <span className="text-[#5C6058] truncate">
+                                  ({entry.supplierName})
+                                </span>
+                              )}
+                              {entry.sourceType === 'procurement' && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#FAF3E3] text-[#8F6C2B] border border-[#DEC48C] text-[9px] font-bold uppercase">
+                                  Non-Surat Proc.
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className={`font-bold tabular-nums shrink-0 ${
+                                entry.amount > 0 ? 'text-[#8F6C2B]' : 'text-[#888B83]'
+                              }`}
+                            >
+                              {entry.amount > 0 ? formatINR(entry.amount) : '₹0 (No shipping)'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      {isLegacyMerged && (
+                        <div className="text-[11px] text-[#6B4E1B] bg-[#FAF3E3] border border-[#DEC48C] rounded-lg px-2.5 py-1.5">
+                          This PO was merged before per-purchase shipping split was tracked. Click{' '}
+                          <strong>Edit PO / Attach Bill</strong> to enter exact shipping per original purchase — inventory stays untouched.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {viewPo.notes && (
                 <div className="p-3 rounded-xl bg-[#F8F6F0] border border-[#E9E4D9] text-[#4A4E47]">

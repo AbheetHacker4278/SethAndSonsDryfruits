@@ -600,6 +600,7 @@ function createModels(conn: Connection) {
       subtotal: { type: Number, default: 0 },
       gstAmount: { type: Number, default: 0 },
       additionalExpenses: { type: Number, default: 0 },
+      shippingBreakdown: { type: [Schema.Types.Mixed], default: [] },
       totalAmount: { type: Number, default: 0 },
       paymentStatus: { type: String, enum: ['pending', 'partial', 'paid'], default: 'pending' },
       paidAmount: { type: Number, default: 0 },

@@ -7556,6 +7556,56 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     uploadedAt?: string | null;
   };
 
+  const purchaseShippingBreakdownItemSchema = z.object({
+    purchaseNumber: z.string().trim().min(1),
+    supplierName: z.string().trim().optional().nullable(),
+    amount: z.number().min(0),
+    sourceType: z.enum(['purchase', 'procurement']).optional().default('purchase'),
+  });
+
+  type NormalizedShippingEntry = {
+    purchaseNumber: string;
+    supplierName: string | null;
+    amount: number;
+    sourceType: 'purchase' | 'procurement';
+  };
+
+  function normalizeShippingBreakdown(
+    po: any,
+    fallbackSupplierName?: string
+  ): NormalizedShippingEntry[] {
+    const round2 = (n: number) => Number(n.toFixed(2));
+    const supFallback = fallbackSupplierName || (po?.supplierName ? String(po.supplierName) : null);
+    if (Array.isArray(po?.shippingBreakdown) && po.shippingBreakdown.length > 0) {
+      const seen = new Set<string>();
+      const out: NormalizedShippingEntry[] = [];
+      for (const entry of po.shippingBreakdown) {
+        const ref = String(entry?.purchaseNumber || '').trim();
+        if (!ref) continue;
+        const key = `${entry?.sourceType || 'purchase'}:${ref}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          purchaseNumber: ref,
+          supplierName: entry?.supplierName ? String(entry.supplierName).trim() : supFallback,
+          amount: round2(Math.max(0, Number(entry?.amount || 0))),
+          sourceType: entry?.sourceType === 'procurement' ? 'procurement' : 'purchase',
+        });
+      }
+      if (out.length > 0) return out;
+    }
+    const poNum = po?.purchaseNumber ? String(po.purchaseNumber) : '';
+    if (!poNum) return [];
+    return [
+      {
+        purchaseNumber: poNum,
+        supplierName: supFallback,
+        amount: round2(Math.max(0, Number(po?.additionalExpenses || 0))),
+        sourceType: 'purchase',
+      },
+    ];
+  }
+
   function normalizePurchaseInvoices(
     po: any,
     fallbackSupplierName?: string
@@ -7713,6 +7763,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
 
       const supplierName = s?.supplierName || 'Supplier';
       const normalizedInvoices = normalizePurchaseInvoices(p, supplierName);
+      const normalizedShipping = normalizeShippingBreakdown(p, supplierName);
       return {
         ...p,
         inventoryType: invType,
@@ -7725,6 +7776,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         businessName: s?.businessName || '',
         invoiceFile: normalizedInvoices[0]?.url || p.invoiceFile || null,
         invoiceFiles: normalizedInvoices,
+        shippingBreakdown: normalizedShipping,
         items: poItems,
       };
     });
@@ -7859,6 +7911,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       relatedOrderNumber: z.string().optional().nullable(),
       purchaseDate: z.string().min(4),
       additionalExpenses: z.number().min(0).default(0),
+      shippingBreakdown: z.array(purchaseShippingBreakdownItemSchema).optional(),
       paidAmount: z.number().min(0).default(0),
       paymentStatus: z.enum(['pending', 'partial', 'paid']).default('pending'),
       receiveImmediately: z.boolean().default(true),
@@ -7943,6 +7996,15 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       supp.supplierName
     );
 
+    const createShippingBreakdown: NormalizedShippingEntry[] = [
+      {
+        purchaseNumber,
+        supplierName: supp.supplierName || null,
+        amount: Number(Math.max(0, Number(d.additionalExpenses || 0)).toFixed(2)),
+        sourceType: 'purchase',
+      },
+    ];
+
     await db.models.Purchase.create({
       id,
       purchaseNumber,
@@ -7953,6 +8015,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       subtotal,
       gstAmount,
       additionalExpenses: d.additionalExpenses,
+      shippingBreakdown: createShippingBreakdown,
       totalAmount,
       paidAmount,
       paymentStatus: d.paymentStatus,
@@ -8292,6 +8355,43 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       appendPoInvoices(primaryPo);
       for (const sec of secondaryPos) appendPoInvoices(sec);
     }
+    // Preserve exact per-purchase shipping charges across every merged PO & Non-Surat Procurement (including ₹0)
+    const mergedShippingBreakdown: NormalizedShippingEntry[] = [];
+    const seenShippingKeys = new Set<string>();
+    const appendShippingEntry = (entry: NormalizedShippingEntry) => {
+      const key = `${entry.sourceType}:${entry.purchaseNumber}`;
+      if (seenShippingKeys.has(key)) return;
+      seenShippingKeys.add(key);
+      mergedShippingBreakdown.push({
+        purchaseNumber: entry.purchaseNumber,
+        supplierName: entry.supplierName || null,
+        amount: round2(Math.max(0, Number(entry.amount || 0))),
+        sourceType: entry.sourceType,
+      });
+    };
+    if (!createdFromProcOnly) {
+      const primarySupName = supplierNameMap.get(String(primaryPo.supplierId || '')) || undefined;
+      for (const entry of normalizeShippingBreakdown(primaryPo, primarySupName)) {
+        appendShippingEntry(entry);
+      }
+      for (const sec of secondaryPos) {
+        const secSupName = supplierNameMap.get(String(sec.supplierId || '')) || undefined;
+        for (const entry of normalizeShippingBreakdown(sec, secSupName)) {
+          appendShippingEntry(entry);
+        }
+      }
+    }
+    for (const { pr, ship } of procCosts) {
+      const prSupName =
+        pr.supplierName || (pr.supplierId ? supplierNameMap.get(String(pr.supplierId)) || '' : '') || null;
+      appendShippingEntry({
+        purchaseNumber: String(pr.procurementNumber),
+        supplierName: prSupName,
+        amount: round2(Math.max(0, Number(ship || 0))),
+        sourceType: 'procurement',
+      });
+    }
+
     const resolvedInvoiceFile = mergedInvoiceFiles[0]?.url || null;
     const resolvedTracking =
       primaryPo.tracking ||
@@ -8464,6 +8564,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         subtotal,
         gstAmount,
         additionalExpenses,
+        shippingBreakdown: mergedShippingBreakdown,
         totalAmount,
         paidAmount,
         paymentStatus,
@@ -8486,6 +8587,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
             subtotal,
             gstAmount,
             additionalExpenses,
+            shippingBreakdown: mergedShippingBreakdown,
             totalAmount,
             paidAmount,
             paymentStatus,
@@ -8547,6 +8649,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         mergedItemsCount,
         mergedInvoiceCount: mergedInvoiceFiles.length,
         mergedInvoiceFiles,
+        shippingBreakdown: mergedShippingBreakdown,
         totalAmount,
         paidAmount,
         paymentStatus,
@@ -8684,6 +8787,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       supplierId: z.string().min(1),
       purchaseDate: z.string().min(4),
       additionalExpenses: z.number().min(0).default(0),
+      shippingBreakdown: z.array(purchaseShippingBreakdownItemSchema).optional(),
       paidAmount: z.number().min(0).default(0),
       paymentStatus: z.enum(['pending', 'partial', 'paid']).default('pending'),
       receiveImmediately: z.boolean().optional(),
@@ -8820,6 +8924,26 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
             )
           : normalizePurchaseInvoices(existing, supp.supplierName);
 
+    const updatedShippingBreakdown: NormalizedShippingEntry[] =
+      d.shippingBreakdown !== undefined && d.shippingBreakdown.length > 0
+        ? d.shippingBreakdown.map(entry => ({
+            purchaseNumber: entry.purchaseNumber.trim(),
+            supplierName: entry.supplierName ? entry.supplierName.trim() : supp.supplierName || null,
+            amount: Number(Math.max(0, Number(entry.amount || 0)).toFixed(2)),
+            sourceType: entry.sourceType === 'procurement' ? 'procurement' : 'purchase',
+          }))
+        : Array.isArray((existing as any).shippingBreakdown) &&
+            (existing as any).shippingBreakdown.length > 1
+          ? normalizeShippingBreakdown(existing, supp.supplierName)
+          : [
+              {
+                purchaseNumber: existing.purchaseNumber,
+                supplierName: supp.supplierName || null,
+                amount: Number(Math.max(0, Number(d.additionalExpenses || 0)).toFixed(2)),
+                sourceType: 'purchase',
+              },
+            ];
+
     await db.models.Purchase.updateOne(
       { id: existing.id },
       {
@@ -8828,6 +8952,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
           subtotal: resolvedSubtotal,
           gstAmount: resolvedGstAmount,
           additionalExpenses: d.additionalExpenses,
+          shippingBreakdown: updatedShippingBreakdown,
           totalAmount,
           paidAmount,
           paymentStatus: d.paymentStatus,
