@@ -122,18 +122,13 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigate('/');
-                    setTimeout(() => {
-                      document.getElementById('story')?.scrollIntoView({ behavior: 'smooth' });
-                    }, 120);
-                  }}
-                  className="hover:text-[#dfc471] transition-colors cursor-pointer text-left"
+                <Link
+                  to="/legal-ownership"
+                  onClick={smoothScrollTop}
+                  className="hover:text-[#dfc471] transition-colors"
                 >
                   Ownership &amp; Legal Declaration
-                </button>
+                </Link>
               </li>
               <li>
                 <Link to="/customer-service" onClick={smoothScrollTop} className="hover:text-[#dfc471] transition-colors">
@@ -226,6 +221,14 @@ export default function Footer() {
             <span>Pure Mountain Harvest</span>
             <span>·</span>
             <span>Earthen Shade Cured</span>
+            <span>·</span>
+            <Link
+              to="/legal-ownership"
+              onClick={smoothScrollTop}
+              className="hover:text-[#dfc471] transition-colors underline-offset-4 hover:underline"
+            >
+              Legal Ownership
+            </Link>
             <span>·</span>
             <button
               type="button"

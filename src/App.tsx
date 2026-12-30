@@ -4,6 +4,7 @@ import Navbar from './components/Navbar';
 import CartDrawer from './components/CartDrawer';
 import Footer from './components/Footer';
 import Home from './pages/Home';
+import type { ComboCartAddEntry } from './components/MakhanaComboBuilder';
 import { isSuratCity } from './data/products';
 import { getProductPackOptions } from './utils/priceCalculator';
 import { getAvailablePackCount } from './utils/catalogInventory';
@@ -40,6 +41,7 @@ const Unsubscribe = lazy(() => import('./pages/Unsubscribe'));
 const Account = lazy(() => import('./pages/Account'));
 const OrderTracking = lazy(() => import('./pages/OrderTracking'));
 const CustomerService = lazy(() => import('./pages/CustomerService'));
+const LegalOwnership = lazy(() => import('./pages/LegalOwnership'));
 
 // Route-level code splitting: Admin pages (avoids bundling recharts, exceljs, pdf viewer into storefront)
 const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'));
@@ -481,6 +483,57 @@ function AppRoutes() {
     setCartItems({}, { resetTimestamps: true, clearReason: 'user_cleared' });
   };
 
+  const handleAddComboToCart = (entries: ComboCartAddEntry[], openCartAfter: boolean) => {
+    if (!entries || entries.length === 0) return;
+    setCartItems(prev => {
+      const next = { ...prev };
+      for (const entry of entries) {
+        const requested = Math.max(0, Math.floor(Number(entry.quantity) || 0));
+        if (requested <= 0) continue;
+        let finalQty = Math.max(0, prev[entry.cartKey] || 0) + requested;
+        const prod = products.find(p => p.id === entry.productId);
+        if (prod) {
+          const packs = getProductPackOptions(prod);
+          const pack = entry.variantId ? packs.find(v => v.id === entry.variantId) : null;
+          if (isSuratUser) {
+            const maxStock = pack
+              ? (getAvailablePackCount(prod, pack) ?? 999)
+              : (typeof prod.stock === 'number' ? prod.stock : 999);
+            if (maxStock <= 0) continue;
+            if (finalQty > maxStock) finalQty = maxStock;
+          } else if (user && user.shippingAddress?.city?.trim()) {
+            const ns = prod.nonSuratAvailability;
+            const nsEnabled = ns ? ns.isEnabled !== false : true;
+            const nsMode = ns?.availabilityMode || 'ON_DEMAND';
+            if (!nsEnabled || nsMode === 'UNAVAILABLE') continue;
+            if (nsMode === 'READY_STOCK') {
+              const maxStock = pack
+                ? (getAvailablePackCount(
+                    {
+                      stock: typeof ns?.availableQuantity === 'number' ? ns.availableQuantity : undefined,
+                      inStock: true,
+                      unit: prod.unit,
+                    },
+                    pack
+                  ) ?? 999)
+                : (typeof ns?.availableQuantity === 'number' ? ns.availableQuantity : 999);
+              if (maxStock <= 0) continue;
+              if (finalQty > maxStock) finalQty = maxStock;
+            } else if (ns?.maximumOrderQuantity != null && ns.maximumOrderQuantity > 0) {
+              finalQty = Math.min(finalQty, ns.maximumOrderQuantity);
+            }
+          }
+        }
+        next[entry.cartKey] = finalQty;
+      }
+      return next;
+    });
+    trackAddToCart();
+    if (openCartAfter) {
+      setIsCartOpen(true);
+    }
+  };
+
   const handleReorder = (items: { productId: string; quantity: number; variantId?: string | null }[]) => {
     const newCart: Record<string, number> = {};
     items.forEach(it => {
@@ -577,6 +630,7 @@ function AppRoutes() {
                     <Home
                       onNavigateToRequest={handleRequestPurchase}
                       onNavigateToCatalog={() => navigate('/catalog')}
+                      onAddComboToCart={handleAddComboToCart}
                     />
                   }
                 />
@@ -594,6 +648,7 @@ function AppRoutes() {
                 />
                 <Route path="/custom-order" element={<CustomOrder />} />
                 <Route path="/customer-service" element={<CustomerService />} />
+                <Route path="/legal-ownership" element={<LegalOwnership />} />
                 <Route path="/orders" element={<OrderHistory onReorder={handleReorder} />} />
 
                 {/* Customer Auth & Verification (block login/register while already logged in) */}

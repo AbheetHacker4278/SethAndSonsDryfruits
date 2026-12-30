@@ -4,17 +4,22 @@ import { LifeBuoy, ArrowRight } from 'lucide-react';
 import { motion, useScroll, useSpring } from 'motion/react';
 import HeroVideo from '../components/HeroVideo';
 import ProvenanceParallaxBanner from '../components/ProvenanceParallaxBanner';
+import MakhanaComboBuilder, { type ComboCartAddEntry } from '../components/MakhanaComboBuilder';
 import ParallaxSection from '../components/ParallaxSection';
 import ProductShowcase from '../components/ProductShowcase';
-import BrandStory from '../components/BrandStory';
 import { useAuth } from '../context/AuthContext';
 
 interface HomeProps {
   onNavigateToRequest: (productId?: string) => void;
   onNavigateToCatalog: () => void;
+  onAddComboToCart: (entries: ComboCartAddEntry[], openCartAfter: boolean) => void;
 }
 
-export default function Home({ onNavigateToRequest, onNavigateToCatalog }: HomeProps) {
+export default function Home({
+  onNavigateToRequest,
+  onNavigateToCatalog,
+  onAddComboToCart,
+}: HomeProps) {
   const { products, publicSettings, user } = useAuth();
   const featuredIds = publicSettings?.website?.featuredProductIds;
 
@@ -74,6 +79,13 @@ export default function Home({ onNavigateToRequest, onNavigateToCatalog }: HomeP
 
       <ProvenanceParallaxBanner promos={activePromos} />
 
+      {/* Build Your Own Flavoured Makhana Combo (Between Newly Added & Top Selling) */}
+      <MakhanaComboBuilder
+        products={products}
+        onAddComboToCart={onAddComboToCart}
+        onNavigateToCatalog={onNavigateToCatalog}
+      />
+
       {/* 2. Parallax Depth Feature Showcase with GSAP: Top Selling Product */}
       <ParallaxSection
         onRequestPurchase={(productId) => onNavigateToRequest(productId)}
@@ -86,10 +98,7 @@ export default function Home({ onNavigateToRequest, onNavigateToCatalog }: HomeP
         onViewCatalog={onNavigateToCatalog}
       />
 
-      {/* 4. Legal Ownership Declaration */}
-      <BrandStory />
-
-      {/* 5. Customer Service Desk Callout */}
+      {/* 4. Customer Service Desk Callout */}
       <section className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 border-t border-[var(--rh-border)] bg-[var(--rh-bg-secondary)]">
         <div className="rh-bracket-frame rh-luxury-card max-w-5xl mx-auto rounded-2xl bg-[#150d09] border border-[#dfc471]/35 p-8 sm:p-11 flex flex-col md:flex-row items-center justify-between gap-6 shadow-2xl">
           <div className="space-y-2.5 text-center md:text-left">

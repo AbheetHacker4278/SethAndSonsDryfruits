@@ -16,6 +16,7 @@ import {
   calculateDynamicSellingPrice,
   resolveTierSellingPrice,
 } from '../../shared/catalogSeed.ts';
+import { evaluateMakhanaCombo } from '../../shared/makhanaCombo.ts';
 import { getBusinessSettingsDoc, MongoDatabase, syncInventoryRecord } from '../db/mongo.ts';
 import {
   createAdminNotification,
@@ -158,36 +159,137 @@ export async function hydrateOrder(db: MongoDatabase, orderRow: Record<string, a
   };
 }
 
+function isPlaceholderGuestEmail(email?: string | null): boolean {
+  return typeof email === 'string' && email.trim().toLowerCase().endsWith('@nonlogined.local');
+}
+
+const guestOrderSchema = z.object({
+  orderType: z.enum(['standard', 'custom']).optional().default('standard'),
+  idempotencyKey: z.string().trim().max(128).optional().nullable(),
+  items: z
+    .array(
+      z.object({
+        productId: z.string().min(1),
+        quantity: z.number().positive(),
+        variantId: z.string().trim().optional().nullable(),
+        weightLabel: z.string().trim().optional().nullable(),
+      })
+    )
+    .min(1, 'Please select at least one product'),
+  couponCode: z.string().trim().optional().nullable(),
+  paymentMethod: z.string().trim().min(2).max(80).optional().default('Concierge Invoice / COD'),
+  deliveryAddress: z.object({
+    fullName: z.string().trim().min(2, 'Full name is required (min 2 characters).').max(120),
+    mobileNumber: z.string().trim().min(10, 'Please enter a valid 10-digit mobile number.').max(20),
+    whatsappNumber: z.string().trim().optional().or(z.literal('')),
+    email: z.string().trim().optional().or(z.literal('')),
+    houseFlat: z.string().trim().optional(),
+    streetArea: z.string().trim().optional(),
+    deliveryAddress: z.string().trim().min(5, 'Complete delivery address is required.').max(500),
+    city: z.string().trim().min(2, 'City is required.').max(100),
+    state: z.string().trim().min(2, 'State is required.').max(100),
+    pincode: z.string().trim().regex(/^\d{6}$/, 'Please enter a valid 6-digit pincode.'),
+    country: z.string().trim().optional().default('India'),
+  }),
+  instructions: z.string().trim().max(1000).optional().default(''),
+});
+
 export function createOrdersRouter(db: MongoDatabase, emailService: EmailService) {
   const router = Router();
   const orderRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30, keyPrefix: 'orders' });
+  const guestOrderRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 15, keyPrefix: 'guest-orders' });
 
-  router.use(requireAuth);
-
-  // Place verified order
-  router.post('/', orderRateLimit, requireVerifiedEmail, async (req, res) => {
-    const parsed = createOrderSchema.safeParse(req.body);
-    if (!parsed.success) {
-      console.warn('[ORDERS ROUTE] Order schema validation failed:', parsed.error.issues.map(i => i.message).join('; '));
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid order details' });
-      return;
+  async function resolveOrCreateGuestCustomer(addr: {
+    fullName: string;
+    cleanPhone: string;
+    now: string;
+  }) {
+    let existing = await db.models.Customer.findOne({
+      role: 'customer',
+      isNonLoggedIn: true,
+      phone: addr.cleanPhone,
+    }).lean();
+    if (existing) {
+      return existing;
     }
 
-    const { orderType, items, couponCode, paymentMethod, deliveryAddress, instructions } = parsed.data;
-    const customer = req.user!;
+    const baseEmail = `guest_${addr.cleanPhone}@nonlogined.local`;
+    const emailConflict = await db.models.Customer.findOne({ email: baseEmail }, { id: 1 }).lean();
+    const safeEmail = emailConflict
+      ? `guest_${addr.cleanPhone}_${crypto.randomBytes(3).toString('hex')}@nonlogined.local`
+      : baseEmail;
+
+    try {
+      const created = await db.models.Customer.create({
+        id: `cust_guest_${crypto.randomUUID()}`,
+        name: addr.fullName.trim(),
+        email: safeEmail,
+        phone: addr.cleanPhone,
+        passwordHash: '',
+        emailVerified: false,
+        role: 'customer',
+        isOneTime: false,
+        isNonLoggedIn: true,
+        source: 'guest_checkout',
+        tier: 'Guest Checkout',
+        loyaltyPoints: 0,
+        createdAt: addr.now,
+        updatedAt: addr.now,
+      });
+      return created.toObject ? created.toObject() : created;
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        existing = await db.models.Customer.findOne({
+          role: 'customer',
+          isNonLoggedIn: true,
+          phone: addr.cleanPhone,
+        }).lean();
+        if (existing) return existing;
+      }
+      throw err;
+    }
+  }
+
+  async function handleOrderPlacement(
+    req: Parameters<Parameters<typeof router.post>[1]>[0],
+    res: Parameters<Parameters<typeof router.post>[1]>[1],
+    parsedData: z.infer<typeof createOrderSchema>,
+    options: { isGuest: boolean; authCustomer?: NonNullable<typeof req.user>; guestPhone?: string }
+  ) {
+    const { isGuest, guestPhone } = options;
+    const { orderType, items, couponCode, paymentMethod, deliveryAddress, instructions } = parsedData;
+    let customer: {
+      id: string;
+      name: string;
+      email: string;
+      phone: string;
+    } = isGuest
+      ? {
+          id: `guest_pending_${guestPhone || 'anon'}`,
+          name: String(deliveryAddress?.fullName || '').trim(),
+          email: `guest_${guestPhone || 'anon'}@nonlogined.local`,
+          phone: String(guestPhone || '').trim(),
+        }
+      : {
+          id: options.authCustomer!.id,
+          name: options.authCustomer!.name,
+          email: options.authCustomer!.email,
+          phone: options.authCustomer!.phone || '',
+        };
 
     // DISTRIBUTED DATABASE-ENFORCED ORDER IDEMPOTENCY (PHASE 1.3 TASK 1)
     const headerKey = req.get('idempotency-key') || req.get('x-idempotency-key');
     const idempotencyKey = (typeof headerKey === 'string' && headerKey.trim())
       ? headerKey.trim()
-      : (typeof parsed.data.idempotencyKey === 'string' && parsed.data.idempotencyKey.trim())
-        ? parsed.data.idempotencyKey.trim()
+      : (typeof parsedData.idempotencyKey === 'string' && parsedData.idempotencyKey.trim())
+        ? parsedData.idempotencyKey.trim()
         : null;
+    const idempScopeId = customer.id;
 
     if (idempotencyKey) {
-      const fingerprint = computeOrderFingerprint(customer.id, parsed.data);
+      const fingerprint = computeOrderFingerprint(idempScopeId, parsedData);
       const existingRecord = await db.models.IdempotencyRecord.findOne({
-        customerId: customer.id,
+        customerId: idempScopeId,
         idempotencyKey,
       }).lean();
 
@@ -235,7 +337,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         const newLockUntil = new Date(Date.now() + lockDurationMs).toISOString();
         const acquired = await db.models.IdempotencyRecord.findOneAndUpdate(
           {
-            customerId: customer.id,
+            customerId: idempScopeId,
             idempotencyKey,
             $or: [
               { lockedUntil: { $lte: nowIso } },
@@ -261,17 +363,19 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         }
       } else {
         // Check for legacy orders created before IdempotencyRecord was introduced
-        const legacyOrder = await db.models.Order.findOne({
-          customerId: customer.id,
-          idempotencyKey,
-        }).lean();
-        if (legacyOrder) {
-          res.status(200).json({
-            message: 'Order retrieved (idempotent replay).',
-            order: await hydrateOrder(db, legacyOrder),
-            idempotentReplay: true,
-          });
-          return;
+        if (!isGuest) {
+          const legacyOrder = await db.models.Order.findOne({
+            customerId: idempScopeId,
+            idempotencyKey,
+          }).lean();
+          if (legacyOrder) {
+            res.status(200).json({
+              message: 'Order retrieved (idempotent replay).',
+              order: await hydrateOrder(db, legacyOrder),
+              idempotentReplay: true,
+            });
+            return;
+          }
         }
 
         // Insert new IdempotencyRecord
@@ -279,7 +383,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         try {
           await db.models.IdempotencyRecord.create({
             id: `idemp_${crypto.randomUUID()}`,
-            customerId: customer.id,
+            customerId: idempScopeId,
             idempotencyKey,
             requestFingerprint: fingerprint,
             status: 'processing',
@@ -291,7 +395,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           if (err?.code === 11000 || err?.name === 'MongoServerError') {
             // Concurrent race from another instance
             const raced = await db.models.IdempotencyRecord.findOne({
-              customerId: customer.id,
+              customerId: idempScopeId,
               idempotencyKey,
             }).lean();
             if (raced && raced.requestFingerprint !== fingerprint) {
@@ -326,8 +430,10 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
     try {
       const now = new Date().toISOString();
       // Enforce user's verified saved default address from DB, or use explicit deliveryAddress
-      const savedAddress = (await db.models.CustomerAddress.findOne({ customerId: customer.id, isDefault: true }).lean())
-        || (await db.models.CustomerAddress.findOne({ customerId: customer.id }).sort({ createdAt: -1 }).lean());
+      const savedAddress = isGuest
+        ? null
+        : (await db.models.CustomerAddress.findOne({ customerId: customer.id, isDefault: true }).lean())
+          || (await db.models.CustomerAddress.findOne({ customerId: customer.id }).sort({ createdAt: -1 }).lean());
 
       const hasExplicitAddress = deliveryAddress && typeof deliveryAddress === 'object';
       const addr: Record<string, any> = hasExplicitAddress ? deliveryAddress : (savedAddress || {});
@@ -612,7 +718,54 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         });
       }
 
-      let discountAmount = 0;
+      // Authoritative backend Makhana Combo recalculation (flat ₹10/pack off when >= 3 eligible 100g packs)
+      // Surat: ₹180 -> ₹170 / 100g | Non-Surat: ₹240 -> ₹230 / 100g (strictly derived from server-verified city)
+      const comboEval = evaluateMakhanaCombo(
+        resolvedItems.map((ri, idx) => ({
+          key: String(idx),
+          product: {
+            id: ri.productId,
+            name: ri.productName,
+            category: ri.category,
+            categoryId: ri.categoryId,
+            weightLabel: ri.weightLabel,
+          },
+          weightLabel: ri.weightLabel,
+          quantity: ri.quantity,
+        })),
+        isSurat
+      );
+
+      let comboDiscountAmount = 0;
+      let comboDetails: Record<string, unknown> | null = null;
+      if (comboEval.isComboActive) {
+        comboDiscountAmount = comboEval.discountAmount;
+        let recomputedSubtotal = 0;
+        resolvedItems.forEach((ri, idx) => {
+          if (comboEval.eligibleKeys.has(String(idx))) {
+            ri.unitPrice = comboEval.originalUnitPrice;
+            ri.subtotal = Number((comboEval.originalUnitPrice * ri.quantity).toFixed(2));
+          }
+          recomputedSubtotal += ri.subtotal;
+        });
+        subtotal = Number(recomputedSubtotal.toFixed(2));
+        comboDetails = {
+          type: 'makhana_combo',
+          tier: isSurat ? 'SURAT' : 'NON_SURAT',
+          packCount: comboEval.eligiblePackCount,
+          originalUnitPrice: comboEval.originalUnitPrice,
+          comboUnitPrice: comboEval.comboUnitPrice,
+          discountPerPack: comboEval.discountPerPack,
+          originalTotal: comboEval.originalTotal,
+          discountAmount: comboEval.discountAmount,
+          finalTotal: comboEval.finalTotal,
+          flavours: comboEval.flavours.map(f => ({ flavour: f.flavour, quantity: f.quantity })),
+        };
+      }
+
+      const subtotalAfterCombo = Math.max(0, subtotal - comboDiscountAmount);
+      let couponDiscountAmount = 0;
+      let discountAmount = comboDiscountAmount;
       let appliedCoupon: string | null = null;
       let claimedCouponId: string | null = null;
       const couponReservationId = couponCode ? `cres_${crypto.randomUUID()}` : null;
@@ -685,26 +838,28 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         }
         if (
           coupon.targetCustomerId &&
-          coupon.targetCustomerId !== customer.id &&
-          (!coupon.targetEmail || coupon.targetEmail.toLowerCase() !== customer.email.toLowerCase())
+          (isGuest ||
+            (coupon.targetCustomerId !== customer.id &&
+              (!coupon.targetEmail || coupon.targetEmail.toLowerCase() !== customer.email.toLowerCase())))
         ) {
           res.status(403).json({ error: `Coupon "${cleanCode}" is exclusively reserved for an invited patron account.` });
           return;
         }
-        if (subtotal < coupon.minOrderValue) {
+        if (subtotalAfterCombo < coupon.minOrderValue) {
           res.status(400).json({
             error: `Coupon "${cleanCode}" requires a minimum order of ₹${coupon.minOrderValue}.`,
           });
           return;
         }
-        discountAmount =
+        couponDiscountAmount =
           coupon.discountType === 'percentage'
-            ? Math.round((subtotal * coupon.discountValue) / 100)
+            ? Math.round((subtotalAfterCombo * coupon.discountValue) / 100)
             : Math.round(coupon.discountValue);
-        if (coupon.maxDiscount && discountAmount > coupon.maxDiscount) {
-          discountAmount = Math.round(coupon.maxDiscount);
+        if (coupon.maxDiscount && couponDiscountAmount > coupon.maxDiscount) {
+          couponDiscountAmount = Math.round(coupon.maxDiscount);
         }
-        discountAmount = Math.min(discountAmount, subtotal);
+        couponDiscountAmount = Math.min(couponDiscountAmount, subtotalAfterCombo);
+        discountAmount = comboDiscountAmount + couponDiscountAmount;
         appliedCoupon = coupon.code;
 
         if (!requiresOrderRequest) {
@@ -785,6 +940,21 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
       const orderNumber = generateOrderNumber();
       const paymentStatus = paymentMethod.toLowerCase().includes('cod') ? 'cod' : 'pending';
 
+      // Materialize "Non Logined users" customer record ONLY after all validation passes
+      if (isGuest) {
+        const guestDoc = await resolveOrCreateGuestCustomer({
+          fullName: String(addr.fullName || customer.name).trim(),
+          cleanPhone: String(guestPhone || customer.phone).trim(),
+          now,
+        });
+        customer = {
+          id: String(guestDoc.id),
+          name: String(guestDoc.name || addr.fullName || 'Guest Customer'),
+          email: String(guestDoc.email),
+          phone: String(guestDoc.phone || guestPhone || ''),
+        };
+      }
+
       const addressPayload = {
         fullName: addr.fullName || savedAddress?.fullName || customer.name,
         mobileNumber: addr.mobileNumber || savedAddress?.phone || customer.phone,
@@ -799,11 +969,14 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         country: addr.country || savedAddress?.country || 'India',
       };
 
-      if (!savedAddress) {
+      const existingGuestAddress = isGuest
+        ? await db.models.CustomerAddress.findOne({ customerId: customer.id, isDefault: true }).lean()
+        : savedAddress;
+      if (!existingGuestAddress) {
         await db.models.CustomerAddress.create({
           id: `addr_${crypto.randomUUID()}`,
           customerId: customer.id,
-          label: 'Home',
+          label: isGuest ? 'Guest Delivery' : 'Home',
           fullName: addressPayload.fullName,
           phone: addressPayload.mobileNumber,
           houseFlat: targetHouseFlat,
@@ -866,6 +1039,8 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           })),
           subtotal,
           discountAmount,
+          comboDiscountAmount,
+          comboDetails,
           couponCode: appliedCoupon,
           shippingCharges: shippingCharge,
           taxAmount,
@@ -904,18 +1079,20 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           entityId: requestNumber,
         });
 
-        await emitNonSuratRequestNotification(db, {
-          requestId,
-          requestNumber,
-          customerId: customer.id,
-          customerEmail: customer.email,
-          customerName: customer.name,
-          type: 'non_surat_request_submitted',
-          title: `Order Request #${requestNumber} Received`,
-          message:
-            'Your order request has been received successfully. Our team will verify product availability and confirm your order shortly. You will receive an update once your request has been reviewed.',
-          dedupeKey: `submitted_${requestId}`,
-        });
+        if (!isGuest) {
+          await emitNonSuratRequestNotification(db, {
+            requestId,
+            requestNumber,
+            customerId: customer.id,
+            customerEmail: customer.email,
+            customerName: customer.name,
+            type: 'non_surat_request_submitted',
+            title: `Order Request #${requestNumber} Received`,
+            message:
+              'Your order request has been received successfully. Our team will verify product availability and confirm your order shortly. You will receive an update once your request has been reviewed.',
+            dedupeKey: `submitted_${requestId}`,
+          });
+        }
 
         const savedRequestObj = requestDoc.toObject ? requestDoc.toObject() : requestDoc;
         const requestSnapshot = {
@@ -928,7 +1105,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
 
         if (idempotencyKey) {
           await db.models.IdempotencyRecord.updateOne(
-            { customerId: customer.id, idempotencyKey },
+            { customerId: idempScopeId, idempotencyKey },
             {
               $set: {
                 status: 'completed',
@@ -1180,7 +1357,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
 
         if (idempotencyKey) {
           await db.models.IdempotencyRecord.updateOne(
-            { customerId: customer.id, idempotencyKey },
+            { customerId: idempScopeId, idempotencyKey },
             { $set: { status: 'failed', updatedAt: now } }
           );
         }
@@ -1205,6 +1382,8 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           paymentStatus,
           subtotal,
           discountAmount,
+          comboDiscountAmount,
+          comboDetails,
           couponCode: appliedCoupon,
           idempotencyKey: idempotencyKey || null,
           shippingCharge,
@@ -1216,9 +1395,10 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
           deliveryAddress: addressPayload,
           customerSnapshot: {
             id: customer.id,
-            name: customer.name,
+            name: addressPayload.fullName || customer.name,
             email: customer.email,
-            phone: customer.phone,
+            phone: addressPayload.mobileNumber || customer.phone,
+            isNonLoggedIn: isGuest,
           },
           instructions,
           internalNotes: couponReservationId ? `Coupon Reservation: ${couponReservationId}` : '',
@@ -1378,7 +1558,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         );
         if (idempotencyKey) {
           await db.models.IdempotencyRecord.updateOne(
-            { customerId: customer.id, idempotencyKey },
+            { customerId: idempScopeId, idempotencyKey },
             { $set: { status: 'failed', updatedAt: now } }
           );
         }
@@ -1406,8 +1586,8 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
 
       await createAdminNotification(db, {
         type: 'new_order',
-        title: `New Order #${orderNumber}`,
-        message: `${customer.name} placed a ${orderType} order for ₹${totalAmount.toLocaleString('en-IN')}.`,
+        title: isGuest ? `New Guest Order #${orderNumber}` : `New Order #${orderNumber}`,
+        message: `${addressPayload.fullName || customer.name}${isGuest ? ' (Non Logined user)' : ''} placed a ${orderType} order for ₹${totalAmount.toLocaleString('en-IN')}.`,
         severity: 'info',
         entityType: 'order',
         entityId: orderNumber,
@@ -1418,41 +1598,46 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
         orderId,
         previousStatus: null,
         newStatus: 'placed',
-        updatedBy: customer.name,
-        notes:
-          orderType === 'custom'
+        updatedBy: addressPayload.fullName || customer.name,
+        notes: isGuest
+          ? 'Guest checkout order placed without account (Non Logined user)'
+          : orderType === 'custom'
             ? 'Bespoke custom demand order submitted'
             : 'Order placed via Jammu Heritage Storefront',
         timestamp: now,
       });
 
-      await creditLoyaltyPoints(db, {
-        customerId: customer.id,
-        orderId,
-        orderNumber,
-        amount: totalAmount,
-        reason: `Earned from Order #${orderNumber}`,
-        idempotencyKey: `earn_${orderId}`,
-      });
+      if (!isGuest) {
+        await creditLoyaltyPoints(db, {
+          customerId: customer.id,
+          orderId,
+          orderNumber,
+          amount: totalAmount,
+          reason: `Earned from Order #${orderNumber}`,
+          idempotencyKey: `earn_${orderId}`,
+        });
 
-      await createCustomerNotification(db, {
-        customerId: customer.id,
-        type: 'order_placed',
-        title: `Order #${orderNumber} Received`,
-        message: `Thank you! Your order for ₹${totalAmount.toLocaleString('en-IN')} has been received and is awaiting confirmation.`,
-        relatedOrderId: orderNumber,
-      });
+        await createCustomerNotification(db, {
+          customerId: customer.id,
+          type: 'order_placed',
+          title: `Order #${orderNumber} Received`,
+          message: `Thank you! Your order for ₹${totalAmount.toLocaleString('en-IN')} has been received and is awaiting confirmation.`,
+          relatedOrderId: orderNumber,
+        });
+      }
 
       const savedOrderObj = createdOrder.toObject() as unknown as OrderEmailRecord;
 
-      let emailStatus: Record<string, unknown> = { queued: true };
-      try {
-        emailStatus = await emailService.sendOrderPlacedEmail(savedOrderObj);
-      } catch (err) {
-        emailStatus = {
-          queued: false,
-          warning: err instanceof Error ? err.message : 'Email queued for retry',
-        };
+      let emailStatus: Record<string, unknown> = { queued: false, skipped: isGuest };
+      if (!isGuest && !isPlaceholderGuestEmail(customer.email)) {
+        try {
+          emailStatus = await emailService.sendOrderPlacedEmail(savedOrderObj);
+        } catch (err) {
+          emailStatus = {
+            queued: false,
+            warning: err instanceof Error ? err.message : 'Email queued for retry',
+          };
+        }
       }
 
       try {
@@ -1462,16 +1647,18 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
       }
 
       // Idempotently mark any open active/abandoned cart recovered by this successful order
-      try {
-        await markCartRecoveredForOrder(db, {
-          id: orderId,
-          orderNumber,
-          customerId: customer.id,
-          totalAmount,
-          status: 'placed',
-        });
-      } catch {
-        // Non-fatal recovery tracking hook
+      if (!isGuest) {
+        try {
+          await markCartRecoveredForOrder(db, {
+            id: orderId,
+            orderNumber,
+            customerId: customer.id,
+            totalAmount,
+            status: 'placed',
+          });
+        } catch {
+          // Non-fatal recovery tracking hook
+        }
       }
 
       const responseSnapshot = {
@@ -1482,7 +1669,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
 
       if (idempotencyKey) {
         await db.models.IdempotencyRecord.updateOne(
-          { customerId: customer.id, idempotencyKey },
+          { customerId: idempScopeId, idempotencyKey },
           {
             $set: {
               status: 'completed',
@@ -1499,6 +1686,46 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
     } finally {
       // Idempotency state and operations are tracked durably in database
     }
+  }
+
+  // PUBLIC GUEST CHECKOUT (Non Logined users — mounted BEFORE requireAuth)
+  router.post('/guest', guestOrderRateLimit, async (req, res) => {
+    const parsed = guestOrderSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Please complete all required delivery details.' });
+      return;
+    }
+    const rawDigits = parsed.data.deliveryAddress.mobileNumber.replace(/\D/g, '');
+    const cleanPhone = rawDigits.length > 10 ? rawDigits.slice(-10) : rawDigits;
+    if (cleanPhone.length !== 10) {
+      res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
+      return;
+    }
+    await handleOrderPlacement(
+      req,
+      res,
+      {
+        ...parsed.data,
+        deliveryAddress: {
+          ...parsed.data.deliveryAddress,
+          mobileNumber: cleanPhone,
+        },
+      },
+      { isGuest: true, guestPhone: cleanPhone }
+    );
+  });
+
+  router.use(requireAuth);
+
+  // Place verified order
+  router.post('/', orderRateLimit, requireVerifiedEmail, async (req, res) => {
+    const parsed = createOrderSchema.safeParse(req.body);
+    if (!parsed.success) {
+      console.warn('[ORDERS ROUTE] Order schema validation failed:', parsed.error.issues.map(i => i.message).join('; '));
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid order details' });
+      return;
+    }
+    await handleOrderPlacement(req, res, parsed.data, { isGuest: false, authCustomer: req.user! });
   });
 
   // List authenticated customer's own orders

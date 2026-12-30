@@ -59,7 +59,16 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
     publicSettings?.website?.navbarItems !== undefined
       ? publicSettings.website.navbarItems
       : DEFAULT_NAVBAR_ITEMS;
-  const visibleNavItems = rawNavItems.filter(item => item.visible !== false);
+  const visibleNavItems = rawNavItems.filter(item => {
+    if (item.visible === false) return false;
+    const p = String(item.path || '').trim().toLowerCase();
+    const id = String(item.id || '').trim().toLowerCase();
+    const lbl = String(item.label || '').trim().toLowerCase();
+    if (id === 'story' || p === '/#story' || p === '#story' || lbl.includes('ownership & legal')) {
+      return false;
+    }
+    return true;
+  });
 
   useEffect(() => {
     const handleScroll = () => setIsScrolled(window.scrollY > 40);

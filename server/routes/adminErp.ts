@@ -5152,8 +5152,11 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     const custFilter: Record<string, any> = { role: 'customer' };
     if (customerType === 'registered') {
       custFilter.isOneTime = { $ne: true };
+      custFilter.isNonLoggedIn = { $ne: true };
     } else if (customerType === 'one_time') {
       custFilter.isOneTime = true;
+    } else if (customerType === 'non_logged_in') {
+      custFilter.isNonLoggedIn = true;
     }
 
     const resolveCustomerGoogleCategory = (r: any): 'google_direct' | 'google_linked' | 'email_only' => {
@@ -5229,6 +5232,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
           isActive: r.isActive === undefined ? true : Boolean(r.isActive),
           marketingConsent: Boolean(r.marketingConsent),
           isOneTime: Boolean(r.isOneTime),
+          isNonLoggedIn: Boolean(r.isNonLoggedIn),
           source: String(r.source || 'web'),
           signedUpWithGoogle,
           googleAuthCategory,
@@ -5239,6 +5243,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
               ? 'email_google_linked'
               : googleAuthCategory === 'google_direct'
               ? 'google'
+              : r.isNonLoggedIn
+              ? 'guest_checkout'
               : r.isOneTime
               ? String(r.source || 'manual')
               : 'email',
@@ -5299,8 +5305,9 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     }
 
     const twoDaysAgo = new Date(Date.now() - 48 * 3600_000).toISOString();
-    const registeredCustomers = customers.filter(c => !c.isOneTime);
+    const registeredCustomers = customers.filter(c => !c.isOneTime && !c.isNonLoggedIn);
     const oneTimeCustomersCount = customers.filter(c => Boolean(c.isOneTime)).length;
+    const nonLoggedInCustomersCount = customers.filter(c => Boolean(c.isNonLoggedIn)).length;
     const totalCustomers = registeredCustomers.length;
     let googleDirectCount = 0;
     let googleLinkedCount = 0;
@@ -5381,6 +5388,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     res.json({
       totalCustomers,
       oneTimeCustomersCount,
+      nonLoggedInCustomersCount,
       googleSignupCount,
       googleDirectCount,
       googleLinkedCount,
@@ -5678,11 +5686,25 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
 
     let targetDocs: any[] = [];
     if (segment === 'selected' && customerIds && customerIds.length > 0) {
-      targetDocs = await db.models.Customer.find({ id: { $in: customerIds }, role: 'customer' }).lean();
+      targetDocs = await db.models.Customer.find({
+        id: { $in: customerIds },
+        role: 'customer',
+        isNonLoggedIn: { $ne: true },
+        email: { $not: /@nonlogined\.local$/i },
+      }).lean();
     } else if (segment === 'unverified') {
-      targetDocs = await db.models.Customer.find({ role: 'customer', emailVerified: { $ne: true } }).lean();
+      targetDocs = await db.models.Customer.find({
+        role: 'customer',
+        emailVerified: { $ne: true },
+        isNonLoggedIn: { $ne: true },
+        email: { $not: /@nonlogined\.local$/i },
+      }).lean();
     } else {
-      const allCustomers = await db.models.Customer.find({ role: 'customer' }).lean();
+      const allCustomers = await db.models.Customer.find({
+        role: 'customer',
+        isNonLoggedIn: { $ne: true },
+        email: { $not: /@nonlogined\.local$/i },
+      }).lean();
       if (segment === 'all') {
         targetDocs = allCustomers;
       } else {
@@ -5962,6 +5984,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         : db.models.Customer.find({
             role: 'customer',
             isOneTime: { $ne: true },
+            isNonLoggedIn: { $ne: true },
             isActive: { $ne: false },
           }).lean(),
       db.models.Order.find({ status: { $ne: 'cancelled' } }, { customerId: 1, _id: 0 }).lean(),
@@ -6141,7 +6164,11 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
               ? 'Email + Google Connected'
               : 'Google Sign-Up';
           }
-          return c.isOneTime ? `Manual (${String(c.source || 'Direct')})` : 'Email Only';
+          return c.isNonLoggedIn
+            ? 'Non Logined User (Guest Checkout)'
+            : c.isOneTime
+            ? `Manual (${String(c.source || 'Direct')})`
+            : 'Email Only';
         })(),
         isActive: c.isActive !== false ? 'Active' : 'Inactive',
         totalOrders: s.orders,
@@ -6319,6 +6346,7 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         loyaltyPoints: cust.loyaltyPoints,
         marketingConsent: Boolean(cust.marketingConsent),
         isOneTime: Boolean(cust.isOneTime),
+        isNonLoggedIn: Boolean((cust as any).isNonLoggedIn),
         signedUpWithGoogle: Boolean(
           (cust.googleId && String(cust.googleId).trim()) || String(cust.source || '').toLowerCase() === 'google'
         ),

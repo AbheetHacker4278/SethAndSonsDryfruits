@@ -52,14 +52,6 @@ export const DEFAULT_NAVBAR_ITEMS: NavbarItemConfig[] = [
     icon: 'gift',
   },
   {
-    id: 'story',
-    label: 'Ownership & Legal Declaration',
-    path: '/#story',
-    visible: true,
-    openInNewTab: false,
-    icon: 'shield',
-  },
-  {
     id: 'orders',
     label: 'Orders',
     path: '/orders',

@@ -17,6 +17,7 @@ import {
   getProductPackOptions,
   parseWeightGrams,
 } from '../utils/priceCalculator';
+import { evaluateMakhanaCombo } from '../../shared/makhanaCombo';
 import { getAvailablePackCount } from '../utils/catalogInventory';
 import { generateWhatsAppUrl } from '../utils/whatsapp';
 import { useAuth } from '../context/AuthContext';
@@ -236,10 +237,10 @@ export default function CartDrawer({
   const effectiveShippingCity = (customer.city || user?.shippingAddress?.city || '').trim();
   const hasEffectiveCity = Boolean(effectiveShippingCity);
   const isSurat = isSuratCity(effectiveShippingCity);
-  const isSuratCustomer = Boolean(user && hasEffectiveCity && isSurat);
+  const isSuratCustomer = Boolean(hasEffectiveCity && isSurat);
 
-  // Active items in the cart
-  const activeOrderItems = useMemo(() => {
+  // Active items in the cart (base pricing before combo evaluation)
+  const rawOrderItems = useMemo(() => {
     return Object.entries(cartItems)
       .filter(([, qty]) => qty > 0)
       .map(([cartKey, quantity]) => {
@@ -283,10 +284,49 @@ export default function CartDrawer({
           isMaxReached,
           isNonSuratUnavailable,
           isNonSuratOnDemand,
+          isMakhanaComboItem: false,
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
   }, [cartItems, products, packOptionsByProduct, hasEffectiveCity, isSuratCustomer]);
+
+  // Location-aware Makhana Combo calculation (mirrors authoritative backend logic exactly)
+  // Surat => ₹180 -> ₹170 | Non-Surat => ₹240 -> ₹230 | Before city entered => preview ₹180 -> ₹170
+  const comboIsSurat = hasEffectiveCity ? isSuratCustomer : true;
+  const comboEval = useMemo(
+    () =>
+      evaluateMakhanaCombo(
+        rawOrderItems.map(it => ({
+          key: it.cartKey,
+          product: {
+            id: it.product.id,
+            name: it.product.name,
+            subtitle: it.product.subtitle,
+            category: it.product.category,
+            categoryId: (it.product as any).categoryId || it.product.category,
+            weightLabel: it.product.weightLabel,
+          },
+          weightLabel: it.weightLabel,
+          quantity: it.quantity,
+        })),
+        comboIsSurat
+      ),
+    [rawOrderItems, comboIsSurat]
+  );
+
+  const activeOrderItems = useMemo(() => {
+    if (!comboEval.isComboActive) return rawOrderItems;
+    return rawOrderItems.map(it => {
+      if (!comboEval.eligibleKeys.has(it.cartKey)) return it;
+      const unitPrice = comboEval.originalUnitPrice;
+      return {
+        ...it,
+        unitPrice,
+        subtotal: Math.round(unitPrice * it.quantity),
+        isMakhanaComboItem: true,
+      };
+    });
+  }, [rawOrderItems, comboEval]);
 
   const isNonSuratRequestCart = !isSuratCustomer && activeOrderItems.some(it => it.isNonSuratOnDemand);
   const hasUnavailableNonSuratItem = !isSuratCustomer && activeOrderItems.some(it => it.isNonSuratUnavailable);
@@ -306,7 +346,12 @@ export default function CartDrawer({
   const gstRatePct = typeof bizRules?.defaultGstRate === 'number' ? bizRules.defaultGstRate : 0;
 
   const subtotal = activeOrderItems.reduce((sum, it) => sum + it.subtotal, 0);
-  const discountAmount = appliedCoupon ? Math.min(appliedCoupon.discountAmount, subtotal) : 0;
+  const comboDiscountAmount = comboEval.isComboActive ? comboEval.discountAmount : 0;
+  const subtotalAfterCombo = Math.max(0, subtotal - comboDiscountAmount);
+  const couponDiscountAmount = appliedCoupon
+    ? Math.min(appliedCoupon.discountAmount, subtotalAfterCombo)
+    : 0;
+  const discountAmount = comboDiscountAmount + couponDiscountAmount;
   const netAfterDiscount = Math.max(0, subtotal - discountAmount);
   const hasSavedAddress = Boolean(
     (customer.city && customer.pincode) ||
@@ -352,7 +397,7 @@ export default function CartDrawer({
         discountAmount: number;
       }>('/api/coupons/validate', {
         method: 'POST',
-        body: { code: couponCode.trim(), subtotal },
+        body: { code: couponCode.trim(), subtotal: subtotalAfterCombo },
       });
       setAppliedCoupon({
         code: res.coupon.code,
@@ -377,6 +422,116 @@ export default function CartDrawer({
       setResendVerificationMsg(res.message);
     } catch (err) {
       setResendVerificationMsg(err instanceof ApiError ? err.message : 'Unable to resend link.');
+    }
+  };
+
+  const isGuestPlaceholderEmail = (email?: string | null) =>
+    typeof email === 'string' && email.trim().toLowerCase().endsWith('@nonlogined.local');
+
+  const handlePlaceGuestOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCheckoutError('');
+
+    if (activeOrderItems.length === 0) {
+      setCheckoutError('Please select at least one product.');
+      return;
+    }
+
+    const fullName = customer.fullName.trim();
+    const rawDigits = customer.mobileNumber.replace(/\D/g, '');
+    const cleanPhone = rawDigits.length > 10 ? rawDigits.slice(-10) : rawDigits;
+    const deliveryAddress = customer.deliveryAddress.trim();
+    const city = customer.city.trim();
+    const state = customer.state.trim();
+    const pincode = customer.pincode.trim();
+
+    if (fullName.length < 2) {
+      setCheckoutError('Please enter your full name.');
+      return;
+    }
+    if (cleanPhone.length !== 10) {
+      setCheckoutError('Please enter a valid 10-digit phone number.');
+      return;
+    }
+    if (deliveryAddress.length < 5) {
+      setCheckoutError('Please enter your complete delivery address.');
+      return;
+    }
+    if (state.length < 2) {
+      setCheckoutError('Please enter your state.');
+      return;
+    }
+    if (city.length < 2) {
+      setCheckoutError('Please enter your city.');
+      return;
+    }
+    if (!/^\d{6}$/.test(pincode)) {
+      setCheckoutError('Please enter a valid 6-digit pincode.');
+      return;
+    }
+    if (hasUnavailableNonSuratItem) {
+      setCheckoutError('One or more products in your bag are unavailable for delivery outside Surat. Please remove them to proceed.');
+      return;
+    }
+
+    setSubmittingOrder(true);
+    try {
+      const res = await apiRequest<{
+        order?: PersistedOrder;
+        isOrderRequest?: boolean;
+        request?: NonSuratOrderRequest;
+        message?: string;
+      }>('/api/orders/guest', {
+        method: 'POST',
+        body: {
+          orderType: 'standard',
+          items: activeOrderItems.map(it => ({
+            productId: it.product.id,
+            quantity: it.quantity,
+            variantId: it.variantId || undefined,
+            weightLabel: it.weightLabel || undefined,
+          })),
+          couponCode: appliedCoupon?.code || null,
+          paymentMethod,
+          deliveryAddress: {
+            fullName,
+            mobileNumber: cleanPhone,
+            deliveryAddress,
+            city,
+            state,
+            pincode,
+            country: 'India',
+          },
+          instructions: (customer.instructions || '').trim(),
+        },
+      });
+
+      try {
+        confetti({
+          particleCount: 65,
+          spread: 70,
+          origin: { y: 0.6 },
+          colors: ['#dfc471', '#d4af37', '#f9f6f2', '#b99225'],
+        });
+      } catch { }
+
+      if (res.isOrderRequest && res.request) {
+        trackOrderPlaced();
+        setSubmittedRequest({
+          request: res.request,
+          message:
+            res.message ||
+            'Your order request has been received successfully. Our team will verify product availability and confirm your order shortly.',
+        });
+      } else if (res.order) {
+        trackOrderPlaced();
+        setSubmittedOrder(res.order);
+      }
+      onClearCart();
+    } catch (err) {
+      setCheckoutError(err instanceof ApiError ? err.message : 'Unable to book order. Please try again.');
+    } finally {
+      setSubmittingOrder(false);
     }
   };
 
@@ -580,6 +735,11 @@ export default function CartDrawer({
                                 {item.weightLabel} Pack
                               </span>
                             )}
+                            {item.isMakhanaComboItem && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-950/90 text-emerald-300 border border-emerald-500/35 text-[10px] font-semibold">
+                                Combo -₹{comboEval.discountPerPack}
+                              </span>
+                            )}
                             <span>
                               {item.quantity} × {formatINR(item.unitPrice)}
                             </span>
@@ -691,10 +851,18 @@ export default function CartDrawer({
                 <span className="text-[#d5c4b4]/80">Product Subtotal</span>
                 <span className="font-medium text-[#f9f6f2]">{formatINR(subtotal)}</span>
               </div>
-              {discountAmount > 0 && (
+              {comboDiscountAmount > 0 && (
+                <div className="flex justify-between items-center text-emerald-300 font-semibold">
+                  <span>
+                    Makhana Combo ({comboEval.eligiblePackCount} × ₹{comboEval.discountPerPack} off)
+                  </span>
+                  <span>-{formatINR(comboDiscountAmount)}</span>
+                </div>
+              )}
+              {couponDiscountAmount > 0 && (
                 <div className="flex justify-between items-center text-emerald-300">
-                  <span>Discount ({appliedCoupon?.code})</span>
-                  <span>-{formatINR(discountAmount)}</span>
+                  <span>Coupon Discount ({appliedCoupon?.code})</span>
+                  <span>-{formatINR(couponDiscountAmount)}</span>
                 </div>
               )}
               <div className="flex justify-between items-center">
@@ -735,33 +903,208 @@ export default function CartDrawer({
                 <span>Total Order Amount</span>
                 <span>{formatINR(finalTotal)}</span>
               </div>
+              {comboDiscountAmount > 0 && (
+                <div className="text-[11px] font-semibold text-emerald-300 pt-1">
+                  You save {formatINR(comboDiscountAmount)} on your Makhana combo
+                  {hasEffectiveCity
+                    ? ` (${isSuratCustomer ? 'Surat' : effectiveShippingCity} pricing applied automatically)`
+                    : ''}!
+                </div>
+              )}
             </div>
 
-            {/* Auth / Email Verification Gate */}
+            {/* Auth / Guest Checkout / Email Verification Gate */}
             {!user ? (
-              <div className="p-5 rounded-2xl bg-amber-950/50 border border-amber-500/40 space-y-3 text-xs">
-                <div className="flex items-center gap-2 font-semibold text-amber-200">
-                  <Lock className="w-4 h-4" />
-                  <span>Sign In Required to Complete Checkout</span>
-                </div>
-                <p className="text-[#ede4dc]/85">
-                  Please sign in or register with a verified email so you receive order confirmation, AWB shipment tracking, and delivery updates.
-                </p>
-                <div className="flex gap-2">
-                  <Link
-                    to="/login"
-                    onClick={onClose}
-                    className="flex-1 py-2.5 rounded-full text-center font-semibold bg-[#dfc471] text-[#0d0805]"
+              <div className="space-y-4 pt-2 border-t border-[#38281d]">
+                <form data-clarity-mask="true" onSubmit={handlePlaceGuestOrder} className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs uppercase tracking-wider text-[#dfc471] font-semibold block">
+                      Order Without Account (Guest Checkout)
+                    </span>
+                    {hasEffectiveCity && (
+                      <span className="text-[10px] text-emerald-400/90 font-medium">
+                        {isSuratCustomer ? 'Surat pricing active' : `Non-Surat pricing (${effectiveShippingCity})`}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#d5c4b4]/80 leading-relaxed">
+                    No account needed — enter your delivery details below to book your order directly.
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label htmlFor="guest-full-name" className="text-[10px] uppercase tracking-wider text-[#d5c4b4]/80 block mb-1">
+                        Full Name *
+                      </label>
+                      <input
+                        id="guest-full-name"
+                        type="text"
+                        required
+                        value={customer.fullName}
+                        onChange={e => setCustomer({ ...customer, fullName: e.target.value })}
+                        placeholder="Your full name"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#1c120c] border border-[#38281d] text-xs text-[#f9f6f2] focus:outline-none focus:border-[#dfc471]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="guest-phone" className="text-[10px] uppercase tracking-wider text-[#d5c4b4]/80 block mb-1">
+                        Phone Number *
+                      </label>
+                      <input
+                        id="guest-phone"
+                        type="tel"
+                        required
+                        inputMode="numeric"
+                        maxLength={14}
+                        value={customer.mobileNumber}
+                        onChange={e => setCustomer({ ...customer, mobileNumber: e.target.value })}
+                        placeholder="10-digit mobile number"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#1c120c] border border-[#38281d] text-xs text-[#f9f6f2] focus:outline-none focus:border-[#dfc471]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="guest-address" className="text-[10px] uppercase tracking-wider text-[#d5c4b4]/80 block mb-1">
+                      Delivery Address *
+                    </label>
+                    <textarea
+                      id="guest-address"
+                      rows={2}
+                      required
+                      value={customer.deliveryAddress}
+                      onChange={e => setCustomer({ ...customer, deliveryAddress: e.target.value })}
+                      placeholder="House/Flat No., Street, Landmark, Area"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#1c120c] border border-[#38281d] text-xs text-[#f9f6f2] focus:outline-none focus:border-[#dfc471]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label htmlFor="guest-state" className="text-[10px] uppercase tracking-wider text-[#d5c4b4]/80 block mb-1">
+                        State *
+                      </label>
+                      <input
+                        id="guest-state"
+                        type="text"
+                        required
+                        value={customer.state}
+                        onChange={e => setCustomer({ ...customer, state: e.target.value })}
+                        placeholder="e.g. Gujarat"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#1c120c] border border-[#38281d] text-xs text-[#f9f6f2] focus:outline-none focus:border-[#dfc471]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="guest-city" className="text-[10px] uppercase tracking-wider text-[#d5c4b4]/80 block mb-1">
+                        City *
+                      </label>
+                      <input
+                        id="guest-city"
+                        type="text"
+                        required
+                        value={customer.city}
+                        onChange={e => setCustomer({ ...customer, city: e.target.value })}
+                        placeholder="e.g. Surat"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#1c120c] border border-[#38281d] text-xs text-[#f9f6f2] focus:outline-none focus:border-[#dfc471]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="guest-pincode" className="text-[10px] uppercase tracking-wider text-[#d5c4b4]/80 block mb-1">
+                        Pincode *
+                      </label>
+                      <input
+                        id="guest-pincode"
+                        type="text"
+                        required
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={customer.pincode}
+                        onChange={e => setCustomer({ ...customer, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                        placeholder="6-digit PIN"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#1c120c] border border-[#38281d] text-xs text-[#f9f6f2] font-mono focus:outline-none focus:border-[#dfc471]"
+                      />
+                    </div>
+                  </div>
+
+                  <select
+                    aria-label="Payment method"
+                    value={paymentMethod}
+                    onChange={e => setPaymentMethod(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#1c120c] border border-[#38281d] text-xs text-[#f9f6f2]"
                   >
-                    Sign In
-                  </Link>
-                  <Link
-                    to="/register"
-                    onClick={onClose}
-                    className="flex-1 py-2.5 rounded-full text-center font-semibold bg-[#251a13] text-[#ede4dc] border border-[#38281d]"
+                    <option value="Concierge Invoice / COD">Cash on Delivery / Concierge Invoice</option>
+                    <option value="UPI / Bank Transfer on Confirmation">
+                      UPI / Bank Transfer upon Order Confirmation
+                    </option>
+                  </select>
+
+                  <input
+                    type="text"
+                    aria-label="Optional packing notes"
+                    value={customer.instructions}
+                    onChange={e => setCustomer({ ...customer, instructions: e.target.value })}
+                    placeholder="Optional packing notes (e.g. Vacuum tin seal)"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#1c120c] border border-[#38281d] text-xs text-[#f9f6f2]"
+                  />
+
+                  {isNonSuratRequestCart && (
+                    <div className="p-3.5 rounded-2xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200 space-y-1">
+                      <div className="font-semibold text-[#dfc471]">
+                        Non-Surat On-Demand Order Request
+                      </div>
+                      <p className="text-[#ede4dc]/85 leading-relaxed">
+                        These items are fulfilled on demand outside Surat. No payment is taken now — our team will call/WhatsApp to confirm availability first.
+                      </p>
+                    </div>
+                  )}
+
+                  {checkoutError && (
+                    <div
+                      role="alert"
+                      className="p-3 text-xs text-red-300 bg-red-950/60 border border-red-500/40 rounded-xl"
+                    >
+                      {checkoutError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={activeOrderItems.length === 0 || submittingOrder || hasUnavailableNonSuratItem}
+                    className="w-full py-3.5 rounded-full text-xs font-semibold tracking-wider uppercase bg-gradient-to-r from-[#b99225] via-[#dfc471] to-[#b99225] text-[#0d0805] disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
                   >
-                    Register
-                  </Link>
+                    <Send className="w-4 h-4" />
+                    <span>
+                      {submittingOrder
+                        ? (isNonSuratRequestCart ? 'Submitting Order Request...' : 'Booking Order...')
+                        : hasUnavailableNonSuratItem
+                          ? 'Remove Unavailable Items to Proceed'
+                        : isNonSuratRequestCart
+                          ? `Submit Guest Order Request (${formatINR(finalTotal)})`
+                          : `Book Order Without Account (${formatINR(finalTotal)})`}
+                    </span>
+                  </button>
+                </form>
+
+                <div className="p-3.5 rounded-2xl bg-[#1c120c] border border-[#38281d] space-y-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[#d5c4b4]/85">Already have an account or want loyalty points?</span>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        to="/login"
+                        onClick={onClose}
+                        className="px-3 py-1 rounded-full font-semibold bg-[#251a13] text-[#dfc471] border border-[#dfc471]/40 hover:bg-[#dfc471] hover:text-[#0d0805] transition"
+                      >
+                        Sign In
+                      </Link>
+                      <Link
+                        to="/register"
+                        onClick={onClose}
+                        className="px-3 py-1 rounded-full font-semibold bg-[#251a13] text-[#ede4dc] border border-[#38281d] hover:border-[#dfc471]/40 transition"
+                      >
+                        Register
+                      </Link>
+                    </div>
+                  </div>
                 </div>
               </div>
             ) : !user.emailVerified ? (
@@ -976,17 +1319,19 @@ export default function CartDrawer({
             </div>
 
             <div className="space-y-2.5">
-              <Link
-                to="/orders"
-                onClick={() => {
-                  setSubmittedRequest(null);
-                  onClose();
-                }}
-                className="w-full py-3.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#064e3b] text-[#dfc471] border border-[#dfc471]/40 flex items-center justify-center gap-2"
-              >
-                <Truck className="w-4 h-4" />
-                <span>Track Order Request Status</span>
-              </Link>
+              {user && (
+                <Link
+                  to="/orders"
+                  onClick={() => {
+                    setSubmittedRequest(null);
+                    onClose();
+                  }}
+                  className="w-full py-3.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#064e3b] text-[#dfc471] border border-[#dfc471]/40 flex items-center justify-center gap-2"
+                >
+                  <Truck className="w-4 h-4" />
+                  <span>Track Order Request Status</span>
+                </Link>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1018,9 +1363,15 @@ export default function CartDrawer({
               <h2 id="order-confirm-title" className="font-serif text-3xl text-[#f9f6f2] mt-1">
                 Order Placed Successfully
               </h2>
-              <p className="text-xs text-emerald-300 mt-1">
-                Confirmation email sent to {submittedOrder.customerObj.email}.
-              </p>
+              {isGuestPlaceholderEmail(submittedOrder.customerObj.email) ? (
+                <p className="text-xs text-emerald-300 mt-1">
+                  Our team will reach out on {submittedOrder.deliveryAddressObj.mobileNumber || submittedOrder.customerObj.phone} to confirm dispatch.
+                </p>
+              ) : (
+                <p className="text-xs text-emerald-300 mt-1">
+                  Confirmation email sent to {submittedOrder.customerObj.email}.
+                </p>
+              )}
             </div>
 
             <div className="py-4 border-y border-[#38281d] space-y-2 text-xs">
@@ -1045,17 +1396,19 @@ export default function CartDrawer({
             </div>
 
             <div className="space-y-2.5">
-              <Link
-                to={`/account/orders/${submittedOrder.orderNumber}`}
-                onClick={() => {
-                  setSubmittedOrder(null);
-                  onClose();
-                }}
-                className="w-full py-3.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#064e3b] text-[#dfc471] border border-[#dfc471]/40 flex items-center justify-center gap-2"
-              >
-                <Truck className="w-4 h-4" />
-                <span>Track My Order</span>
-              </Link>
+              {user && (
+                <Link
+                  to={`/account/orders/${submittedOrder.orderNumber}`}
+                  onClick={() => {
+                    setSubmittedOrder(null);
+                    onClose();
+                  }}
+                  className="w-full py-3.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-[#064e3b] text-[#dfc471] border border-[#dfc471]/40 flex items-center justify-center gap-2"
+                >
+                  <Truck className="w-4 h-4" />
+                  <span>Track My Order</span>
+                </Link>
+              )}
 
               <a
                 href={generateWhatsAppUrl({
