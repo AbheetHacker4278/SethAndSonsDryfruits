@@ -148,7 +148,7 @@ export default function MakhanaComboBuilder({
 
   const hasVerifiedCity = Boolean(user && shippingCity.trim());
   // Mirror existing backend/AuthContext pricing rules:
-  // Registered Surat => ₹180 -> ₹170 | Registered Non-Surat => ₹240 -> ₹230 | Guest preview => ₹180 -> ₹170
+  // Registered Surat => ₹195 -> ₹185 | Registered Non-Surat => ₹240 -> ₹230 | Guest preview => ₹195 -> ₹185
   const effectiveIsSurat = hasVerifiedCity ? isSurat : true;
 
   const eligibleEntries = useMemo(() => getEligibleMakhanaProducts(products), [products]);

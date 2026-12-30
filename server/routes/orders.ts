@@ -719,7 +719,7 @@ export function createOrdersRouter(db: MongoDatabase, emailService: EmailService
       }
 
       // Authoritative backend Makhana Combo recalculation (flat ₹10/pack off when >= 3 eligible 100g packs)
-      // Surat: ₹180 -> ₹170 / 100g | Non-Surat: ₹240 -> ₹230 / 100g (strictly derived from server-verified city)
+      // Surat: ₹195 -> ₹185 / 100g | Non-Surat: ₹240 -> ₹230 / 100g (strictly derived from server-verified city)
       const comboEval = evaluateMakhanaCombo(
         resolvedItems.map((ri, idx) => ({
           key: String(idx),

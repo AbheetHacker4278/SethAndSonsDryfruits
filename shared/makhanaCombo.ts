@@ -5,7 +5,7 @@ export type MakhanaComboSize = (typeof MAKHANA_COMBO_SIZES)[number];
 
 export const MAKHANA_COMBO_MIN_PACKS = 3;
 export const MAKHANA_COMBO_DISCOUNT_PER_PACK = 10;
-export const MAKHANA_COMBO_SURAT_UNIT_PRICE = 180;
+export const MAKHANA_COMBO_SURAT_UNIT_PRICE = 195;
 export const MAKHANA_COMBO_NON_SURAT_UNIT_PRICE = 240;
 
 export interface MakhanaFlavourSpec {

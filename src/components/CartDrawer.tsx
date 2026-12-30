@@ -291,7 +291,7 @@ export default function CartDrawer({
   }, [cartItems, products, packOptionsByProduct, hasEffectiveCity, isSuratCustomer]);
 
   // Location-aware Makhana Combo calculation (mirrors authoritative backend logic exactly)
-  // Surat => ₹180 -> ₹170 | Non-Surat => ₹240 -> ₹230 | Before city entered => preview ₹180 -> ₹170
+  // Surat => ₹195 -> ₹185 | Non-Surat => ₹240 -> ₹230 | Before city entered => preview ₹195 -> ₹185
   const comboIsSurat = hasEffectiveCity ? isSuratCustomer : true;
   const comboEval = useMemo(
     () =>
