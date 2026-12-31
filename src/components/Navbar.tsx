@@ -188,7 +188,7 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           aria-label="Seth And Sons Dryfruits Homepage"
-          className="flex items-center gap-2 group min-w-0 shrink"
+          className="rh-nav-focus-pill flex items-center gap-2 group min-w-0 shrink px-1.5 py-0.5"
         >
           <div className="flex flex-col items-center justify-center text-center min-w-0">
             {/* Royal Lotus Emblem (topped with mini plush Santa hat in Christmas Theme) */}
@@ -240,7 +240,7 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
         </Link>
 
         {/* Desktop Navigation Links */}
-        <nav className="hidden lg:flex items-center gap-3 xl:gap-5 2xl:gap-7 text-xs xl:text-sm font-medium tracking-wide">
+        <nav className="hidden lg:flex items-center gap-1.5 xl:gap-2.5 2xl:gap-3.5 text-xs xl:text-sm font-medium tracking-wide">
           {visibleNavItems.map((item, idx) => {
             const isStory = item.path === '/#story' || item.path === '#story';
             const isExternal =
@@ -256,7 +256,7 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
                   key={item.id}
                   type="button"
                   onClick={handleStoryClick}
-                  className="cursor-pointer whitespace-nowrap text-[#d5c4b4]/90 hover:text-[#dfc471] transition-colors"
+                  className={`rh-nav-link ${isChristmasTheme ? 'rh-nav-link-xmas' : ''}`}
                 >
                   {item.label}
                 </button>
@@ -270,7 +270,7 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
                   href={item.path}
                   target={item.openInNewTab ? '_blank' : undefined}
                   rel={item.openInNewTab ? 'noopener noreferrer' : undefined}
-                  className="whitespace-nowrap transition-colors text-[#d5c4b4]/90 hover:text-[#dfc471]"
+                  className={`rh-nav-link ${isChristmasTheme ? 'rh-nav-link-xmas' : ''}`}
                 >
                   {item.label}
                 </a>
@@ -279,7 +279,7 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
 
             const isActive = location.pathname === item.path;
             return (
-              <div key={item.id} className="flex items-center gap-3 xl:gap-5 2xl:gap-7">
+              <div key={item.id} className="flex items-center gap-1.5 xl:gap-2.5 2xl:gap-3.5">
                 {showDivider && (
                   <span
                     aria-hidden="true"
@@ -288,24 +288,17 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
                 )}
                 <Link
                   to={item.path}
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                  className={`relative whitespace-nowrap transition-colors flex items-center gap-1.5 ${
-                    isChristmasTheme
-                      ? isActive
-                        ? isDark
-                          ? 'text-[#F07D7D] font-semibold after:content-[""] after:absolute after:left-0 after:right-0 after:-bottom-1.5 after:h-[2px] after:rounded-full after:bg-[#E05359]'
-                          : 'rh-xmas-nav-active text-[#B4232C] font-semibold after:content-[""] after:absolute after:left-0 after:right-0 after:-bottom-1.5 after:h-[2px] after:rounded-full after:bg-[#B4232C]'
-                        : isDark
-                        ? 'text-[#EAE2D3] hover:text-[#F07D7D]'
-                        : 'text-[#25231E] hover:text-[#B4232C]'
-                      : isActive
-                      ? 'text-[#dfc471] font-semibold'
-                      : item.path === '/'
-                      ? 'text-[#ede4dc] hover:text-[#dfc471]'
-                      : 'text-[#d5c4b4]/90 hover:text-[#dfc471]'
+                  className={`rh-nav-link ${isChristmasTheme ? 'rh-nav-link-xmas' : ''} ${
+                    isActive
+                      ? isChristmasTheme && !isDark
+                        ? 'rh-nav-link-active rh-xmas-nav-active'
+                        : 'rh-nav-link-active'
+                      : ''
                   }`}
                 >
-                  {item.icon === 'clock' && <Clock className="w-3.5 h-3.5" />}
+                  {item.icon === 'clock' && <Clock className="w-3.5 h-3.5 shrink-0" />}
                   <span>{item.label}</span>
                 </Link>
               </div>
@@ -513,7 +506,7 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
                   type="button"
                   onClick={handleStoryClick}
                   style={{ animationDelay: delayMs }}
-                  className="rh-nav-enter w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl bg-[#180f0a]/90 border border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc] text-sm sm:text-base font-normal text-left tracking-wide transition-all shadow-sm cursor-pointer"
+                  className="rh-nav-enter rh-nav-focus-pill w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl bg-[#180f0a]/90 border border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc] text-sm sm:text-base font-normal text-left tracking-wide shadow-sm cursor-pointer"
                 >
                   {renderMobileNavIcon(item.icon)}
                   <span>{item.label}</span>
@@ -530,7 +523,7 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
                   rel={item.openInNewTab ? 'noopener noreferrer' : undefined}
                   onClick={() => setIsMobileMenuOpen(false)}
                   style={{ animationDelay: delayMs }}
-                  className="rh-nav-enter w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl border transition-all shadow-sm bg-[#180f0a]/90 border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc]"
+                  className="rh-nav-enter rh-nav-focus-pill w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl border shadow-sm bg-[#180f0a]/90 border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc]"
                 >
                   {renderMobileNavIcon(item.icon)}
                   <span className="text-sm sm:text-base font-normal tracking-wide">{item.label}</span>
@@ -542,14 +535,15 @@ export default function Navbar({ selectedCount, onOpenCart }: NavbarProps) {
               <Link
                 key={item.id}
                 to={item.path}
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => {
                   setIsMobileMenuOpen(false);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 style={{ animationDelay: delayMs }}
-                className={`rh-nav-enter w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl border transition-all shadow-sm ${
+                className={`rh-nav-enter rh-nav-focus-pill w-full flex items-center gap-3.5 py-3.5 px-4 rounded-2xl border shadow-sm ${
                   isActive
-                    ? 'bg-[#221610] border-[#dfc471] text-[#dfc471]'
+                    ? 'rh-nav-mobile-active bg-[#221610] border-[#dfc471] text-[#dfc471]'
                     : 'bg-[#180f0a]/90 border-[#38261a] hover:border-[#dfc471]/50 hover:bg-[#221610] text-[#ede4dc]'
                 }`}
               >
