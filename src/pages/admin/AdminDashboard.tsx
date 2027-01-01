@@ -472,6 +472,11 @@ export default function AdminDashboard() {
                 <div className="text-xs text-white/80 mt-0.5 tabular-nums">
                   {rev?.selectedOrdersCount ?? 0} cumulative active orders
                 </div>
+                {Number(rev?.selectedLossDeducted || 0) > 0 && (
+                  <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#B34338]/30 border border-[#F5B7B1]/40 text-[11px] font-semibold text-[#FADBD8] tabular-nums">
+                    Deducted: -{formatINR(Number(rev.selectedLossDeducted))} order losses
+                  </div>
+                )}
               </div>
 
               <div className="p-4 rounded-2xl bg-[#FAF8F3] border border-[#E9E4D9]">
@@ -484,6 +489,11 @@ export default function AdminDashboard() {
                 <div className="text-xs text-[#5C6058] mt-0.5 tabular-nums">
                   {rev?.previousOrdersCount ?? 0} cumulative active orders
                 </div>
+                {Number(rev?.previousLossDeducted || 0) > 0 && (
+                  <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FCECEB] border border-[#F2C3BE] text-[11px] font-semibold text-[#9E3D33] tabular-nums">
+                    Deducted: -{formatINR(Number(rev.previousLossDeducted))} order losses
+                  </div>
+                )}
               </div>
 
               <div className="p-4 rounded-2xl bg-[#FAF8F3] border border-[#E9E4D9]">
@@ -496,6 +506,14 @@ export default function AdminDashboard() {
                 <div className="text-xs text-[#5C6058] mt-0.5 tabular-nums">
                   {rev?.dayOrdersCount ?? 0} order(s) placed on this day
                 </div>
+                {Number(rev?.dayLossDeducted || 0) > 0 && (
+                  <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FCECEB] border border-[#F2C3BE] text-[11px] font-semibold text-[#9E3D33] tabular-nums">
+                    Deducted: -{formatINR(Number(rev.dayLossDeducted))}
+                    {Number(rev?.dayLossOrdersCount || 0) > 0
+                      ? ` (${rev.dayLossOrdersCount} order${rev.dayLossOrdersCount === 1 ? '' : 's'})`
+                      : ''}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -532,6 +550,11 @@ export default function AdminDashboard() {
                     <div className="text-[11px] font-medium text-[#245746] mt-0.5 tabular-nums">
                       +{formatINR(entry.dayRevenue)} ({entry.dayOrders})
                     </div>
+                    {Number(entry.dayLossDeducted || 0) > 0 && (
+                      <div className="text-[10px] font-semibold text-[#9E3D33] mt-0.5 tabular-nums">
+                        Deducted: -{formatINR(Number(entry.dayLossDeducted))}
+                      </div>
+                    )}
                   </button>
                 );
               })}

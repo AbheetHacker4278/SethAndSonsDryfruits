@@ -806,7 +806,8 @@ export function createAdminErpRouter(
       manualOrderLosses += Math.max(0, Number(o.pnlLossAmount || 0));
     }
 
-    const netSales = Math.max(0, grossSales - totalDiscounts - totalRefunds);
+    // Deduct manual order losses directly from Net Sales (no double-deduction in operatingExpenses)
+    const netSales = Math.max(0, grossSales - totalDiscounts - totalRefunds - manualOrderLosses);
 
     const poFilter: Record<string, unknown> = { status: { $ne: 'cancelled' } };
     if (from || to) {
@@ -829,9 +830,6 @@ export function createAdminErpRouter(
     const catTotals = new Map<string, number>();
     for (const e of expDocs) {
       catTotals.set(e.category, (catTotals.get(e.category) || 0) + Number(e.amount || 0));
-    }
-    if (manualOrderLosses > 0) {
-      catTotals.set('Order Losses (Manual)', (catTotals.get('Order Losses (Manual)') || 0) + manualOrderLosses);
     }
     const expRows = Array.from(catTotals.entries()).map(([category, total]) => ({ category, total }));
 
@@ -928,44 +926,66 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       ]);
 
     const activeOrders = ordersList.filter(o => !['cancelled', 'returned'].includes(o.status));
-    const parsedActiveOrders = activeOrders.map(o => ({
-      order: o,
-      ts: Date.parse(String(o.createdAt || '')),
-      amount: Number(o.totalAmount || 0),
-    }));
+    const parsedActiveOrders = activeOrders.map(o => {
+      const lossAmount = Math.max(0, Number(o.pnlLossAmount || 0));
+      const grossAmount = Number(o.totalAmount || 0);
+      return {
+        order: o,
+        ts: Date.parse(String(o.createdAt || '')),
+        grossAmount,
+        lossAmount,
+        amount: Math.max(0, grossAmount - lossAmount),
+      };
+    });
 
-    const revCurr = activeOrders
-      .filter(o => o.createdAt >= thirtyDaysAgo)
-      .reduce((s, o) => s + Number(o.totalAmount || 0), 0);
-    const revPrev = activeOrders
-      .filter(o => o.createdAt >= sixtyDaysAgo && o.createdAt < thirtyDaysAgo)
-      .reduce((s, o) => s + Number(o.totalAmount || 0), 0);
+    const revCurr = parsedActiveOrders
+      .filter(x => String(x.order.createdAt) >= thirtyDaysAgo)
+      .reduce((s, x) => s + x.amount, 0);
+    const revPrev = parsedActiveOrders
+      .filter(x => String(x.order.createdAt) >= sixtyDaysAgo && String(x.order.createdAt) < thirtyDaysAgo)
+      .reduce((s, x) => s + x.amount, 0);
 
     const growthPercent =
       revPrev > 0 ? Math.round(((revCurr - revPrev) / revPrev) * 1000) / 10 : revCurr > 0 ? 100 : 0;
 
     const totalRevenue = parsedActiveOrders.reduce((s, x) => s + x.amount, 0);
+    const totalLossDeductedAllTime = parsedActiveOrders.reduce((s, x) => s + x.lossAmount, 0);
 
     const summarizeCutoff = (cutoffEndMs: number, dayStartMs: number) => {
       let cumulativeRevenue = 0;
+      let cumulativeGrossRevenue = 0;
+      let cumulativeLossDeducted = 0;
       let cumulativeOrders = 0;
       let dayRevenue = 0;
+      let dayGrossRevenue = 0;
+      let dayLossDeducted = 0;
       let dayOrders = 0;
+      let dayLossOrders = 0;
       for (const item of parsedActiveOrders) {
         if (Number.isFinite(item.ts) && item.ts <= cutoffEndMs) {
           cumulativeRevenue += item.amount;
+          cumulativeGrossRevenue += item.grossAmount;
+          cumulativeLossDeducted += item.lossAmount;
           cumulativeOrders += 1;
           if (item.ts >= dayStartMs) {
             dayRevenue += item.amount;
+            dayGrossRevenue += item.grossAmount;
+            dayLossDeducted += item.lossAmount;
             dayOrders += 1;
+            if (item.lossAmount > 0) dayLossOrders += 1;
           }
         }
       }
       return {
         cumulativeRevenue: Math.round(cumulativeRevenue),
+        cumulativeGrossRevenue: Math.round(cumulativeGrossRevenue),
+        cumulativeLossDeducted: Math.round(cumulativeLossDeducted),
         cumulativeOrders,
         dayRevenue: Math.round(dayRevenue),
+        dayGrossRevenue: Math.round(dayGrossRevenue),
+        dayLossDeducted: Math.round(dayLossDeducted),
         dayOrders,
+        dayLossOrders,
       };
     };
 
@@ -984,7 +1004,12 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
       return {
         date: dateYmd,
         totalRevenue: summary.cumulativeRevenue,
+        grossTotalRevenue: summary.cumulativeGrossRevenue,
+        totalLossDeducted: summary.cumulativeLossDeducted,
         dayRevenue: summary.dayRevenue,
+        dayGrossRevenue: summary.dayGrossRevenue,
+        dayLossDeducted: summary.dayLossDeducted,
+        dayLossOrders: summary.dayLossOrders,
         totalOrders: summary.cumulativeOrders,
         dayOrders: summary.dayOrders,
         isCurrentDate: dateYmd === todayYmd,
@@ -1109,7 +1134,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         key = d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
       }
       const prev = seriesMap.get(key) || { label: key, revenue: 0, cost: 0, orders: 0 };
-      prev.revenue += Number(o.totalAmount || 0);
+      const orderLoss = Math.max(0, Number(o.pnlLossAmount || 0));
+      prev.revenue += Math.max(0, Number(o.totalAmount || 0) - orderLoss);
       prev.cost += Number(o.costOfGoods || 0);
       prev.orders += 1;
       seriesMap.set(key, prev);
@@ -1125,8 +1151,8 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     for (const o of activeOrders) {
       const ym = String(o.createdAt).slice(0, 7);
       const cur = pveMap.get(ym) || { month: ym, grossProfit: 0, expenses: 0 };
-      cur.grossProfit += Number(o.subtotal || 0) - Number(o.discountAmount || 0) - Number(o.costOfGoods || 0);
-      cur.expenses += Math.max(0, Number(o.pnlLossAmount || 0));
+      const orderLoss = Math.max(0, Number(o.pnlLossAmount || 0));
+      cur.grossProfit += Number(o.subtotal || 0) - Number(o.discountAmount || 0) - orderLoss - Number(o.costOfGoods || 0);
       pveMap.set(ym, cur);
     }
     for (const e of expensesList) {
@@ -1227,11 +1253,20 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
         revenue: {
           total: selectedSummary.cumulativeRevenue,
           allTimeTotal: Math.round(totalRevenue),
+          allTimeGrossTotal: Math.round(totalRevenue + totalLossDeductedAllTime),
+          totalLossDeducted: Math.round(totalLossDeductedAllTime),
           tillCurrentDate: todaySummary.cumulativeRevenue,
           tillSelectedDate: selectedSummary.cumulativeRevenue,
+          selectedGrossRevenue: selectedSummary.cumulativeGrossRevenue,
+          selectedLossDeducted: selectedSummary.cumulativeLossDeducted,
           tillPreviousDate: prevSummary.cumulativeRevenue,
+          previousLossDeducted: prevSummary.cumulativeLossDeducted,
           dayRevenue: selectedSummary.dayRevenue,
+          dayGrossRevenue: selectedSummary.dayGrossRevenue,
+          dayLossDeducted: selectedSummary.dayLossDeducted,
+          dayLossOrdersCount: selectedSummary.dayLossOrders,
           previousDayRevenue: prevSummary.dayRevenue,
+          previousDayLossDeducted: prevSummary.dayLossDeducted,
           selectedDate,
           previousDate: prevDate,
           currentDate: todayYmd,
@@ -9261,6 +9296,309 @@ function getIstDayBoundsMs(ymd: string): { startMs: number; endMs: number } {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${payload.filenameBase}.csv"`);
     res.send(payload.csvString);
+  });
+
+  // Operational Product Expences — Complete analytics for Manual Order Losses (pnlLossAmount > 0)
+  router.get('/operational-product-expenses', (req, res, next) => {
+    if (
+      req.user?.adminRole === 'super_admin' ||
+      req.user?.permissions?.includes('expenses') ||
+      req.user?.permissions?.includes('sales')
+    ) {
+      next();
+    } else {
+      res.status(403).json({ error: 'Access denied. Missing expenses or sales permission.' });
+    }
+  }, async (req, res) => {
+    const from = typeof req.query.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from.trim())
+      ? req.query.from.trim()
+      : '';
+    const to = typeof req.query.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to.trim())
+      ? req.query.to.trim()
+      : '';
+    const fulfillment = typeof req.query.fulfillment === 'string' ? req.query.fulfillment.trim().toUpperCase() : 'ALL';
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+    const groupBy = req.query.groupBy === 'month' ? 'month' : 'day';
+
+    const orderQuery: Record<string, any> = {};
+    if (from || to) {
+      const range: Record<string, string> = {};
+      if (from) range.$gte = new Date(`${from}T00:00:00.000+05:30`).toISOString();
+      if (to) range.$lte = new Date(`${to}T23:59:59.999+05:30`).toISOString();
+      orderQuery.createdAt = range;
+    }
+
+    const [allOrdersInRange, orderItemsAll] = await Promise.all([
+      db.models.Order.find(orderQuery, { _id: 0 }).sort({ createdAt: -1 }).lean(),
+      db.models.OrderItem.find({}, { _id: 0 }).lean(),
+    ]);
+
+    const itemsByOrder = new Map<string, any[]>();
+    for (const it of orderItemsAll) {
+      const oid = String(it.orderId || '');
+      if (!oid) continue;
+      const list = itemsByOrder.get(oid) || [];
+      list.push(it);
+      itemsByOrder.set(oid, list);
+    }
+
+    const parseJsonObj = (raw: unknown): Record<string, any> => {
+      if (raw && typeof raw === 'object') return raw as Record<string, any>;
+      if (typeof raw === 'string') {
+        try {
+          return JSON.parse(raw) || {};
+        } catch {
+          return {};
+        }
+      }
+      return {};
+    };
+
+    const formatSourceLabel = (o: any): string => {
+      const snap = parseJsonObj(o.customerSnapshot);
+      const rawSrc = String(o.orderSource || o.source || o.channel || '').trim().toLowerCase();
+      if (snap.isNonLoggedIn) return 'Guest Checkout';
+      if (rawSrc === 'whatsapp') return 'WhatsApp';
+      if (rawSrc === 'phone') return 'Phone';
+      if (rawSrc === 'instagram') return 'Instagram';
+      if (rawSrc === 'manual') return 'Manual';
+      if (rawSrc === 'web' || rawSrc === 'online') return 'Website';
+      return o.orderType === 'custom' ? 'Custom Order' : 'Website';
+    };
+
+    const isCancelledOrReturned = (status: unknown) =>
+      ['cancelled', 'returned'].includes(String(status || '').trim().toLowerCase());
+
+    let totalActiveRevenue = 0;
+    let excludedCancelledLoss = 0;
+    let excludedCancelledCount = 0;
+
+    const rawEntries: Array<{
+      orderId: string;
+      orderNumber: string;
+      createdAt: string;
+      dateIst: string;
+      monthIst: string;
+      customerName: string;
+      customerPhone: string;
+      city: string;
+      state: string;
+      fulfillmentSource: 'SURAT' | 'NON_SURAT';
+      source: string;
+      status: string;
+      paymentStatus: string;
+      orderAmount: number;
+      lossAmount: number;
+      netAfterLoss: number;
+      lossPct: number;
+      notes: string;
+      itemsSummary: string;
+      itemsCount: number;
+      items: any[];
+    }> = [];
+
+    for (const o of allOrdersInRange) {
+      const lossAmt = Math.max(0, Number(o.pnlLossAmount || 0));
+      const cancelled = isCancelledOrReturned(o.status);
+      const grossAmt = Math.max(0, Number(o.totalAmount || 0));
+
+      const oFulfillment: 'SURAT' | 'NON_SURAT' =
+        String(o.fulfillmentSource || '').toUpperCase() === 'NON_SURAT' ? 'NON_SURAT' : 'SURAT';
+
+      if (fulfillment === 'SURAT' && oFulfillment !== 'SURAT') continue;
+      if (fulfillment === 'NON_SURAT' && oFulfillment !== 'NON_SURAT') continue;
+
+      if (cancelled) {
+        if (lossAmt > 0) {
+          excludedCancelledLoss += lossAmt;
+          excludedCancelledCount += 1;
+        }
+        continue;
+      }
+
+      totalActiveRevenue += Math.max(0, grossAmt - lossAmt);
+      if (lossAmt <= 0) continue;
+
+      const snap = parseJsonObj(o.customerSnapshot);
+      const addr = parseJsonObj(o.deliveryAddress);
+      const dt = new Date(String(o.createdAt || ''));
+      const dateIst = Number.isNaN(dt.getTime()) ? String(o.createdAt || '').slice(0, 10) : formatIstYmd(dt);
+      const monthIst = dateIst.slice(0, 7);
+      const items = itemsByOrder.get(String(o.id)) || [];
+      const itemsSummary = items
+        .map(it => `${String(it.productName || 'Item')}${it.weightLabel ? ` (${it.weightLabel})` : ''} × ${Number(it.quantity || 1)}`)
+        .join(', ');
+      const notes = String(o.pnlLossNotes || '').trim() || 'Unspecified Loss';
+      const customerName = String(snap.name || addr.fullName || 'Patron').trim() || 'Patron';
+      const customerPhone = String(snap.phone || addr.mobileNumber || '').trim();
+      const city = String(addr.city || o.shippingCity || '').trim() || '—';
+      const state = String(addr.state || '').trim() || '';
+      const lossPct = grossAmt > 0 ? Math.round((lossAmt / grossAmt) * 1000) / 10 : 0;
+
+      if (search) {
+        const hay = `${o.orderNumber} ${customerName} ${customerPhone} ${city} ${notes} ${itemsSummary}`.toLowerCase();
+        if (!hay.includes(search)) continue;
+      }
+
+      rawEntries.push({
+        orderId: String(o.id),
+        orderNumber: String(o.orderNumber || o.id),
+        createdAt: String(o.createdAt || ''),
+        dateIst,
+        monthIst,
+        customerName,
+        customerPhone,
+        city,
+        state,
+        fulfillmentSource: oFulfillment,
+        source: formatSourceLabel(o),
+        status: String(o.status || 'placed'),
+        paymentStatus: String(o.paymentStatus || 'pending'),
+        orderAmount: Math.round(grossAmt * 100) / 100,
+        lossAmount: Math.round(lossAmt * 100) / 100,
+        netAfterLoss: Math.round(Math.max(0, grossAmt - lossAmt) * 100) / 100,
+        lossPct,
+        notes,
+        itemsSummary,
+        itemsCount: items.length,
+        items,
+      });
+    }
+
+    const totalLossAmount = rawEntries.reduce((s, e) => s + e.lossAmount, 0);
+    const affectedOrdersCount = rawEntries.length;
+    const avgLossPerOrder = affectedOrdersCount > 0 ? Math.round((totalLossAmount / affectedOrdersCount) * 100) / 100 : 0;
+    let highestLossEntry: (typeof rawEntries)[0] | null = null;
+    for (const e of rawEntries) {
+      if (!highestLossEntry || e.lossAmount > highestLossEntry.lossAmount) {
+        highestLossEntry = e;
+      }
+    }
+
+    // Trend series (day or month)
+    const trendMap = new Map<string, { key: string; label: string; amount: number; ordersCount: number; grossOrderValue: number }>();
+    for (const e of rawEntries) {
+      const k = groupBy === 'month' ? e.monthIst : e.dateIst;
+      const cur = trendMap.get(k) || {
+        key: k,
+        label: groupBy === 'month'
+          ? new Date(`${k}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+          : new Date(`${k}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' }),
+        amount: 0,
+        ordersCount: 0,
+        grossOrderValue: 0,
+      };
+      cur.amount = Math.round((cur.amount + e.lossAmount) * 100) / 100;
+      cur.ordersCount += 1;
+      cur.grossOrderValue = Math.round((cur.grossOrderValue + e.orderAmount) * 100) / 100;
+      trendMap.set(k, cur);
+    }
+    const trendSeries = Array.from(trendMap.values()).sort((a, b) => a.key.localeCompare(b.key));
+
+    // Reason / Note Breakdown
+    const reasonMap = new Map<string, { reason: string; amount: number; ordersCount: number }>();
+    for (const e of rawEntries) {
+      const normKey = e.notes.toLowerCase();
+      const cur = reasonMap.get(normKey) || { reason: e.notes, amount: 0, ordersCount: 0 };
+      cur.amount = Math.round((cur.amount + e.lossAmount) * 100) / 100;
+      cur.ordersCount += 1;
+      reasonMap.set(normKey, cur);
+    }
+    const reasonBreakdown = Array.from(reasonMap.values())
+      .map(r => ({
+        ...r,
+        pctOfTotal: totalLossAmount > 0 ? Math.round((r.amount / totalLossAmount) * 1000) / 10 : 0,
+      }))
+      .sort((a, b) => b.amount - a.amount);
+
+    // Fulfillment split (Surat vs Non-Surat)
+    let suratLossAmount = 0;
+    let suratLossCount = 0;
+    let nonSuratLossAmount = 0;
+    let nonSuratLossCount = 0;
+    for (const e of rawEntries) {
+      if (e.fulfillmentSource === 'NON_SURAT') {
+        nonSuratLossAmount += e.lossAmount;
+        nonSuratLossCount += 1;
+      } else {
+        suratLossAmount += e.lossAmount;
+        suratLossCount += 1;
+      }
+    }
+    const fulfillmentSplit = [
+      { name: 'Surat', amount: Math.round(suratLossAmount * 100) / 100, ordersCount: suratLossCount },
+      { name: 'Non-Surat', amount: Math.round(nonSuratLossAmount * 100) / 100, ordersCount: nonSuratLossCount },
+    ];
+
+    // Channel / Source breakdown
+    const sourceMap = new Map<string, { source: string; amount: number; ordersCount: number }>();
+    for (const e of rawEntries) {
+      const cur = sourceMap.get(e.source) || { source: e.source, amount: 0, ordersCount: 0 };
+      cur.amount = Math.round((cur.amount + e.lossAmount) * 100) / 100;
+      cur.ordersCount += 1;
+      sourceMap.set(e.source, cur);
+    }
+    const sourceBreakdown = Array.from(sourceMap.values()).sort((a, b) => b.amount - a.amount);
+
+    // Top Affected Products (loss allocated proportionally by item subtotal share within each order)
+    const prodMap = new Map<string, { productId: string; productName: string; category: string; ordersCount: number; attributedLoss: number; _orderIds: Set<string> }>();
+    for (const e of rawEntries) {
+      if (e.items.length === 0) continue;
+      const orderSubSum = e.items.reduce((s, it) => s + Math.max(0, Number(it.subtotal || 0)), 0);
+      for (const it of e.items) {
+        const pid = String(it.productId || it.productName || 'unknown');
+        const share = orderSubSum > 0 ? Math.max(0, Number(it.subtotal || 0)) / orderSubSum : 1 / e.items.length;
+        const allocated = e.lossAmount * share;
+        const cur = prodMap.get(pid) || {
+          productId: pid,
+          productName: String(it.productName || 'Product'),
+          category: String(it.category || 'Uncategorized'),
+          ordersCount: 0,
+          attributedLoss: 0,
+          _orderIds: new Set<string>(),
+        };
+        cur.attributedLoss += allocated;
+        cur._orderIds.add(e.orderId);
+        cur.ordersCount = cur._orderIds.size;
+        prodMap.set(pid, cur);
+      }
+    }
+    const topAffectedProducts = Array.from(prodMap.values())
+      .map(({ _orderIds, ...rest }) => ({
+        ...rest,
+        attributedLoss: Math.round(rest.attributedLoss * 100) / 100,
+      }))
+      .sort((a, b) => b.attributedLoss - a.attributedLoss)
+      .slice(0, 10);
+
+    const grossRevenueWithLosses = totalActiveRevenue + totalLossAmount;
+    const lossToRevenuePct =
+      grossRevenueWithLosses > 0 ? Math.round((totalLossAmount / grossRevenueWithLosses) * 10000) / 100 : 0;
+
+    res.json({
+      summary: {
+        totalLossAmount: Math.round(totalLossAmount * 100) / 100,
+        affectedOrdersCount,
+        avgLossPerOrder,
+        highestLossAmount: highestLossEntry ? highestLossEntry.lossAmount : 0,
+        highestLossOrderNumber: highestLossEntry ? highestLossEntry.orderNumber : null,
+        totalActiveRevenue: Math.round(totalActiveRevenue * 100) / 100,
+        lossToRevenuePct,
+        uniqueReasonsCount: reasonBreakdown.length,
+        excludedCancelledLoss: Math.round(excludedCancelledLoss * 100) / 100,
+        excludedCancelledCount,
+        suratLossAmount: Math.round(suratLossAmount * 100) / 100,
+        suratLossCount,
+        nonSuratLossAmount: Math.round(nonSuratLossAmount * 100) / 100,
+        nonSuratLossCount,
+      },
+      trendSeries,
+      reasonBreakdown,
+      fulfillmentSplit,
+      sourceBreakdown,
+      topAffectedProducts,
+      entries: rawEntries.map(({ items, monthIst, ...entry }) => entry),
+    });
   });
 
   router.get('/expenses', requirePermission('expenses'), async (req, res) => {

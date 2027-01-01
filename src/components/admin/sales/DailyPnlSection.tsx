@@ -297,6 +297,11 @@ export default function DailyPnlSection({
               </div>
               <div className="text-[11px] text-[#888B83] mt-0.5">
                 Disc -{formatINR(dailyPnl.totalDiscounts)}
+                {Number(dailyPnl.manualOrderLosses || 0) > 0 && (
+                  <span className="text-[#9E3D33] font-medium">
+                    {' '}· Loss -{formatINR(Number(dailyPnl.manualOrderLosses))}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -341,9 +346,6 @@ export default function DailyPnlSection({
               </div>
               <div className="text-[11px] text-[#888B83] mt-0.5">
                 Ship {formatINR(dailyPnl.shippingExpenses)} · Pkg {formatINR(dailyPnl.packagingExpenses)}
-                {Number(dailyPnl.manualOrderLosses || 0) > 0
-                  ? ` · Order Loss ${formatINR(Number(dailyPnl.manualOrderLosses))}`
-                  : ''}
               </div>
             </div>
 

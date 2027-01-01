@@ -73,6 +73,7 @@ const NAV_ITEMS: AdminNavItem[] = [
   { to: '/admin/sales', label: 'Sales & Revenue', icon: IndianRupee, perm: 'sales' },
   { to: '/admin/product-performance', label: 'Product Performance', icon: TrendingUp, perm: 'sales' },
   { to: '/admin/expenses', label: 'Expenses', icon: Receipt, perm: 'expenses' },
+  { to: '/admin/operational-product-expenses', label: 'Operational Product Expences', icon: AlertTriangle, perm: 'expenses' },
   { to: '/admin/coupons', label: 'Coupons & Discounts', icon: Ticket, perm: 'coupons' },
   { to: '/admin/marketing', label: 'Marketing', icon: Megaphone, perm: 'marketing' },
   { to: '/admin/communications', label: 'Communications', icon: Mail, perm: 'communications' },

@@ -64,6 +64,7 @@ const AdminPurchases = lazy(() => import('./pages/admin/AdminPurchases'));
 const AdminSales = lazy(() => import('./pages/admin/AdminSales'));
 const AdminProductPerformance = lazy(() => import('./pages/admin/AdminProductPerformance'));
 const AdminExpenses = lazy(() => import('./pages/admin/AdminExpenses'));
+const AdminOperationalProductExpenses = lazy(() => import('./pages/admin/AdminOperationalProductExpenses'));
 const AdminCoupons = lazy(() => import('./pages/admin/AdminCoupons'));
 const AdminReports = lazy(() => import('./pages/admin/AdminReports'));
 const AdminStaff = lazy(() => import('./pages/admin/AdminStaff'));
@@ -859,6 +860,14 @@ function AppRoutes() {
                   element={
                     <AdminRoute permission="expenses">
                       <AdminExpenses />
+                    </AdminRoute>
+                  }
+                />
+                <Route
+                  path="/admin/operational-product-expenses"
+                  element={
+                    <AdminRoute permission="expenses">
+                      <AdminOperationalProductExpenses />
                     </AdminRoute>
                   }
                 />

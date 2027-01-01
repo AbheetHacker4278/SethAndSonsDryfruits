@@ -585,17 +585,12 @@ function aggregateSummaryMetrics(
     }
   }
 
-  const netSales = Math.max(0, grossSales - totalDiscounts - totalRefunds);
-  const exp = buildExpenseBreakdown(expenseRows);
   const roundedManualLosses = Math.round(manualOrderLosses);
-  const combinedExpensesByCategory =
-    roundedManualLosses > 0
-      ? [
-          ...exp.expensesByCategory,
-          { category: 'Order Losses (Manual)', total: roundedManualLosses },
-        ].sort((a, b) => b.total - a.total)
-      : exp.expensesByCategory;
-  const combinedTotalExpenses = exp.totalExpenses + roundedManualLosses;
+  // Deduct manual order losses directly from Net Sales / Revenue (never double-deduct inside Expense Ledger)
+  const netSales = Math.max(0, grossSales - totalDiscounts - totalRefunds - roundedManualLosses);
+  const exp = buildExpenseBreakdown(expenseRows);
+  const combinedExpensesByCategory = exp.expensesByCategory;
+  const combinedTotalExpenses = exp.totalExpenses;
   const purchaseCosts = Math.round(
     purchasesRows.reduce((s, p) => s + Number(p.totalAmount || 0), 0)
   );
@@ -1393,13 +1388,13 @@ export async function buildSalesExportPayload(
       { item: 'Gross Sales (Products + Customer Shipping)', amount: d.grossSales },
       { item: 'Less: Customer Discounts', amount: -d.totalDiscounts },
       { item: 'Less: Refunds & Returns', amount: -d.totalRefunds },
-      { item: 'Net Sales (Revenue Excl. Tax)', amount: d.netSales },
+      { item: 'Less: Manual Order Losses (Operational)', amount: -(d.manualOrderLosses || 0) },
+      { item: 'Net Sales (Revenue Excl. Tax & Losses)', amount: d.netSales },
       { item: 'Less: Cost of Goods Sold (COGS)', amount: -d.cogs },
       { item: 'Gross Profit', amount: d.grossProfit },
       { item: 'Less: Operating Expenses (excl. Shipping & Packaging)', amount: -d.operatingExpenses },
       { item: 'Less: Shipping Expenses (Expense Ledger)', amount: -d.shippingExpenses },
       { item: 'Less: Packaging Expenses (Expense Ledger)', amount: -d.packagingExpenses },
-      { item: 'Less: Manual Order Losses (with Notes)', amount: -(d.manualOrderLosses || 0) },
       { item: 'Net Profit / Loss', amount: d.netProfit },
       { item: 'Net Profit Margin (%)', amount: d.profitMarginPct !== null ? `${d.profitMarginPct}%` : 'N/A' },
       { item: 'Memo: GST Collected', amount: d.gstCollected },

@@ -716,6 +716,11 @@ export default function AdminSales() {
                   </div>
                   <div className="text-[11px] text-[#888B83] mt-0.5">
                     Gross {formatINR(summary.grossSales)} · {summary.activeOrdersCount} orders
+                    {Number(summary.manualOrderLosses || 0) > 0 && (
+                      <span className="text-[#9E3D33] font-medium">
+                        {' '}· Loss -{formatINR(Number(summary.manualOrderLosses))}
+                      </span>
+                    )}
                   </div>
                 </div>
               </AdminCard>
@@ -756,9 +761,6 @@ export default function AdminSales() {
                   <div className="text-[11px] text-[#888B83] mt-0.5">
                     OpEx {formatINR(summary.operatingExpenses)} · Ship {formatINR(summary.shippingExpenses)} · Pkg{' '}
                     {formatINR(summary.packagingExpenses)}
-                    {Number(summary.manualOrderLosses || 0) > 0
-                      ? ` · Losses ${formatINR(Number(summary.manualOrderLosses))}`
-                      : ''}
                   </div>
                 </div>
               </AdminCard>
